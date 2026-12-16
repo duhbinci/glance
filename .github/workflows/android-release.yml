@@ -15,6 +15,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Set readable APK output names
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          echo "APK_ARM32=glance-${version}-android-arm32.apk" >> "$GITHUB_ENV"
+          echo "APK_ARM64=glance-${version}-android-arm64.apk" >> "$GITHUB_ENV"
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi
@@ -83,7 +89,7 @@ jobs:
         run: |
           export SKIA_SOURCE_DIR="$HOME/skia-src"
           cargo apk2 build --release --target armv7-linux-androideabi --lib
-          cp "$GITHUB_WORKSPACE/target/release/apk/glance.apk" "$RUNNER_TEMP/glance-${GITHUB_REF_NAME}-android-arm32.apk"
+          cp "$GITHUB_WORKSPACE/target/release/apk/glance.apk" "$RUNNER_TEMP/$APK_ARM32"
 
       - name: Build arm64-v8a release APK
         working-directory: android
@@ -94,30 +100,30 @@ jobs:
           CARGO_APK_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           cargo apk2 build --release --lib
-          cp "$GITHUB_WORKSPACE/target/release/apk/glance.apk" "$RUNNER_TEMP/glance-${GITHUB_REF_NAME}-android-arm64.apk"
+          cp "$GITHUB_WORKSPACE/target/release/apk/glance.apk" "$RUNNER_TEMP/$APK_ARM64"
 
       - name: Check APKs
         run: |
-          for apk in "$RUNNER_TEMP/glance-${GITHUB_REF_NAME}-android-arm32.apk" "$RUNNER_TEMP/glance-${GITHUB_REF_NAME}-android-arm64.apk"; do
+          for apk in "$RUNNER_TEMP/$APK_ARM32" "$RUNNER_TEMP/$APK_ARM64"; do
             ls -lh "$apk"
             "$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt2" dump badging "$apk" | grep -E 'package:|native-code:|minSdk|targetSdk'
             "$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner" verify --verbose "$apk"
           done
-          sha256sum "$RUNNER_TEMP"/glance-*-android-arm*.apk
+          sha256sum "$RUNNER_TEMP/$APK_ARM32" "$RUNNER_TEMP/$APK_ARM64"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
           name: glance-android-apks
           path: |
-            ${{ runner.temp }}/glance-${GITHUB_REF_NAME}-android-arm32.apk
-            ${{ runner.temp }}/glance-${GITHUB_REF_NAME}-android-arm64.apk
+            ${{ runner.temp }}/${{ env.APK_ARM32 }}
+            ${{ runner.temp }}/${{ env.APK_ARM64 }}
 
       - name: Publish GitHub release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            ${{ runner.temp }}/glance-${GITHUB_REF_NAME}-android-arm32.apk
-            ${{ runner.temp }}/glance-${GITHUB_REF_NAME}-android-arm64.apk
+            ${{ runner.temp }}/${{ env.APK_ARM32 }}
+            ${{ runner.temp }}/${{ env.APK_ARM64 }}
           generate_release_notes: true
