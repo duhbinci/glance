@@ -1,0 +1,71 @@
+# Example Compose setup for the Docker helper. Copy next to config.toml or edit the
+# read-only mount below. The helper uses host networking so network figures come
+# from the host interfaces.
+#
+# With cap_drop: [ALL] and a foreign proc folder:
+# - world-readable host proc/sys files (hostname, uptime, loadavg, stat, meminfo,
+#   hwmon temperature) remain readable.
+# - if the host proc uses hidepid, /host/proc/1/net/* can return permission
+#   denied because the helper runs as an unprivileged numeric user with no
+#   capabilities. The module falls back to /host/proc/net/*, which with
+#   network_mode: host still describes the host network namespace, so interface
+#   and counters stay available.
+# - a disk whose mount path cannot be traversed by uid 65532 reports null
+#   bytes; other disks and figures continue to work.
+
+services:
+  helper:
+    build:
+      context: ..
+      dockerfile: linux/Dockerfile
+    image: glance-helper:local
+    network_mode: host
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    pids_limit: 64
+    restart: unless-stopped
+    depends_on:
+      - docker-proxy
+    volumes:
+      - glance-data:/data
+      - /etc/glance-helper/config.toml:/etc/glance-helper/config.toml:ro
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/host/root:ro
+
+  docker-proxy:
+    image: tecnativa/docker-socket-proxy:0.3.0
+    restart: unless-stopped
+    environment:
+      CONTAINERS: 1
+      POST: 0
+      AUTH: 0
+      BUILD: 0
+      COMMIT: 0
+      CONFIGS: 0
+      DISTRIBUTION: 0
+      EVENTS: 0
+      EXEC: 0
+      IMAGES: 0
+      INFO: 0
+      NETWORKS: 0
+      NODES: 0
+      PLUGINS: 0
+      SERVICES: 0
+      SESSION: 0
+      SWARM: 0
+      SYSTEM: 0
+      TASKS: 0
+      VERSION: 0
+      VOLUMES: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    ports:
+      - "127.0.0.1:2375:2375"
+
+volumes:
+  glance-data:

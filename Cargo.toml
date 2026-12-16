@@ -1,6 +1,13 @@
 [workspace]
 resolver = "3"
-members = ["shared/core", "android"]
+members = [
+    "shared/core",
+    "shared/protocol",
+    "shared/helper",
+    "shared/client",
+    "linux",
+    "android",
+]
 
 [workspace.package]
 edition = "2024"
@@ -9,11 +16,38 @@ license = "MIT"
 
 [workspace.dependencies]
 glance-core = { path = "shared/core" }
+glance-protocol = { path = "shared/protocol" }
+glance-helper-core = { path = "shared/helper" }
+glance-client = { path = "shared/client" }
 jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-fat", "tzdb-bundle-always"] }
 png = "0.18.1"
 slint = { version = "1.19.1", features = ["backend-android-activity-06"] }
 slint-build = "1.19.1"
 thiserror = "2.0.21"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+base64 = "0.22.1"
+zeroize = { version = "1.9.2", features = ["derive"] }
+percent-encoding = "2.3.2"
+hmac = "0.12.1"
+sha2 = "0.10.9"
+subtle = "2.6.1"
+tokio = { version = "1.54.2", default-features = false, features = ["net", "rt", "rt-multi-thread", "sync", "time", "io-util", "macros", "fs", "signal"] }
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring"] }
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+rcgen = { version = "0.14.12", default-features = false, features = ["ring"] }
+getrandom = "0.4.4"
+tracing = "0.1.45"
+rustix = { version = "1.1.6", features = ["fs", "process"] }
+hyper = { version = "1.13.1", default-features = false, features = ["client", "http1"] }
+hyper-util = { version = "0.1.22", default-features = false, features = ["tokio", "http1"] }
+http-body-util = "0.1.5"
+toml = "1.2.3"
+tracing-subscriber = { version = "0.3.20", default-features = false, features = ["fmt", "ansi"] }
+qrcode = { version = "0.14.1", default-features = false }
+libc = "0.2.191"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

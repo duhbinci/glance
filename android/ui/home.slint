@@ -13,10 +13,13 @@ export component HomePage inherits Rectangle {
     in property <string> home-weekday: "WEDNESDAY";
     in property <string> home-day: "१६";
     in property <string> home-month-year: "DECEMBER २०२६";
+    in property <string> home-np-day: "१";
+    in property <string> home-np-month-year: "पुष २०८३";
     in property <string> home-temp: "१८°";
     in property <string> home-cond: "Haze";
     in property <string> home-mood: "haze";
     in property <string> home-detail: "H २१° · L ९°";
+    in property <string> phase: "day";
 
     background: transparent;
 
@@ -25,7 +28,10 @@ export component HomePage inherits Rectangle {
         y: 0;
         width: 100%;
         height: 100%;
-        source: @image-url("bg-home.png");
+        source: root.phase == "night" ? @image-url("bg-home-night.png")
+            : root.phase == "dusk" ? @image-url("bg-home-dusk.png")
+            : root.phase == "dawn" ? @image-url("bg-home-dawn.png")
+            : @image-url("bg-home-day.png");
         image-fit: fill;
     }
 
@@ -37,19 +43,19 @@ export component HomePage inherits Rectangle {
         x: root.content-left + Tokens.time-left(root.width);
         y: root.content-top + Tokens.time-top(root.height);
         text: root.home-hh;
-        font-family: Tokens.font-sans;
+        font-family: Tokens.font-deva;
         font-size: Tokens.clock-size(root.height);
         font-weight: 600;
-        color: Tokens.ink;
+        color: Tokens.ink-for(root.phase);
     }
     Text {
         x: root.content-left + Tokens.time-left(root.width);
         y: root.content-top + Tokens.time-top(root.height) + Tokens.time-line-height(root.height);
         text: root.home-mm;
-        font-family: Tokens.font-sans;
+        font-family: Tokens.font-deva;
         font-size: Tokens.clock-size(root.height);
         font-weight: 600;
-        color: Tokens.ink;
+        color: Tokens.ink-for(root.phase);
     }
 
     Rectangle {
@@ -57,7 +63,7 @@ export component HomePage inherits Rectangle {
         y: root.content-top + Tokens.rule-top(root.height);
         width: Tokens.rule-width(root.height);
         height: Tokens.rule-height(root.height);
-        background: Tokens.red;
+        background: Tokens.red-for(root.phase);
     }
 
     // English weekday and Nepali-digit day / month / year beside the rule.
@@ -69,7 +75,7 @@ export component HomePage inherits Rectangle {
         font-size: Tokens.text-key(root.height);
         font-weight: 700;
         letter-spacing: Tokens.cqh(root.height, 0.4);
-        color: Tokens.ink;
+        color: Tokens.ink-for(root.phase);
     }
     private property <length> side-top-y: root.content-top + Tokens.side-top(root.height);
     private property <length> side-bottom-y: root.content-top + Tokens.side-top(root.height)
@@ -80,20 +86,42 @@ export component HomePage inherits Rectangle {
         x: root.content-left + Tokens.side-left(root.width);
         y: root.date-y;
         text: root.home-day;
-        font-family: Tokens.font-sans;
+        font-family: Tokens.font-deva;
         font-size: Tokens.date-size(root.height);
         font-weight: 600;
-        color: Tokens.ink;
+        color: Tokens.ink-for(root.phase);
     }
     Text {
         x: root.content-left + Tokens.side-left(root.width);
         y: root.month-y;
         text: root.home-month-year;
-        font-family: Tokens.font-mono;
+        font-family: Tokens.font-deva;
         font-size: Tokens.text-key(root.height);
         font-weight: 700;
         letter-spacing: Tokens.cqh(root.height, 0.4);
-        color: Tokens.ink;
+        color: Tokens.ink-for(root.phase);
+    }
+    // Second date column: today's Bikram Sambat day, month and year in Nepali.
+    private property <length> np-left: root.content-left + Tokens.side-left(root.width)
+        + Tokens.cqw(root.width, 21.8);
+    Text {
+        x: root.np-left;
+        y: root.date-y;
+        text: root.home-np-day;
+        font-family: Tokens.font-deva;
+        font-size: Tokens.date-size(root.height);
+        font-weight: 600;
+        color: Tokens.ink-for(root.phase);
+    }
+    Text {
+        x: root.np-left;
+        y: root.month-y;
+        text: root.home-np-month-year;
+        font-family: Tokens.font-deva;
+        font-size: Tokens.text-key(root.height);
+        font-weight: 700;
+        letter-spacing: Tokens.cqh(root.height, 0.4);
+        color: Tokens.ink-for(root.phase);
     }
 
     // Place, weather and day range.
@@ -114,7 +142,7 @@ export component HomePage inherits Rectangle {
             font-family: Tokens.font-sans;
             font-size: Tokens.city-size(root.height);
             font-weight: 600;
-            color: Tokens.ink;
+            color: Tokens.ink-for(root.phase);
             vertical-alignment: center;
         }
         HorizontalLayout {
@@ -124,14 +152,14 @@ export component HomePage inherits Rectangle {
             WeatherIcon {
                 mood: root.home-mood;
                 icon-size: Tokens.weather-icon-size(root.height);
-                icon-color: Tokens.ink;
+                icon-color: Tokens.ink-for(root.phase);
             }
             Text {
                 text: root.home-temp;
-                font-family: Tokens.font-sans;
+                font-family: Tokens.font-deva;
                 font-size: Tokens.text-title(root.height);
                 font-weight: 600;
-                color: Tokens.ink;
+                color: Tokens.ink-for(root.phase);
                 vertical-alignment: center;
             }
             Text {
@@ -139,7 +167,7 @@ export component HomePage inherits Rectangle {
                 font-family: Tokens.font-sans;
                 font-size: Tokens.text-key(root.height);
                 font-weight: 500;
-                color: Tokens.ink;
+                color: Tokens.ink-for(root.phase);
                 vertical-alignment: center;
             }
         }
@@ -149,9 +177,9 @@ export component HomePage inherits Rectangle {
         x: root.place-x;
         y: root.place-y + root.head-h;
         text: root.home-detail;
-        font-family: Tokens.font-sans;
+        font-family: Tokens.font-deva;
         font-size: Tokens.text-small(root.height);
         font-weight: 500;
-        color: Tokens.ink;
+        color: Tokens.ink-for(root.phase);
     }
 }

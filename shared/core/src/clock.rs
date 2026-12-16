@@ -3,6 +3,7 @@
 use jiff::civil::{DateTime, Weekday};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ZonedDateTime};
+use nepdate::{Lang, NepaliDate};
 use thiserror::Error;
 
 /// Clock display choices: 12 or 24 hour, Latin or Nepali digits.
@@ -31,6 +32,14 @@ pub struct ClockModel {
     pub month: String,
     /// Year in the selected digits.
     pub year: String,
+    /// Bikram Sambat day in Devanagari digits.
+    pub np_day: String,
+    /// Bikram Sambat month name in Nepali.
+    pub np_month: String,
+    /// Bikram Sambat year in Devanagari digits.
+    pub np_year: String,
+    /// Time-of-day phase: `day`, `dawn`, `dusk` or `night`.
+    pub phase: String,
 }
 
 /// Errors while building a clock model.
@@ -62,6 +71,20 @@ impl ClockModel {
         let month = month_name(date.month()).to_owned();
         let day = localize_digits(&date.day().to_string(), options.nepali_digits);
         let year = localize_digits(&date.year().to_string(), options.nepali_digits);
+        let phase = match local.hour() {
+            5..=6 => "dawn",
+            7..=16 => "day",
+            17..=18 => "dusk",
+            _ => "night",
+        };
+        let (np_day, np_month, np_year) = match NepaliDate::try_from(date) {
+            Ok(bs) => (
+                Lang::Ne.digits(u32::from(bs.day()), 1).to_string(),
+                bs.month().name(Lang::Ne).to_owned(),
+                Lang::Ne.digits(u32::from(bs.year()), 1).to_string(),
+            ),
+            Err(_) => (String::new(), String::new(), String::new()),
+        };
         Self {
             time,
             am_pm,
@@ -70,6 +93,10 @@ impl ClockModel {
             day,
             month,
             year,
+            np_day,
+            np_month,
+            np_year,
+            phase: phase.to_owned(),
         }
     }
 }

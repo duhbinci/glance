@@ -1,0 +1,32 @@
+[package]
+name = "glance-helper-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = []
+modules-linux = ["dep:rustix", "dep:hyper", "dep:hyper-util", "dep:http-body-util"]
+
+[dependencies]
+glance-protocol.workspace = true
+futures-util.workspace = true
+getrandom.workspace = true
+rcgen.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tokio-tungstenite.workspace = true
+tracing.workspace = true
+zeroize.workspace = true
+rustix = { workspace = true, optional = true }
+hyper = { workspace = true, optional = true }
+hyper-util = { workspace = true, optional = true }
+http-body-util = { workspace = true, optional = true }
+
+[lints]
+workspace = true

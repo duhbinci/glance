@@ -88,6 +88,26 @@ pub struct AppRuntime {
     _timer: Option<Rc<MinuteTimer>>,
 }
 
+#[cfg(target_os = "android")]
+fn open_app_drawer() {
+    if let Ok(vm) = jni::JavaVM::singleton()
+        && let Err(error) = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+            env.call_static_method(
+                jni::jni_str!("dev/duhbinci/glance/GlanceActivity"),
+                jni::jni_str!("openAppDrawer"),
+                jni::jni_sig!("()V"),
+                &[],
+            )?;
+            Ok(())
+        })
+    {
+        eprintln!("Glance: app drawer failed: {error}");
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn open_app_drawer() {}
+
 #[derive(Clone, Copy, Debug, Default)]
 struct Geometry {
     dial_cx: f32,
@@ -96,6 +116,7 @@ struct Geometry {
     swipe_decide: f32,
     swipe_commit: f32,
     drag_threshold: f32,
+    swipe_up_start: f32,
 }
 
 fn geometry(ui: &GlanceApp) -> Geometry {
@@ -106,6 +127,7 @@ fn geometry(ui: &GlanceApp) -> Geometry {
         swipe_decide: ui.get_layout_swipe_decide(),
         swipe_commit: ui.get_layout_swipe_commit(),
         drag_threshold: ui.get_layout_drag_threshold(),
+        swipe_up_start: ui.get_layout_swipe_up_start(),
     }
 }
 
@@ -175,10 +197,13 @@ fn refresh_all(ui: &GlanceApp, state: &AppState) {
         ui.set_home_weekday(view.weekday);
         ui.set_home_day(view.day);
         ui.set_home_month_year(view.month_year);
+        ui.set_home_np_day(view.np_day);
+        ui.set_home_np_month_year(view.np_month_year);
         ui.set_home_temp(view.temp);
         ui.set_home_cond(view.cond);
         ui.set_home_mood(view.mood);
         ui.set_home_detail(view.detail);
+        ui.set_home_phase(slint::SharedString::from(clock.phase.as_str()));
     }
     if let (Ok(world), Ok(clock), Ok(hub)) =
         (world_model(state), world_clock(state), hub_time(state))
@@ -206,6 +231,7 @@ fn refresh_all(ui: &GlanceApp, state: &AppState) {
         ui.set_dial_labels(ModelRc::new(VecModel::from(view.labels)));
         ui.set_dial_rotation(view.rotation);
         ui.set_home_selected(view.home_selected);
+        ui.set_world_phase(slint::SharedString::from(clock.phase.as_str()));
     }
     ui.set_page_index(page_index(state.page));
     ui.set_highlighted_dot(state.highlighted_dot);
@@ -504,7 +530,12 @@ fn handle_up(ui: &GlanceApp, state: &mut AppState, x: f32, y: f32) {
         } => {
             let dx = x - start_x;
             let dy = y - start_y;
-            let _ = (start_y, dy);
+            if decision != Decision::Horizontal
+                && start_y >= g.swipe_up_start
+                && dy <= -g.swipe_commit
+            {
+                open_app_drawer();
+            }
             if decision == Decision::Horizontal {
                 let target = match state.page {
                     Page::Home if dx <= -g.swipe_commit => Some(Page::World),

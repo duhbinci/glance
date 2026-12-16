@@ -1,0 +1,9 @@
+target
+.git
+.worktrees
+.opencode
+.github
+docs
+.env
+.env.*
+.pre-commit-config.yaml

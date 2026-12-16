@@ -1,5 +1,13 @@
 // PhoneBox theme tokens: colours, type scale, spacing and dial geometry.
 
+import "fonts/NotoSans-Regular.ttf";
+import "fonts/NotoSans-Medium.ttf";
+import "fonts/NotoSans-Bold.ttf";
+import "fonts/NotoSansMono-Bold.ttf";
+import "fonts/Mukta-Regular.ttf";
+import "fonts/Mukta-Medium.ttf";
+import "fonts/Mukta-Bold.ttf";
+
 export global Tokens {
     out property <color> sky-1: #6fa5df;
     out property <color> sky-2: #cfe3f5;
@@ -16,6 +24,30 @@ export global Tokens {
 
     out property <string> font-sans: "Noto Sans";
     out property <string> font-mono: "Noto Sans Mono";
+    out property <string> font-deva: "Mukta";
+
+    // Phase-aware colours matching PhoneBox tokens.css (.stage.day/.dusk/.dawn/.night).
+    public pure function ink-for(phase: string) -> color {
+        phase == "night" ? #eef2f8 : phase == "dusk" ? #1a1410 : phase == "dawn" ? #1a1430 : #141414
+    }
+    public pure function soft-for(phase: string) -> color {
+        phase == "night" ? #eef2f8b8 : phase == "dusk" ? #1a1410b8 : phase == "dawn" ? #1a1430bd : #141414b8
+    }
+    public pure function red-for(phase: string) -> color {
+        phase == "night" ? #ff5a62 : phase == "dawn" ? #b81f3a : #c3262e
+    }
+    public pure function ink-30-for(phase: string) -> color {
+        phase == "night" ? #eef2f84d : phase == "dusk" ? #1a14104d : phase == "dawn" ? #1a14304d : #1414144d
+    }
+    public pure function rim-for(phase: string) -> color {
+        phase == "night" ? #eef2f88c : phase == "dusk" ? #1a14108c : phase == "dawn" ? #1a14308c : #1414148c
+    }
+    public pure function tick-for(phase: string) -> color {
+        phase == "night" ? #eef2f8b3 : phase == "dusk" ? #1a1410b3 : phase == "dawn" ? #1a1430b3 : #141414b3
+    }
+    public pure function homebar-for(phase: string) -> color {
+        phase == "night" ? #eef2f84d : phase == "dusk" ? #1a14104d : phase == "dawn" ? #1a14304d : #1414144d
+    }
 
     public pure function cqh(h: length, value: float) -> length { h * (value / 100.0); }
     public pure function cqw(w: length, value: float) -> length { w * (value / 100.0); }

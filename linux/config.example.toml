@@ -1,0 +1,17 @@
+# Example configuration for glance-helper. Copy to /etc/glance-helper/config.toml.
+
+name = "Test helper"
+listen = ["0.0.0.0:47800"]
+advertise = ["192.0.2.10:47800"]
+data_dir = "/data"
+
+[modules.system]
+proc = "/host/proc"
+sys = "/host/sys"
+interface = "eth0"
+disks = [
+  { label = "root", path = "/host/root" },
+]
+
+[modules.docker]
+url = "http://127.0.0.1:2375"

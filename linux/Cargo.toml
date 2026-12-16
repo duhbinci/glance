@@ -1,0 +1,24 @@
+[package]
+name = "glance-helper"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+glance-protocol.workspace = true
+glance-helper-core = { workspace = true, features = ["modules-linux"] }
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+qrcode.workspace = true
+rustix.workspace = true
+if-addrs = "0.16.0"
+
+[dev-dependencies]
+glance-client.workspace = true
+
+[lints]
+workspace = true

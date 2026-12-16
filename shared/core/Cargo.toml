@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 jiff.workspace = true
+nepdate = { version = "1.0.0", features = ["jiff"] }
 thiserror.workspace = true
 
 [lints]

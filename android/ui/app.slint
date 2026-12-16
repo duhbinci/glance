@@ -14,10 +14,13 @@ export component GlanceApp inherits Window {
     in property <string> home-weekday: "WEDNESDAY";
     in property <string> home-day: "१६";
     in property <string> home-month-year: "DECEMBER २०२६";
+    in property <string> home-np-day: "१";
+    in property <string> home-np-month-year: "पुष २०८३";
     in property <string> home-temp: "१८°";
     in property <string> home-cond: "Haze";
     in property <string> home-mood: "haze";
     in property <string> home-detail: "H २१° · L ९°";
+    in property <string> home-phase: "day";
 
     in property <string> world-hh: "05";
     in property <string> world-mm: "54";
@@ -35,6 +38,7 @@ export component GlanceApp inherits Window {
     in property <[DialLabel]> dial-labels: [];
     in property <float> dial-rotation: 0;
     in property <bool> home-selected: true;
+    in property <string> world-phase: "day";
 
     in property <int> page-index: 0;
     in property <int> highlighted-dot: 0;
@@ -60,6 +64,7 @@ export component GlanceApp inherits Window {
     out property <length> layout-swipe-decide: Tokens.swipe-decide(root.height);
     out property <length> layout-swipe-commit: Tokens.swipe-commit(root.width);
     out property <length> layout-drag-threshold: Tokens.dial-drag-threshold(root.height);
+    out property <length> layout-swipe-up-start: root.height * 0.75;
 
     HomePage {
         x: 0;
@@ -76,10 +81,13 @@ export component GlanceApp inherits Window {
         home-weekday: root.home-weekday;
         home-day: root.home-day;
         home-month-year: root.home-month-year;
+        home-np-day: root.home-np-day;
+        home-np-month-year: root.home-np-month-year;
         home-temp: root.home-temp;
         home-cond: root.home-cond;
         home-mood: root.home-mood;
         home-detail: root.home-detail;
+        phase: root.home-phase;
     }
 
     WorldPage {
@@ -108,6 +116,7 @@ export component GlanceApp inherits Window {
         dial-labels: root.dial-labels;
         dial-rotation: root.dial-rotation;
         home-selected: root.home-selected;
+        phase: root.world-phase;
     }
 
     TouchArea {

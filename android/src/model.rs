@@ -31,6 +31,10 @@ pub struct HomeViewModel {
     pub day: SharedString,
     /// Uppercase month and year in Nepali digits.
     pub month_year: SharedString,
+    /// Bikram Sambat day in Devanagari digits.
+    pub np_day: SharedString,
+    /// Bikram Sambat month and year in Nepali.
+    pub np_month_year: SharedString,
     /// Current temperature in Nepali digits.
     pub temp: SharedString,
     /// Weather condition text.
@@ -98,6 +102,8 @@ pub fn home_view(model: &ClockModel, meta: CityMeta) -> HomeViewModel {
         weekday: SharedString::from(model.weekday.to_uppercase()),
         day: SharedString::from(model.day.as_str()),
         month_year: SharedString::from(format!("{} {}", model.month.to_uppercase(), model.year)),
+        np_day: SharedString::from(model.np_day.as_str()),
+        np_month_year: SharedString::from(format!("{} {}", model.np_month, model.np_year)),
         temp: SharedString::from(format!("{}°", ne(&meta.temperature.to_string()))),
         cond: SharedString::from(sample::condition(meta.mood)),
         mood: SharedString::from(meta.mood),

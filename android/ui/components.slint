@@ -82,7 +82,7 @@ export component Marquee inherits Rectangle {
 component WeatherPath inherits Path {
     in property <string> commands-text;
     in property <length> icon-size: 26px;
-    in property <color> icon-color: Tokens.ink;
+    in property <color> icon-color: #141414;
 
     x: 0;
     y: 0;
@@ -103,7 +103,7 @@ component WeatherPath inherits Path {
 export component WeatherIcon inherits Rectangle {
     in property <string> mood: "haze";
     in property <length> icon-size: 26px;
-    in property <color> icon-color: Tokens.ink;
+    in property <color> icon-color: #141414;
 
     width: root.icon-size;
     height: root.icon-size;

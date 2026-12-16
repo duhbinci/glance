@@ -26,6 +26,7 @@ export component WorldPage inherits Rectangle {
     in property <[DialLabel]> dial-labels;
     in property <float> dial-rotation: 0;
     in property <bool> home-selected: true;
+    in property <string> phase: "day";
 
     background: transparent;
 
@@ -34,7 +35,10 @@ export component WorldPage inherits Rectangle {
         y: 0;
         width: 100%;
         height: 100%;
-        source: @image-url("bg-world.png");
+        source: root.phase == "night" ? @image-url("bg-world-night.png")
+            : root.phase == "dusk" ? @image-url("bg-world-dusk.png")
+            : root.phase == "dawn" ? @image-url("bg-world-dawn.png")
+            : @image-url("bg-world-day.png");
         image-fit: fill;
     }
 
@@ -48,7 +52,7 @@ export component WorldPage inherits Rectangle {
         font-family: Tokens.font-sans;
         font-size: Tokens.clock-size(root.height);
         font-weight: 600;
-        color: Tokens.ink;
+        color: Tokens.ink-for(root.phase);
     }
     Text {
         x: root.content-left + Tokens.time-left(root.width);
@@ -57,7 +61,7 @@ export component WorldPage inherits Rectangle {
         font-family: Tokens.font-sans;
         font-size: Tokens.clock-size(root.height);
         font-weight: 600;
-        color: Tokens.ink;
+        color: Tokens.ink-for(root.phase);
     }
 
     Rectangle {
@@ -65,7 +69,7 @@ export component WorldPage inherits Rectangle {
         y: root.content-top + Tokens.rule-top(root.height);
         width: Tokens.rule-width(root.height);
         height: Tokens.rule-height(root.height);
-        background: Tokens.red;
+        background: Tokens.red-for(root.phase);
     }
 
     private property <length> side-x: root.content-left + Tokens.side-left(root.width);
@@ -79,7 +83,7 @@ export component WorldPage inherits Rectangle {
         font-size: Tokens.text-key(root.height);
         font-weight: 700;
         letter-spacing: Tokens.cqh(root.height, 0.4);
-        color: Tokens.ink;
+        color: Tokens.ink-for(root.phase);
     }
     Text {
         x: root.side-x;
@@ -88,7 +92,7 @@ export component WorldPage inherits Rectangle {
         font-family: Tokens.font-sans;
         font-size: Tokens.text-heading(root.height);
         font-weight: 600;
-        color: Tokens.ink;
+        color: Tokens.ink-for(root.phase);
     }
     Text {
         x: root.side-x;
@@ -98,7 +102,7 @@ export component WorldPage inherits Rectangle {
         font-size: Tokens.text-key(root.height);
         font-weight: 700;
         letter-spacing: Tokens.cqh(root.height, 0.4);
-        color: Tokens.ink;
+        color: Tokens.ink-for(root.phase);
     }
     Text {
         x: root.side-x;
@@ -107,7 +111,7 @@ export component WorldPage inherits Rectangle {
         font-family: Tokens.font-sans;
         font-size: Tokens.text-lead(root.height);
         font-weight: 600;
-        color: Tokens.ink;
+        color: Tokens.ink-for(root.phase);
     }
 
     private property <length> place-x: root.content-left + Tokens.place-left(root.width);
@@ -128,7 +132,7 @@ export component WorldPage inherits Rectangle {
             font-family: Tokens.font-sans;
             font-size: Tokens.city-size(root.height);
             font-weight: 600;
-            color: Tokens.ink;
+            color: Tokens.ink-for(root.phase);
             vertical-alignment: center;
             wrap: no-wrap;
             overflow: clip;
@@ -140,14 +144,14 @@ export component WorldPage inherits Rectangle {
             WeatherIcon {
                 mood: root.world-mood;
                 icon-size: Tokens.weather-icon-size(root.height);
-                icon-color: Tokens.ink;
+                icon-color: Tokens.ink-for(root.phase);
             }
             Text {
                 text: root.world-temp;
                 font-family: Tokens.font-sans;
                 font-size: Tokens.text-title(root.height);
                 font-weight: 600;
-                color: Tokens.ink;
+                color: Tokens.ink-for(root.phase);
                 vertical-alignment: center;
             }
             Text {
@@ -155,7 +159,7 @@ export component WorldPage inherits Rectangle {
                 font-family: Tokens.font-sans;
                 font-size: Tokens.text-key(root.height);
                 font-weight: 500;
-                color: Tokens.ink;
+                color: Tokens.ink-for(root.phase);
                 vertical-alignment: center;
             }
         }
@@ -169,7 +173,7 @@ export component WorldPage inherits Rectangle {
         font-family: Tokens.font-sans;
         font-size: Tokens.text-key(root.height);
         font-weight: 500;
-        color: Tokens.ink;
+        color: Tokens.ink-for(root.phase);
         wrap: no-wrap;
         overflow: clip;
     }
@@ -181,7 +185,7 @@ export component WorldPage inherits Rectangle {
         font-family: Tokens.font-sans;
         font-size: Tokens.text-small(root.height);
         font-weight: 500;
-        color: Tokens.ink;
+        color: Tokens.ink-for(root.phase);
         wrap: no-wrap;
         overflow: clip;
     }
@@ -198,6 +202,7 @@ export component WorldPage inherits Rectangle {
         rotation: root.dial-rotation;
         hub-time: root.world-hub-time;
         home-selected: root.home-selected;
+        phase: root.phase;
     }
 
     Rectangle {
@@ -207,6 +212,6 @@ export component WorldPage inherits Rectangle {
         width: Tokens.homebar-width(root.width);
         height: Tokens.homebar-height(root.height);
         border-radius: self.height / 2;
-        background: Tokens.homebar;
+        background: Tokens.homebar-for(root.phase);
     }
 }
