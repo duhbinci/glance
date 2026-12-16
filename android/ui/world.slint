@@ -1,0 +1,212 @@
+// World clock page styled after the PhoneBox World clock screen.
+
+import { Tokens } from "tokens.slint";
+import { DialLabel } from "types.slint";
+import { WeatherIcon } from "components.slint";
+import { Dial } from "dial.slint";
+
+export component WorldPage inherits Rectangle {
+    in property <length> inset-left: 0px;
+    in property <length> inset-top: 0px;
+    in property <length> inset-right: 0px;
+    in property <length> inset-bottom: 0px;
+    in property <string> world-hh: "05";
+    in property <string> world-mm: "54";
+    in property <string> world-ampm: "PM";
+    in property <string> world-weekday: "WEDNESDAY";
+    in property <string> world-day: "16";
+    in property <string> world-month: "DECEMBER";
+    in property <string> world-city: "Home";
+    in property <string> world-temp: "18°";
+    in property <string> world-cond: "Haze";
+    in property <string> world-mood: "haze";
+    in property <string> world-region: "Local time";
+    in property <string> world-sun: "Sunrise 06:00 AM · sunset 06:00 PM · 12 h";
+    in property <string> world-hub-time: "05:54";
+    in property <[DialLabel]> dial-labels;
+    in property <float> dial-rotation: 0;
+    in property <bool> home-selected: true;
+
+    background: transparent;
+
+    Image {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        source: @image-url("bg-world.png");
+        image-fit: fill;
+    }
+
+    private property <length> content-left: root.inset-left;
+    private property <length> content-top: root.inset-top;
+
+    Text {
+        x: root.content-left + Tokens.time-left(root.width);
+        y: root.content-top + Tokens.time-top(root.height);
+        text: root.world-hh;
+        font-family: Tokens.font-sans;
+        font-size: Tokens.clock-size(root.height);
+        font-weight: 600;
+        color: Tokens.ink;
+    }
+    Text {
+        x: root.content-left + Tokens.time-left(root.width);
+        y: root.content-top + Tokens.time-top(root.height) + Tokens.time-line-height(root.height);
+        text: root.world-mm;
+        font-family: Tokens.font-sans;
+        font-size: Tokens.clock-size(root.height);
+        font-weight: 600;
+        color: Tokens.ink;
+    }
+
+    Rectangle {
+        x: root.content-left + Tokens.rule-left(root.width);
+        y: root.content-top + Tokens.rule-top(root.height);
+        width: Tokens.rule-width(root.height);
+        height: Tokens.rule-height(root.height);
+        background: Tokens.red;
+    }
+
+    private property <length> side-x: root.content-left + Tokens.side-left(root.width);
+    private property <length> side-y: root.content-top + Tokens.side-top-world(root.height);
+
+    Text {
+        x: root.side-x;
+        y: root.side-y;
+        text: root.world-weekday;
+        font-family: Tokens.font-mono;
+        font-size: Tokens.text-key(root.height);
+        font-weight: 700;
+        letter-spacing: Tokens.cqh(root.height, 0.4);
+        color: Tokens.ink;
+    }
+    Text {
+        x: root.side-x;
+        y: root.side-y + Tokens.cqh(root.height, 4.8);
+        text: root.world-day;
+        font-family: Tokens.font-sans;
+        font-size: Tokens.text-heading(root.height);
+        font-weight: 600;
+        color: Tokens.ink;
+    }
+    Text {
+        x: root.side-x;
+        y: root.side-y + Tokens.cqh(root.height, 17.8);
+        text: root.world-month;
+        font-family: Tokens.font-mono;
+        font-size: Tokens.text-key(root.height);
+        font-weight: 700;
+        letter-spacing: Tokens.cqh(root.height, 0.4);
+        color: Tokens.ink;
+    }
+    Text {
+        x: root.side-x;
+        y: root.side-y + Tokens.cqh(root.height, 26.1);
+        text: root.world-ampm;
+        font-family: Tokens.font-sans;
+        font-size: Tokens.text-lead(root.height);
+        font-weight: 600;
+        color: Tokens.ink;
+    }
+
+    private property <length> place-x: root.content-left + Tokens.place-left(root.width);
+    private property <length> place-y: root.content-top + Tokens.place-top(root.height);
+    private property <length> head-h: Tokens.cqh(root.height, 10.3);
+
+    HorizontalLayout {
+        x: root.place-x;
+        y: root.place-y;
+        width: Tokens.place-width(root.width);
+        height: root.head-h;
+        spacing: Tokens.head-gap(root.width);
+        alignment: center;
+
+        Text {
+            text: root.world-city;
+            width: min(self.preferred-width, Tokens.cqw(root.width, 26.0));
+            font-family: Tokens.font-sans;
+            font-size: Tokens.city-size(root.height);
+            font-weight: 600;
+            color: Tokens.ink;
+            vertical-alignment: center;
+            wrap: no-wrap;
+            overflow: clip;
+        }
+        HorizontalLayout {
+            spacing: Tokens.weather-gap(root.width);
+            alignment: center;
+
+            WeatherIcon {
+                mood: root.world-mood;
+                icon-size: Tokens.weather-icon-size(root.height);
+                icon-color: Tokens.ink;
+            }
+            Text {
+                text: root.world-temp;
+                font-family: Tokens.font-sans;
+                font-size: Tokens.text-title(root.height);
+                font-weight: 600;
+                color: Tokens.ink;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.world-cond;
+                font-family: Tokens.font-sans;
+                font-size: Tokens.text-key(root.height);
+                font-weight: 500;
+                color: Tokens.ink;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    Text {
+        x: root.place-x;
+        y: root.place-y + root.head-h;
+        width: Tokens.place-width(root.width);
+        text: root.world-region;
+        font-family: Tokens.font-sans;
+        font-size: Tokens.text-key(root.height);
+        font-weight: 500;
+        color: Tokens.ink;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+    Text {
+        x: root.place-x;
+        y: root.place-y + root.head-h + Tokens.cqh(root.height, 6.5);
+        width: Tokens.place-width(root.width);
+        text: root.world-sun;
+        font-family: Tokens.font-sans;
+        font-size: Tokens.text-small(root.height);
+        font-weight: 500;
+        color: Tokens.ink;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+
+    private property <length> dial-size: Tokens.dial-size(root.height);
+
+    Dial {
+        x: root.width - root.inset-right - Tokens.gutter(root.width) - root.dial-size;
+        y: root.content-top + Tokens.dial-top(root.height);
+        width: root.dial-size;
+        height: root.dial-size;
+        page-height: root.height;
+        labels: root.dial-labels;
+        rotation: root.dial-rotation;
+        hub-time: root.world-hub-time;
+        home-selected: root.home-selected;
+    }
+
+    Rectangle {
+        x: (root.width - Tokens.homebar-width(root.width)) / 2;
+        y: root.height - root.inset-bottom - Tokens.homebar-bottom(root.height)
+            - Tokens.homebar-height(root.height);
+        width: Tokens.homebar-width(root.width);
+        height: Tokens.homebar-height(root.height);
+        border-radius: self.height / 2;
+        background: Tokens.homebar;
+    }
+}

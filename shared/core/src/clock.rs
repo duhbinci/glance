@@ -1,6 +1,6 @@
 //! Clock page model: formatted time and date.
 
-use jiff::civil::{Date, DateTime, Weekday};
+use jiff::civil::{DateTime, Weekday};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ZonedDateTime};
 use thiserror::Error;
@@ -17,12 +17,20 @@ pub struct ClockOptions {
 /// Formatted clock texts for one moment.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClockModel {
-    /// Time such as `14:05` or `2:05`.
+    /// Time such as `14:05` or `02:05`.
     pub time: String,
-    /// `AM` or `PM` on a 12-hour clock, empty on a 24-hour clock.
+    /// `am` or `pm` on a 12-hour clock, empty on a 24-hour clock.
     pub am_pm: String,
     /// Weekday and date such as `Thursday, 15 January`.
     pub date: String,
+    /// Weekday name such as `Thursday`.
+    pub weekday: String,
+    /// Day of the month in the selected digits.
+    pub day: String,
+    /// Month name such as `January`.
+    pub month: String,
+    /// Year in the selected digits.
+    pub year: String,
 }
 
 /// Errors while building a clock model.
@@ -49,10 +57,19 @@ impl ClockModel {
 
     pub(crate) fn from_local(local: &ZonedDateTime, options: ClockOptions) -> Self {
         let (time, am_pm) = format_time(local.datetime(), options);
+        let date = local.date();
+        let weekday = weekday_name(date.weekday()).to_owned();
+        let month = month_name(date.month()).to_owned();
+        let day = localize_digits(&date.day().to_string(), options.nepali_digits);
+        let year = localize_digits(&date.year().to_string(), options.nepali_digits);
         Self {
             time,
             am_pm,
-            date: format_date(local.date(), options.nepali_digits),
+            date: format!("{weekday}, {day} {month}"),
+            weekday,
+            day,
+            month,
+            year,
         }
     }
 }
@@ -67,10 +84,10 @@ pub(crate) fn format_time(local: DateTime, options: ClockOptions) -> (String, St
             12 => (12, true),
             _ => (hour - 12, true),
         };
-        let raw = format!("{hour}:{minute:02}");
+        let raw = format!("{hour:02}:{minute:02}");
         (
             localize_digits(&raw, options.nepali_digits),
-            if is_pm { "PM" } else { "AM" }.to_owned(),
+            if is_pm { "pm" } else { "am" }.to_owned(),
         )
     } else {
         let raw = format!("{hour:02}:{minute:02}");
@@ -78,8 +95,8 @@ pub(crate) fn format_time(local: DateTime, options: ClockOptions) -> (String, St
     }
 }
 
-pub(crate) fn format_date(date: Date, nepali_digits: bool) -> String {
-    let weekday = match date.weekday() {
+fn weekday_name(weekday: Weekday) -> &'static str {
+    match weekday {
         Weekday::Monday => "Monday",
         Weekday::Tuesday => "Tuesday",
         Weekday::Wednesday => "Wednesday",
@@ -87,8 +104,11 @@ pub(crate) fn format_date(date: Date, nepali_digits: bool) -> String {
         Weekday::Friday => "Friday",
         Weekday::Saturday => "Saturday",
         Weekday::Sunday => "Sunday",
-    };
-    let month = match date.month() {
+    }
+}
+
+fn month_name(month: i8) -> &'static str {
+    match month {
         1 => "January",
         2 => "February",
         3 => "March",
@@ -101,12 +121,11 @@ pub(crate) fn format_date(date: Date, nepali_digits: bool) -> String {
         10 => "October",
         11 => "November",
         _ => "December",
-    };
-    let day = localize_digits(&date.day().to_string(), nepali_digits);
-    format!("{weekday}, {day} {month}")
+    }
 }
 
-pub(crate) fn localize_digits(text: &str, nepali_digits: bool) -> String {
+/// Replaces Latin digits with Devanagari digits when enabled.
+pub fn localize_digits(text: &str, nepali_digits: bool) -> String {
     if !nepali_digits {
         return text.to_owned();
     }
@@ -150,17 +169,17 @@ mod tests {
         let midnight =
             ClockModel::from_instant(instant("2026-01-15T00:00:00Z"), "UTC", TWELVE).unwrap();
         assert_eq!(midnight.time, "12:00");
-        assert_eq!(midnight.am_pm, "AM");
+        assert_eq!(midnight.am_pm, "am");
 
         let noon =
             ClockModel::from_instant(instant("2026-01-15T12:00:00Z"), "UTC", TWELVE).unwrap();
         assert_eq!(noon.time, "12:00");
-        assert_eq!(noon.am_pm, "PM");
+        assert_eq!(noon.am_pm, "pm");
 
         let afternoon =
             ClockModel::from_instant(instant("2026-01-15T15:05:00Z"), "UTC", TWELVE).unwrap();
-        assert_eq!(afternoon.time, "3:05");
-        assert_eq!(afternoon.am_pm, "PM");
+        assert_eq!(afternoon.time, "03:05");
+        assert_eq!(afternoon.am_pm, "pm");
     }
 
     #[test]
@@ -188,8 +207,8 @@ mod tests {
         };
         let model =
             ClockModel::from_instant(instant("2026-01-15T15:05:00Z"), "UTC", options).unwrap();
-        assert_eq!(model.time, "३:०५");
-        assert_eq!(model.am_pm, "PM");
+        assert_eq!(model.time, "०३:०५");
+        assert_eq!(model.am_pm, "pm");
         assert_eq!(model.date, "Thursday, १५ January");
     }
 

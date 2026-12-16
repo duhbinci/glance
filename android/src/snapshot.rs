@@ -12,6 +12,8 @@ use slint::platform::{Platform, PlatformError, WindowAdapter, WindowEvent};
 use slint::{LogicalSize, Rgb8Pixel, SharedPixelBuffer};
 
 use crate::GlanceApp;
+use crate::cli::Options;
+use crate::runtime::{self, RuntimeError};
 
 /// Snapshot output size in physical pixels.
 pub const SNAPSHOT_WIDTH: u32 = 1600;
@@ -39,6 +41,8 @@ pub enum SnapshotError {
     Io(std::io::Error),
     /// The PNG encoder failed.
     Png(png::EncodingError),
+    /// The page models could not be built.
+    Runtime(RuntimeError),
 }
 
 impl fmt::Display for SnapshotError {
@@ -56,6 +60,7 @@ impl fmt::Display for SnapshotError {
             Self::NothingRendered => write!(formatter, "renderer did not draw the snapshot"),
             Self::Io(error) => write!(formatter, "cannot write PNG: {error}"),
             Self::Png(error) => write!(formatter, "cannot encode PNG: {error}"),
+            Self::Runtime(error) => write!(formatter, "{error}"),
         }
     }
 }
@@ -66,6 +71,7 @@ impl std::error::Error for SnapshotError {
             Self::Platform(error) => Some(error),
             Self::Io(error) => Some(error),
             Self::Png(error) => Some(error),
+            Self::Runtime(error) => Some(error),
             _ => None,
         }
     }
@@ -84,7 +90,7 @@ impl Platform for SnapshotPlatform {
 }
 
 /// Renders the page off-screen at 1600x720 physical pixels and writes a PNG.
-pub fn render_to_png(path: &Path) -> Result<(), SnapshotError> {
+pub fn render_to_png(path: &Path, options: &Options) -> Result<(), SnapshotError> {
     let window_slot: Rc<RefCell<Option<Rc<MinimalSoftwareWindow>>>> = Rc::new(RefCell::new(None));
     slint::platform::set_platform(Box::new(SnapshotPlatform {
         window: window_slot.clone(),
@@ -113,6 +119,8 @@ pub fn render_to_png(path: &Path) -> Result<(), SnapshotError> {
         });
     }
 
+    let runtime = runtime::attach(&component, options).map_err(SnapshotError::Runtime)?;
+
     api_window.request_redraw();
     let mut buffer = SharedPixelBuffer::<Rgb8Pixel>::new(SNAPSHOT_WIDTH, SNAPSHOT_HEIGHT);
     let drew = window.draw_if_needed(|renderer| {
@@ -133,6 +141,106 @@ pub fn render_to_png(path: &Path) -> Result<(), SnapshotError> {
         .map_err(SnapshotError::Png)?;
     png_writer.finish().map_err(SnapshotError::Png)?;
 
+    drop(runtime);
     drop(component);
     Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use crate::cli::Page;
+    use slint::LogicalPosition;
+    use slint::platform::{PointerEventButton, WindowEvent};
+    use std::rc::Rc;
+
+    fn press(window: &slint::Window, x: f32, y: f32) {
+        window.dispatch_event(WindowEvent::PointerPressed {
+            position: LogicalPosition::new(x, y),
+            button: PointerEventButton::Left,
+        });
+    }
+
+    fn move_to(window: &slint::Window, x: f32, y: f32) {
+        window.dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(x, y),
+        });
+    }
+
+    fn release(window: &slint::Window, x: f32, y: f32) {
+        window.dispatch_event(WindowEvent::PointerReleased {
+            position: LogicalPosition::new(x, y),
+            button: PointerEventButton::Left,
+        });
+    }
+
+    fn drag(window: &slint::Window, from: (f32, f32), to: (f32, f32)) {
+        press(window, from.0, from.1);
+        move_to(window, to.0, to.1);
+        release(window, to.0, to.1);
+    }
+
+    #[test]
+    fn pointer_gestures_work_end_to_end() {
+        let window_slot: Rc<RefCell<Option<Rc<MinimalSoftwareWindow>>>> =
+            Rc::new(RefCell::new(None));
+        slint::platform::set_platform(Box::new(SnapshotPlatform {
+            window: window_slot.clone(),
+        }))
+        .unwrap();
+        let component = GlanceApp::new().unwrap();
+        let window = window_slot
+            .borrow()
+            .as_ref()
+            .cloned()
+            .ok_or(SnapshotError::WindowUnavailable)
+            .unwrap();
+        let api_window: &slint::Window = &window;
+        api_window
+            .dispatch_event_with_result(WindowEvent::ScaleFactorChanged {
+                scale_factor: SNAPSHOT_SCALE_FACTOR,
+            })
+            .unwrap();
+        api_window.set_size(LogicalSize::new(LOGICAL_WIDTH, LOGICAL_HEIGHT));
+
+        let options = Options {
+            page: Page::Home,
+            at: Some("2026-12-16T12:09:00Z".parse().unwrap()),
+            ..Options::default()
+        };
+        let _runtime = crate::runtime::attach(&component, &options).unwrap();
+        api_window.request_redraw();
+        let mut buffer = SharedPixelBuffer::<Rgb8Pixel>::new(SNAPSHOT_WIDTH, SNAPSHOT_HEIGHT);
+        window.draw_if_needed(|renderer| {
+            renderer.render(buffer.make_mut_slice(), SNAPSHOT_WIDTH as usize);
+        });
+
+        assert_eq!(component.get_page_index(), 0);
+        assert_eq!(component.get_world_city().as_str(), "Home");
+
+        // Swipe left on Home goes to World.
+        drag(api_window, (600.0, 300.0), (500.0, 300.0));
+        assert_eq!(component.get_page_index(), 1);
+        assert_eq!(component.get_highlighted_dot(), 1);
+
+        // Dragging the compass dial selects a city and never changes page.
+        let cx = component.get_layout_dial_cx();
+        let cy = component.get_layout_dial_cy();
+        drag(api_window, (cx, cy - 40.0), (cx + 50.0, cy - 40.0));
+        assert_eq!(component.get_page_index(), 1);
+        assert!(!component.get_home_selected());
+        assert_eq!(component.get_world_city().as_str(), "London");
+
+        // Tapping the Home hub returns to Home.
+        press(api_window, cx, cy);
+        release(api_window, cx, cy);
+        assert!(component.get_home_selected());
+        assert_eq!(component.get_world_city().as_str(), "Home");
+
+        // Swipe right on World goes back to Home.
+        drag(api_window, (200.0, 300.0), (300.0, 300.0));
+        assert_eq!(component.get_page_index(), 0);
+        assert_eq!(component.get_highlighted_dot(), 0);
+    }
 }

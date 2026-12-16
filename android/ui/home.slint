@@ -1,0 +1,157 @@
+// Home clock page styled after the PhoneBox Home screen.
+
+import { Tokens } from "tokens.slint";
+import { WeatherIcon } from "components.slint";
+
+export component HomePage inherits Rectangle {
+    in property <length> inset-left: 0px;
+    in property <length> inset-top: 0px;
+    in property <length> inset-right: 0px;
+    in property <length> inset-bottom: 0px;
+    in property <string> home-hh: "०५";
+    in property <string> home-mm: "५४";
+    in property <string> home-weekday: "WEDNESDAY";
+    in property <string> home-day: "१६";
+    in property <string> home-month-year: "DECEMBER २०२६";
+    in property <string> home-temp: "१८°";
+    in property <string> home-cond: "Haze";
+    in property <string> home-mood: "haze";
+    in property <string> home-detail: "H २१° · L ९°";
+
+    background: transparent;
+
+    Image {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        source: @image-url("bg-home.png");
+        image-fit: fill;
+    }
+
+    private property <length> content-left: root.inset-left;
+    private property <length> content-top: root.inset-top;
+
+    // Two-line clock: HH over MM in Nepali digits, no AM/PM.
+    Text {
+        x: root.content-left + Tokens.time-left(root.width);
+        y: root.content-top + Tokens.time-top(root.height);
+        text: root.home-hh;
+        font-family: Tokens.font-sans;
+        font-size: Tokens.clock-size(root.height);
+        font-weight: 600;
+        color: Tokens.ink;
+    }
+    Text {
+        x: root.content-left + Tokens.time-left(root.width);
+        y: root.content-top + Tokens.time-top(root.height) + Tokens.time-line-height(root.height);
+        text: root.home-mm;
+        font-family: Tokens.font-sans;
+        font-size: Tokens.clock-size(root.height);
+        font-weight: 600;
+        color: Tokens.ink;
+    }
+
+    Rectangle {
+        x: root.content-left + Tokens.rule-left(root.width);
+        y: root.content-top + Tokens.rule-top(root.height);
+        width: Tokens.rule-width(root.height);
+        height: Tokens.rule-height(root.height);
+        background: Tokens.red;
+    }
+
+    // English weekday and Nepali-digit day / month / year beside the rule.
+    Text {
+        x: root.content-left + Tokens.side-left(root.width);
+        y: root.content-top + Tokens.side-top(root.height);
+        text: root.home-weekday;
+        font-family: Tokens.font-mono;
+        font-size: Tokens.text-key(root.height);
+        font-weight: 700;
+        letter-spacing: Tokens.cqh(root.height, 0.4);
+        color: Tokens.ink;
+    }
+    private property <length> side-top-y: root.content-top + Tokens.side-top(root.height);
+    private property <length> side-bottom-y: root.content-top + Tokens.side-top(root.height)
+        + Tokens.cqh(root.height, 34.0);
+    private property <length> month-y: root.side-bottom-y - Tokens.cqh(root.height, 5.8);
+    private property <length> date-y: root.month-y - Tokens.cqh(root.height, 22.6);
+    Text {
+        x: root.content-left + Tokens.side-left(root.width);
+        y: root.date-y;
+        text: root.home-day;
+        font-family: Tokens.font-sans;
+        font-size: Tokens.date-size(root.height);
+        font-weight: 600;
+        color: Tokens.ink;
+    }
+    Text {
+        x: root.content-left + Tokens.side-left(root.width);
+        y: root.month-y;
+        text: root.home-month-year;
+        font-family: Tokens.font-mono;
+        font-size: Tokens.text-key(root.height);
+        font-weight: 700;
+        letter-spacing: Tokens.cqh(root.height, 0.4);
+        color: Tokens.ink;
+    }
+
+    // Place, weather and day range.
+    private property <length> place-x: root.content-left + Tokens.place-left(root.width);
+    private property <length> place-y: root.content-top + Tokens.place-top(root.height);
+    private property <length> head-h: Tokens.cqh(root.height, 10.3);
+
+    HorizontalLayout {
+        x: root.place-x;
+        y: root.place-y;
+        width: Tokens.place-width(root.width);
+        height: root.head-h;
+        spacing: Tokens.head-gap(root.width);
+        alignment: center;
+
+        Text {
+            text: "Home";
+            font-family: Tokens.font-sans;
+            font-size: Tokens.city-size(root.height);
+            font-weight: 600;
+            color: Tokens.ink;
+            vertical-alignment: center;
+        }
+        HorizontalLayout {
+            spacing: Tokens.weather-gap(root.width);
+            alignment: center;
+
+            WeatherIcon {
+                mood: root.home-mood;
+                icon-size: Tokens.weather-icon-size(root.height);
+                icon-color: Tokens.ink;
+            }
+            Text {
+                text: root.home-temp;
+                font-family: Tokens.font-sans;
+                font-size: Tokens.text-title(root.height);
+                font-weight: 600;
+                color: Tokens.ink;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.home-cond;
+                font-family: Tokens.font-sans;
+                font-size: Tokens.text-key(root.height);
+                font-weight: 500;
+                color: Tokens.ink;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    Text {
+        x: root.place-x;
+        y: root.place-y + root.head-h;
+        text: root.home-detail;
+        font-family: Tokens.font-sans;
+        font-size: Tokens.text-small(root.height);
+        font-weight: 500;
+        color: Tokens.ink;
+    }
+}

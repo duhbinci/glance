@@ -34,12 +34,14 @@ pub struct WorldCity {
     pub name: String,
     /// Time such as `14:05` or `2:05`.
     pub time: String,
-    /// `AM` or `PM` on a 12-hour clock, empty on a 24-hour clock.
+    /// `am` or `pm` on a 12-hour clock, empty on a 24-hour clock.
     pub am_pm: String,
     /// Day relative to the home date, such as `Today`, `Tomorrow` or `In 2 days`.
     pub day_label: String,
-    /// Difference from home such as `+5:45`, `-3` or `Same time`.
+    /// Difference from home such as `+5:45`, `−3` or `Same time`.
     pub difference: String,
+    /// Difference from home in minutes, positive when ahead.
+    pub difference_minutes: i32,
     /// True from 06:00 up to 18:00 local time.
     pub is_day: bool,
     /// Degrees clockwise from midnight at the bottom of the 24-hour dial.
@@ -66,7 +68,7 @@ pub struct WorldModel {
     pub marks: Vec<WorldMark>,
     /// Home time at the shown moment.
     pub home_time: String,
-    /// `AM` or `PM` on a 12-hour clock, empty on a 24-hour clock.
+    /// `am` or `pm` on a 12-hour clock, empty on a 24-hour clock.
     pub home_am_pm: String,
     /// Home angle on the 24-hour dial, in degrees clockwise from midnight.
     pub home_angle: f64,
@@ -205,6 +207,7 @@ impl WorldModel {
                 am_pm,
                 day_label,
                 difference: format_difference(difference_minutes, options.nepali_digits),
+                difference_minutes,
                 is_day: (6..18).contains(&hour),
                 angle: dial_angle(local.hour(), local.minute()),
             });
@@ -266,7 +269,7 @@ fn format_difference(minutes: i32, nepali_digits: bool) -> String {
     if minutes == 0 {
         return "Same time".to_owned();
     }
-    let sign = if minutes > 0 { '+' } else { '-' };
+    let sign = if minutes > 0 { '+' } else { '\u{2212}' };
     let absolute = minutes.unsigned_abs();
     let hours = absolute / 60;
     let minutes_part = absolute % 60;
@@ -352,7 +355,7 @@ mod tests {
         let model = build("2026-01-15T12:00:00Z", "UTC", &cities, 0).unwrap();
         assert_eq!(model.cities[0].difference, "+5:45");
         assert_eq!(model.cities[0].time, "17:45");
-        assert_eq!(model.cities[1].difference, "-5");
+        assert_eq!(model.cities[1].difference, "\u{2212}5");
         assert_eq!(model.cities[1].time, "07:00");
         assert_eq!(model.cities[2].difference, "Same time");
         assert_eq!(model.cities[2].time, "12:00");
@@ -362,11 +365,11 @@ mod tests {
     fn daylight_saving_changes_difference_and_time() {
         let cities = [city("New York", "America/New_York")];
         let winter = build("2026-01-15T12:00:00Z", "UTC", &cities, 0).unwrap();
-        assert_eq!(winter.cities[0].difference, "-5");
+        assert_eq!(winter.cities[0].difference, "\u{2212}5");
         assert_eq!(winter.cities[0].time, "07:00");
 
         let summer = build("2026-07-15T12:00:00Z", "UTC", &cities, 0).unwrap();
-        assert_eq!(summer.cities[0].difference, "-4");
+        assert_eq!(summer.cities[0].difference, "\u{2212}4");
         assert_eq!(summer.cities[0].time, "08:00");
     }
 
@@ -490,9 +493,9 @@ mod tests {
             WorldModel::from_instant(instant("2026-01-15T12:00:00Z"), "UTC", &cities, options, 0)
                 .unwrap();
         assert_eq!(model.home_time, "१२:००");
-        assert_eq!(model.home_am_pm, "PM");
-        assert_eq!(model.cities[0].time, "५:४५");
-        assert_eq!(model.cities[0].am_pm, "PM");
+        assert_eq!(model.home_am_pm, "pm");
+        assert_eq!(model.cities[0].time, "०५:४५");
+        assert_eq!(model.cities[0].am_pm, "pm");
         assert_eq!(model.cities[0].difference, "+५:४५");
     }
 

@@ -1,0 +1,157 @@
+// Shared PhoneBox drawing components: marquee and weather line icons.
+
+import { Tokens } from "tokens.slint";
+
+export component Marquee inherits Rectangle {
+    in property <string> text;
+    in property <length> font-size;
+    in property <int> font-weight: 400;
+    in property <string> font-family: Tokens.font-sans;
+    in property <color> text-color;
+    in property <bool> active: true;
+    in property <bool> centered: false;
+    in property <bool> right-aligned: false;
+
+    clip: true;
+    background: transparent;
+
+    private property <length> content-width: content.preferred-width;
+    private property <length> overflow: max(0px, content-width - root.width);
+    private property <bool> overflowing: overflow > 0px;
+    private property <bool> scrolling: false;
+    private property <length> offset: 0px;
+    private property <duration> scroll-duration: (((root.overflow / 1px) / 40.0) * 1s);
+
+    animate offset {
+        duration: root.scrolling ? root.scroll-duration : 0ms;
+        easing: linear;
+    }
+
+    changed active => {
+        if (!root.active) {
+            root.scrolling = false;
+            root.offset = 0px;
+        }
+    }
+
+    changed text => {
+        root.scrolling = false;
+        root.offset = 0px;
+        wait_timer.restart();
+    }
+
+    content := Text {
+        x: root.overflowing
+            ? -root.offset
+            : (root.centered
+                ? (root.width - self.preferred-width) / 2
+                : (root.right-aligned ? root.width - self.preferred-width : 0px));
+        y: 0;
+        width: self.preferred-width;
+        height: root.height;
+        text: root.text;
+        font-family: root.font-family;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        color: root.text-color;
+        horizontal-alignment: left;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+
+    wait_timer := Timer {
+        interval: 2s;
+        running: root.active && root.overflowing && !root.scrolling;
+        triggered() => {
+            root.scrolling = true;
+            root.offset = -root.overflow;
+        }
+    }
+
+    reset_timer := Timer {
+        interval: root.scroll-duration + 2s;
+        running: root.active && root.overflowing && root.scrolling;
+        triggered() => {
+            root.scrolling = false;
+            root.offset = 0px;
+        }
+    }
+}
+
+component WeatherPath inherits Path {
+    in property <string> commands-text;
+    in property <length> icon-size: 26px;
+    in property <color> icon-color: Tokens.ink;
+
+    x: 0;
+    y: 0;
+    width: root.icon-size;
+    height: root.icon-size;
+    viewbox-x: 0;
+    viewbox-y: 0;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    fill: transparent;
+    stroke: root.icon-color;
+    stroke-width: root.icon-size * (1.8 / 24.0);
+    stroke-line-cap: round;
+    stroke-line-join: round;
+    commands: root.commands-text;
+}
+
+export component WeatherIcon inherits Rectangle {
+    in property <string> mood: "haze";
+    in property <length> icon-size: 26px;
+    in property <color> icon-color: Tokens.ink;
+
+    width: root.icon-size;
+    height: root.icon-size;
+    background: transparent;
+
+    if (root.mood == "haze") : WeatherPath {
+        commands-text: "M8 13a4 4 0 0 1 8 0M12 5v2M5.5 7.5l1.4 1.4M18.5 7.5l-1.4 1.4M3 16h18M6 20h12";
+        icon-size: root.icon-size;
+        icon-color: root.icon-color;
+    }
+    if (root.mood == "clear") : WeatherPath {
+        commands-text: "M12 8a4 4 0 1 0 0.01 0zM12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4";
+        icon-size: root.icon-size;
+        icon-color: root.icon-color;
+    }
+    if (root.mood == "partly") : WeatherPath {
+        commands-text: "M8 5a3.2 3.2 0 1 0 0.01 0zM8 2v1.2M2 8h1.2M12.8 8H14M3.8 3.8l.9.9M12.2 3.8l-.9.9M3.8 12.2l.9-.9M10 20h6.5a3.5 3.5 0 0 0 .4-7A5 5 0 0 0 10.3 14.2 3 3 0 0 0 10 20z";
+        icon-size: root.icon-size;
+        icon-color: root.icon-color;
+    }
+    if (root.mood == "overcast") : WeatherPath {
+        commands-text: "M7 17h9.5a3.5 3.5 0 0 0 .4-7A5 5 0 0 0 7.3 11.2 3 3 0 0 0 7 17z";
+        icon-size: root.icon-size;
+        icon-color: root.icon-color;
+    }
+    if (root.mood == "drizzle") : WeatherPath {
+        commands-text: "M7 14h9.5a3.5 3.5 0 0 0 .4-7A5 5 0 0 0 7.3 8.2 3 3 0 0 0 7 14zM9 17.5l-1 2.5M15 17.5l-1 2.5";
+        icon-size: root.icon-size;
+        icon-color: root.icon-color;
+    }
+    if (root.mood == "rain") : WeatherPath {
+        commands-text: "M7 14h9.5a3.5 3.5 0 0 0 .4-7A5 5 0 0 0 7.3 8.2 3 3 0 0 0 7 14zM8 17.5l-1 2.5M12 17.5l-1 2.5M16 17.5l-1 2.5";
+        icon-size: root.icon-size;
+        icon-color: root.icon-color;
+    }
+    if (root.mood == "snow") : WeatherPath {
+        commands-text: "M7 14h9.5a3.5 3.5 0 0 0 .4-7A5 5 0 0 0 7.3 8.2 3 3 0 0 0 7 14zM8 18h.01M12 20h.01M16 18h.01";
+        icon-size: root.icon-size;
+        icon-color: root.icon-color;
+    }
+    if (root.mood == "fog") : WeatherPath {
+        commands-text: "M4 8h16M3 12h14M6 16h15M3 20h11";
+        icon-size: root.icon-size;
+        icon-color: root.icon-color;
+    }
+    if (root.mood == "storm") : WeatherPath {
+        commands-text: "M7 14h9.5a3.5 3.5 0 0 0 .4-7A5 5 0 0 0 7.3 8.2 3 3 0 0 0 7 14zM12.5 15.5L10 19h3.5L11.5 22.5";
+        icon-size: root.icon-size;
+        icon-color: root.icon-color;
+    }
+}

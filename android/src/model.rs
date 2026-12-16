@@ -1,123 +1,262 @@
 //! Rust-side views of the core page models, ready for Slint properties.
 
-use glance_core::clock::ClockModel;
-use glance_core::world::{WorldModel, format_offset, mark_label};
+use glance_core::clock::{ClockModel, localize_digits};
+use glance_core::world::WorldModel;
 use slint::SharedString;
 
-/// Slint-ready texts for the Home clock.
+use crate::sample::{self, CityMeta};
+use crate::ui::DialLabel;
+
+/// Split parts of a formatted clock for the two-line PhoneBox clock.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClockParts {
+    /// Padded two-digit hour.
+    pub hh: String,
+    /// Two-digit minute.
+    pub mm: String,
+    /// Lowercase am/pm, empty on a 24-hour clock.
+    pub am_pm: String,
+}
+
+/// Slint-ready values for the Home page.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HomeViewModel {
-    /// Large time text.
-    pub time: SharedString,
-    /// AM/PM text, empty on a 24-hour clock.
-    pub am_pm: SharedString,
-    /// Weekday and date text.
-    pub date: SharedString,
+    /// Padded two-digit hour in Nepali digits.
+    pub hh: SharedString,
+    /// Two-digit minute in Nepali digits.
+    pub mm: SharedString,
+    /// Uppercase weekday.
+    pub weekday: SharedString,
+    /// Day of month in Nepali digits.
+    pub day: SharedString,
+    /// Uppercase month and year in Nepali digits.
+    pub month_year: SharedString,
+    /// Current temperature in Nepali digits.
+    pub temp: SharedString,
+    /// Weather condition text.
+    pub cond: SharedString,
+    /// Weather mood key for the line icon.
+    pub mood: SharedString,
+    /// High/low line in Nepali digits.
+    pub detail: SharedString,
 }
 
-/// Slint-ready fields for one city row.
-#[derive(Clone, Debug, PartialEq)]
-pub struct CityRowView {
-    /// City display name.
-    pub name: SharedString,
-    /// Row number shown in the chip and dial mark, already localized.
-    pub number: SharedString,
-    /// City time text.
-    pub time: SharedString,
-    /// AM/PM text, empty on a 24-hour clock.
-    pub am_pm: SharedString,
-    /// Relative day label.
-    pub day_label: SharedString,
-    /// Difference from home.
-    pub difference: SharedString,
-    /// Day or night at the city.
-    pub is_day: bool,
-    /// Dial angle in degrees.
-    pub angle: f32,
-}
-
-/// Slint-ready fields for one dial mark.
-#[derive(Clone, Debug, PartialEq)]
-pub struct MarkView {
-    /// Dial angle in degrees.
-    pub angle: f32,
-    /// Lane, 0 outer to 2 inner.
-    pub lane: u8,
-    /// Row number or `+N`, already localized.
-    pub label: SharedString,
-    /// True when several cities share this mark.
-    pub shared: bool,
-    /// First city index for the city colour.
-    pub city_index: usize,
-}
-
-/// Slint-ready view of the World clock model.
+/// Slint-ready values for the World clock page.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorldViewModel {
-    /// Shown home time.
-    pub home_time: SharedString,
-    /// Shown home AM/PM text, empty on a 24-hour clock.
-    pub home_am_pm: SharedString,
-    /// Home hand angle in degrees.
-    pub home_angle: f32,
-    /// Dial offset in minutes.
-    pub dial_offset_minutes: i32,
-    /// True when the dial is not showing now.
-    pub dial_is_offset: bool,
-    /// Formatted offset text, empty when not offset.
-    pub offset_text: SharedString,
-    /// City rows.
-    pub cities: Vec<CityRowView>,
-    /// Dial marks.
-    pub marks: Vec<MarkView>,
+    /// Padded two-digit hour of the selected city.
+    pub hh: SharedString,
+    /// Two-digit minute of the selected city.
+    pub mm: SharedString,
+    /// Uppercase AM/PM of the selected city.
+    pub am_pm: SharedString,
+    /// Uppercase weekday.
+    pub weekday: SharedString,
+    /// Day of month.
+    pub day: SharedString,
+    /// Uppercase month.
+    pub month: SharedString,
+    /// Selected city name, or `Home`.
+    pub city: SharedString,
+    /// Current temperature.
+    pub temp: SharedString,
+    /// Weather condition text.
+    pub cond: SharedString,
+    /// Weather mood key for the line icon.
+    pub mood: SharedString,
+    /// Region and time difference line.
+    pub region: SharedString,
+    /// Sunrise/sunset line.
+    pub sun: SharedString,
+    /// Home time shown in the hub.
+    pub hub_time: SharedString,
+    /// Compass city labels and offsets.
+    pub labels: Vec<DialLabel>,
+    /// Current card rotation in degrees.
+    pub rotation: f32,
+    /// True when the Home hub is selected.
+    pub home_selected: bool,
 }
 
-/// Converts a clock model to Slint-ready properties.
-pub fn home_view(model: &ClockModel) -> HomeViewModel {
-    HomeViewModel {
-        time: SharedString::from(model.time.as_str()),
-        am_pm: SharedString::from(model.am_pm.as_str()),
-        date: SharedString::from(model.date.as_str()),
+/// Splits a formatted time into the two-line clock parts.
+pub fn clock_parts(model: &ClockModel) -> ClockParts {
+    let (hour, minute) = model.time.split_once(':').unwrap_or((&model.time, "00"));
+    ClockParts {
+        hh: hour.to_owned(),
+        mm: minute.to_owned(),
+        am_pm: model.am_pm.clone(),
     }
 }
 
-/// Converts a World clock model to Slint-ready properties.
-pub fn world_view(model: &WorldModel, nepali_digits: bool) -> WorldViewModel {
-    let cities = model
+/// Converts a Home clock model and its sample weather into Slint values.
+pub fn home_view(model: &ClockModel, meta: CityMeta) -> HomeViewModel {
+    let parts = clock_parts(model);
+    let ne = |text: &str| localize_digits(text, true);
+    HomeViewModel {
+        hh: SharedString::from(parts.hh),
+        mm: SharedString::from(parts.mm),
+        weekday: SharedString::from(model.weekday.to_uppercase()),
+        day: SharedString::from(model.day.as_str()),
+        month_year: SharedString::from(format!("{} {}", model.month.to_uppercase(), model.year)),
+        temp: SharedString::from(format!("{}°", ne(&meta.temperature.to_string()))),
+        cond: SharedString::from(sample::condition(meta.mood)),
+        mood: SharedString::from(meta.mood),
+        detail: SharedString::from(format!(
+            "H {}° · L {}°",
+            ne(&meta.high.to_string()),
+            ne(&meta.low.to_string())
+        )),
+    }
+}
+
+fn ahead_text(minutes: i32) -> String {
+    if minutes == 0 {
+        return "same time as Home".to_owned();
+    }
+    let absolute = minutes.unsigned_abs();
+    let hours = absolute / 60;
+    let mins = absolute % 60;
+    let mut amount = String::new();
+    if hours > 0 {
+        amount.push_str(&format!("{hours} h"));
+    }
+    if mins > 0 {
+        if !amount.is_empty() {
+            amount.push(' ');
+        }
+        amount.push_str(&format!("{mins} min"));
+    }
+    let direction = if minutes > 0 { "ahead of" } else { "behind" };
+    format!("{amount} {direction} Home")
+}
+
+/// Builds the compass city labels with collision separation in normalized dial-radius units.
+pub fn dial_labels(world: &WorldModel, rotation: f32, selected: Option<usize>) -> Vec<DialLabel> {
+    let count = world.cities.len();
+    let mut points: Vec<(f32, f32)> = Vec::with_capacity(count);
+    let mut meta: Vec<CityMeta> = Vec::with_capacity(count);
+    for index in 0..count {
+        let item = sample::city_meta(index).unwrap_or(sample::home_meta());
+        meta.push(item);
+        let angle = (item.bearing + rotation).to_radians();
+        points.push((angle.sin() * 0.56, -angle.cos() * 0.56));
+    }
+
+    let box_w = 0.35_f32;
+    let box_h = 0.27_f32;
+    for _ in 0..14 {
+        for a in 0..count {
+            for b in (a + 1)..count {
+                let dx = points[b].0 - points[a].0;
+                let dy = points[b].1 - points[a].1;
+                let ox = box_w + 0.05 - dx.abs();
+                let oy = box_h + 0.03 - dy.abs();
+                if ox <= 0.0 || oy <= 0.0 {
+                    continue;
+                }
+                if oy < ox {
+                    let shift = if dy < 0.0 { -1.0 } else { 1.0 } * oy / 2.0;
+                    points[a].1 -= shift;
+                    points[b].1 += shift;
+                } else {
+                    let shift = if dx < 0.0 { -1.0 } else { 1.0 } * ox / 2.0;
+                    points[a].0 -= shift;
+                    points[b].0 += shift;
+                }
+            }
+        }
+        for k in 0..4 {
+            let angle = (rotation + k as f32 * 90.0).to_radians();
+            let cx = angle.sin() * 0.8;
+            let cy = -angle.cos() * 0.8;
+            for point in &mut points {
+                let dx = point.0 - cx;
+                let dy = point.1 - cy;
+                let ox = 0.233 - dx.abs();
+                let oy = 0.193 - dy.abs();
+                if ox > 0.0 && oy > 0.0 {
+                    if oy < ox {
+                        point.1 += if dy < 0.0 { -1.0 } else { 1.0 } * oy;
+                    } else {
+                        point.0 += if dx < 0.0 { -1.0 } else { 1.0 } * ox;
+                    }
+                }
+            }
+        }
+    }
+
+    world
         .cities
         .iter()
         .enumerate()
-        .map(|(index, city)| CityRowView {
-            name: SharedString::from(city.name.as_str()),
-            number: SharedString::from(mark_label(&[index], nepali_digits)),
-            time: SharedString::from(city.time.as_str()),
-            am_pm: SharedString::from(city.am_pm.as_str()),
-            day_label: SharedString::from(city.day_label.as_str()),
-            difference: SharedString::from(city.difference.as_str()),
-            is_day: city.is_day,
-            angle: city.angle as f32,
+        .map(|(index, city)| {
+            let (mut x, mut y) = points.get(index).copied().unwrap_or((0.0, -0.56));
+            let length = (x * x + y * y).sqrt();
+            let max_radius = if count > 6 { 1.05 } else { 0.70 };
+            let target = length.clamp(0.32, max_radius);
+            if length > 0.0001 {
+                let scale = target / length;
+                x *= scale;
+                y *= scale;
+            } else {
+                y = -0.56;
+            }
+            let item = meta.get(index).copied().unwrap_or_else(sample::home_meta);
+            DialLabel {
+                code: SharedString::from(item.code),
+                time: SharedString::from(city.time.as_str()),
+                x,
+                y,
+                angle: (item.bearing + rotation).rem_euclid(360.0),
+                selected: selected == Some(index),
+                city_index: i32::try_from(index).unwrap_or(i32::MAX),
+            }
         })
-        .collect();
-    let marks = model
-        .marks
-        .iter()
-        .map(|mark| MarkView {
-            angle: mark.angle as f32,
-            lane: mark.lane,
-            label: SharedString::from(mark_label(&mark.cities, nepali_digits)),
-            shared: mark.cities.len() > 1,
-            city_index: mark.cities.first().copied().unwrap_or(0),
-        })
-        .collect();
+        .collect()
+}
+
+/// Converts the selected city clock, world model and sample weather into Slint values.
+pub fn world_view(
+    clock: &ClockModel,
+    world: &WorldModel,
+    selected: Option<usize>,
+    rotation: f32,
+    hub_time: &str,
+) -> WorldViewModel {
+    let parts = clock_parts(clock);
+    let meta = selected
+        .and_then(sample::city_meta)
+        .unwrap_or_else(sample::home_meta);
+    let city_name = selected
+        .and_then(|index| world.cities.get(index))
+        .map_or_else(|| "Home".to_owned(), |city| city.name.clone());
+    let region = match selected {
+        None => "Local time".to_owned(),
+        Some(index) => {
+            let difference = world
+                .cities
+                .get(index)
+                .map_or(0, |city| city.difference_minutes);
+            format!("{} · {}", meta.region, ahead_text(difference))
+        }
+    };
     WorldViewModel {
-        home_time: SharedString::from(model.home_time.as_str()),
-        home_am_pm: SharedString::from(model.home_am_pm.as_str()),
-        home_angle: model.home_angle as f32,
-        dial_offset_minutes: model.dial_offset_minutes,
-        dial_is_offset: model.dial_is_offset,
-        offset_text: SharedString::from(format_offset(model.dial_offset_minutes, nepali_digits)),
-        cities,
-        marks,
+        hh: SharedString::from(parts.hh),
+        mm: SharedString::from(parts.mm),
+        am_pm: SharedString::from(parts.am_pm.to_uppercase()),
+        weekday: SharedString::from(clock.weekday.to_uppercase()),
+        day: SharedString::from(clock.day.as_str()),
+        month: SharedString::from(clock.month.to_uppercase()),
+        city: SharedString::from(city_name),
+        temp: SharedString::from(format!("{}°", meta.temperature)),
+        cond: SharedString::from(sample::condition(meta.mood)),
+        mood: SharedString::from(meta.mood),
+        region: SharedString::from(region),
+        sun: SharedString::from("Sunrise 06:00 AM · sunset 06:00 PM · 12 h"),
+        hub_time: SharedString::from(hub_time),
+        labels: dial_labels(world, rotation, selected),
+        rotation,
+        home_selected: selected.is_none(),
     }
 }
 
@@ -126,83 +265,120 @@ pub fn world_view(model: &WorldModel, nepali_digits: bool) -> WorldViewModel {
 mod tests {
     use super::*;
     use glance_core::clock::ClockOptions;
-    use glance_core::world::City;
+    use glance_core::world::{City, WorldModel};
 
     fn instant(text: &str) -> glance_core::Timestamp {
         text.parse().unwrap()
     }
 
     #[test]
-    fn home_view_copies_formatted_texts() {
+    fn clock_parts_pads_hours_and_splits_minutes() {
         let options = ClockOptions {
             twelve_hour: true,
             nepali_digits: false,
         };
         let model =
-            ClockModel::from_instant(instant("2026-01-15T15:05:00Z"), "UTC", options).unwrap();
-        let view = home_view(&model);
-        assert_eq!(view.time.as_str(), "3:05");
-        assert_eq!(view.am_pm.as_str(), "PM");
-        assert_eq!(view.date.as_str(), "Thursday, 15 January");
+            ClockModel::from_instant(instant("2026-12-16T12:09:00Z"), "Asia/Kathmandu", options)
+                .unwrap();
+        let parts = clock_parts(&model);
+        assert_eq!(parts.hh, "05");
+        assert_eq!(parts.mm, "54");
+        assert_eq!(parts.am_pm, "pm");
     }
 
     #[test]
-    fn world_view_builds_rows_marks_and_offset_text() {
-        let cities: Vec<City> = ["London", "London", "London", "London"]
-            .iter()
-            .map(|name| City {
-                name: (*name).to_owned(),
-                zone: "Europe/London".to_owned(),
-            })
-            .collect();
-        let options = ClockOptions {
-            twelve_hour: false,
-            nepali_digits: false,
-        };
-        let model = WorldModel::from_instant(
-            instant("2026-01-15T12:00:00Z"),
-            "UTC",
-            &cities,
-            options,
-            -765,
-        )
-        .unwrap();
-        let view = world_view(&model, false);
-        assert_eq!(view.home_time.as_str(), "23:15");
-        assert_eq!(view.home_am_pm.as_str(), "");
-        assert_eq!(view.home_angle, 348.75);
-        assert_eq!(view.dial_offset_minutes, -765);
-        assert!(view.dial_is_offset);
-        assert_eq!(view.offset_text.as_str(), "\u{2212}12:45");
-        assert_eq!(view.cities.len(), 4);
-        assert_eq!(view.cities[0].number.as_str(), "1");
-        assert_eq!(view.cities[0].day_label.as_str(), "Today");
-        assert_eq!(view.cities[3].number.as_str(), "4");
-        assert_eq!(view.marks.len(), 3);
-        assert_eq!(view.marks[0].label.as_str(), "1");
-        assert!(!view.marks[0].shared);
-        assert_eq!(view.marks[2].label.as_str(), "+2");
-        assert!(view.marks[2].shared);
-    }
-
-    #[test]
-    fn nepali_mark_labels_and_offset_text() {
-        let cities = [City {
-            name: "Kathmandu".to_owned(),
-            zone: "Asia/Kathmandu".to_owned(),
-        }];
+    fn home_view_localizes_every_number() {
         let options = ClockOptions {
             twelve_hour: true,
             nepali_digits: true,
         };
         let model =
-            WorldModel::from_instant(instant("2026-01-15T12:00:00Z"), "UTC", &cities, options, 75)
+            ClockModel::from_instant(instant("2026-12-16T12:09:00Z"), "Asia/Kathmandu", options)
                 .unwrap();
-        let view = world_view(&model, true);
-        assert_eq!(view.cities[0].number.as_str(), "१");
-        assert_eq!(view.marks[0].label.as_str(), "१");
-        assert_eq!(view.offset_text.as_str(), "+१:१५");
-        assert_eq!(view.home_time.as_str(), "१:१५");
-        assert_eq!(view.home_am_pm.as_str(), "PM");
+        let view = home_view(&model, sample::home_meta());
+        assert_eq!(view.hh.as_str(), "०५");
+        assert_eq!(view.mm.as_str(), "५४");
+        assert_eq!(view.weekday.as_str(), "WEDNESDAY");
+        assert_eq!(view.day.as_str(), "१६");
+        assert_eq!(view.month_year.as_str(), "DECEMBER २०२६");
+        assert_eq!(view.temp.as_str(), "१८°");
+        assert_eq!(view.cond.as_str(), "Haze");
+        assert_eq!(view.detail.as_str(), "H २१° · L ९°");
+    }
+
+    #[test]
+    fn world_view_selected_city_and_home() {
+        let cities = sample::sample_cities(6);
+        let options = ClockOptions {
+            twelve_hour: true,
+            nepali_digits: false,
+        };
+        let at = instant("2026-12-16T12:09:00Z");
+        let world = WorldModel::from_instant(at, sample::HOME_ZONE, &cities, options, 0).unwrap();
+        let home_clock = ClockModel::from_instant(at, sample::HOME_ZONE, options).unwrap();
+        let hub = clock_parts(&home_clock);
+        let hub_time = format!("{}:{}", hub.hh, hub.mm);
+        let view = world_view(&home_clock, &world, None, 0.0, &hub_time);
+        assert_eq!(view.hh.as_str(), "05");
+        assert_eq!(view.mm.as_str(), "54");
+        assert_eq!(view.am_pm.as_str(), "PM");
+        assert_eq!(view.city.as_str(), "Home");
+        assert_eq!(view.region.as_str(), "Local time");
+        assert_eq!(view.hub_time.as_str(), "05:54");
+        assert!(view.home_selected);
+        assert_eq!(view.labels.len(), 6);
+        assert_eq!(view.labels[0].code.as_str(), "LON");
+        assert_eq!(view.labels[0].time.as_str(), "12:09");
+        assert_eq!(view.labels[3].time.as_str(), "11:09");
+
+        let london_clock = ClockModel::from_instant(at, &cities[0].zone, options).unwrap();
+        let london = world_view(&london_clock, &world, Some(0), 50.0, &hub_time);
+        assert_eq!(london.city.as_str(), "London");
+        assert_eq!(
+            london.region.as_str(),
+            "United Kingdom · 5 h 45 min behind Home"
+        );
+        assert!(london.labels[0].selected);
+        assert!(!london.home_selected);
+    }
+
+    #[test]
+    fn dial_labels_wrap_around_the_pointer() {
+        let cities = [
+            City {
+                name: "London".to_owned(),
+                zone: "Europe/London".to_owned(),
+            },
+            City {
+                name: "New York".to_owned(),
+                zone: "America/New_York".to_owned(),
+            },
+        ];
+        let options = ClockOptions {
+            twelve_hour: true,
+            nepali_digits: false,
+        };
+        let world = WorldModel::from_instant(
+            instant("2026-12-16T12:09:00Z"),
+            sample::HOME_ZONE,
+            &cities,
+            options,
+            0,
+        )
+        .unwrap();
+        let labels = dial_labels(&world, 50.0, Some(0));
+        assert_eq!(labels.len(), 2);
+        assert!((labels[0].angle - 0.0).abs() < 1e-4);
+        for label in labels {
+            assert!((label.x * label.x + label.y * label.y).sqrt() >= 0.45 - 1e-4);
+        }
+    }
+
+    #[test]
+    fn ahead_text_matches_phonebox_wording() {
+        assert_eq!(ahead_text(0), "same time as Home");
+        assert_eq!(ahead_text(345), "5 h 45 min ahead of Home");
+        assert_eq!(ahead_text(-300), "5 h behind Home");
+        assert_eq!(ahead_text(15), "15 min ahead of Home");
     }
 }

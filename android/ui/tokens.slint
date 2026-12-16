@@ -1,0 +1,74 @@
+// PhoneBox theme tokens: colours, type scale, spacing and dial geometry.
+
+export global Tokens {
+    out property <color> sky-1: #6fa5df;
+    out property <color> sky-2: #cfe3f5;
+    out property <color> ink: #141414;
+    out property <color> on-ink: #ffffff;
+    out property <color> soft: #141414b8;
+    out property <color> red: #c3262e;
+    out property <color> tile: #ffffff57;
+    out property <color> track: #1414142e;
+    out property <color> ink-30: #1414144d;
+    out property <color> rim: #1414148c;
+    out property <color> tick: #141414b3;
+    out property <color> homebar: #1414144d;
+
+    out property <string> font-sans: "Noto Sans";
+    out property <string> font-mono: "Noto Sans Mono";
+
+    public pure function cqh(h: length, value: float) -> length { h * (value / 100.0); }
+    public pure function cqw(w: length, value: float) -> length { w * (value / 100.0); }
+
+    // Type scale in cqh (fractions of panel height).
+    public pure function text-floor(h: length) -> length { cqh(h, 3.0); }
+    public pure function text-label(h: length) -> length { cqh(h, 3.2); }
+    public pure function text-note(h: length) -> length { cqh(h, 3.6); }
+    public pure function text-caption(h: length) -> length { cqh(h, 3.9); }
+    public pure function text-small(h: length) -> length { cqh(h, 4.0); }
+    public pure function text-body(h: length) -> length { cqh(h, 4.2); }
+    public pure function text-strong(h: length) -> length { cqh(h, 4.4); }
+    public pure function text-key(h: length) -> length { cqh(h, 5.0); }
+    public pure function text-lead(h: length) -> length { cqh(h, 5.6); }
+    public pure function text-callout(h: length) -> length { cqh(h, 6.0); }
+    public pure function text-title(h: length) -> length { cqh(h, 7.2); }
+    public pure function text-heading(h: length) -> length { cqh(h, 10.0); }
+    public pure function clock-size(h: length) -> length { cqh(h, 19.5); }
+    public pure function city-size(h: length) -> length { cqh(h, 9.5); }
+    public pure function date-size(h: length) -> length { cqh(h, 16.0); }
+    public pure function weather-icon-size(h: length) -> length { cqh(h, 7.4); }
+
+    // Shared page frame and Home/World geometry.
+    public pure function gutter(w: length) -> length { cqw(w, 4.5); }
+    public pure function time-left(w: length) -> length { cqw(w, 4.5); }
+    public pure function time-top(h: length) -> length { cqh(h, 4.0); }
+    public pure function time-line-height(h: length) -> length { cqh(h, 18.0); }
+    public pure function rule-left(w: length) -> length { cqw(w, 15.8); }
+    public pure function rule-top(h: length) -> length { cqh(h, 5.2); }
+    public pure function rule-width(h: length) -> length { cqh(h, 0.28); }
+    public pure function rule-height(h: length) -> length { cqh(h, 34.0); }
+    public pure function side-left(w: length) -> length { cqw(w, 17.8); }
+    public pure function side-top(h: length) -> length { cqh(h, 5.2); }
+    public pure function side-top-world(h: length) -> length { cqh(h, 5.0); }
+    public pure function place-left(w: length) -> length { cqw(w, 4.5); }
+    public pure function place-top(h: length) -> length { cqh(h, 41.3); }
+    public pure function place-width(w: length) -> length { cqw(w, 54.0); }
+    public pure function head-gap(w: length) -> length { cqw(w, 2.4); }
+    public pure function weather-gap(w: length) -> length { cqw(w, 1.0); }
+    public pure function dial-size(h: length) -> length { cqh(h, 56.0); }
+    public pure function dial-top(h: length) -> length { cqh(h, 5.0); }
+    public pure function dial-ring-width(h: length) -> length { cqh(h, 0.7) * 0.28; }
+    public pure function dial-tick-width(h: length) -> length { cqh(h, 0.7) * 0.28; }
+    public pure function dial-label-size(h: length) -> length { cqh(h, 3.2); }
+    public pure function dial-time-size(h: length) -> length { cqh(h, 3.6); }
+    public pure function dial-hub-size(h: length) -> length { cqh(h, 13.0); }
+    public pure function dial-hub-border(h: length) -> length { cqh(h, 0.25); }
+    public pure function dial-ptr-size(h: length) -> length { cqh(h, 3.4); }
+    public pure function dial-ptr-top(h: length) -> length { -cqh(h, 2.4); }
+    public pure function homebar-width(w: length) -> length { cqw(w, 14.0); }
+    public pure function homebar-height(h: length) -> length { cqh(h, 0.9); }
+    public pure function homebar-bottom(h: length) -> length { cqh(h, 2.0); }
+    public pure function swipe-decide(h: length) -> length { cqh(h, 3.4); }
+    public pure function swipe-commit(w: length) -> length { cqw(w, 8.0); }
+    public pure function dial-drag-threshold(h: length) -> length { cqh(h, 1.1); }
+}

@@ -52,7 +52,7 @@ impl Default for Options {
             page: Page::Home,
             at: None,
             offset_minutes: 0,
-            twelve_hour: false,
+            twelve_hour: true,
             nepali_digits: false,
             snapshot: None,
             insets: InsetOverride::default(),
@@ -231,7 +231,7 @@ mod tests {
         assert_eq!(options.page, Page::Home);
         assert_eq!(options.at, None);
         assert_eq!(options.offset_minutes, 0);
-        assert!(!options.twelve_hour);
+        assert!(options.twelve_hour);
         assert!(!options.nepali_digits);
         assert_eq!(options.snapshot, None);
         assert_eq!(options.insets, InsetOverride::default());

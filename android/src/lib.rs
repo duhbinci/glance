@@ -2,6 +2,7 @@
 
 pub mod cli;
 pub mod model;
+pub mod runtime;
 pub mod sample;
 pub mod snapshot;
 pub mod timer;
@@ -14,6 +15,9 @@ pub mod ui {
 pub use ui::GlanceApp;
 
 #[cfg(target_os = "android")]
+use slint::ComponentHandle;
+
+#[cfg(target_os = "android")]
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn android_main(app: slint::android::AndroidApp) {
@@ -23,8 +27,14 @@ pub extern "C" fn android_main(app: slint::android::AndroidApp) {
     }
     match GlanceApp::new() {
         Ok(ui) => {
-            if let Err(error) = ui.run() {
-                eprintln!("Glance: {error}");
+            let options = crate::cli::Options::default();
+            match runtime::attach(&ui, &options) {
+                Ok(_runtime) => {
+                    if let Err(error) = ui.run() {
+                        eprintln!("Glance: {error}");
+                    }
+                }
+                Err(error) => eprintln!("Glance: {error}"),
             }
         }
         Err(error) => eprintln!("Glance: {error}"),

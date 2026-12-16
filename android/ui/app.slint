@@ -1,4 +1,130 @@
+// Glance main window: PhoneBox Home and World clock pages, compass dial and swipe gestures.
+
+import { Tokens } from "tokens.slint";
+import { DialLabel } from "types.slint";
+import { HomePage } from "home.slint";
+import { WorldPage } from "world.slint";
+
 export component GlanceApp inherits Window {
     title: "Glance";
-    background: #101418;
+    background: Tokens.sky-1;
+
+    in property <string> home-hh: "०५";
+    in property <string> home-mm: "५४";
+    in property <string> home-weekday: "WEDNESDAY";
+    in property <string> home-day: "१६";
+    in property <string> home-month-year: "DECEMBER २०२६";
+    in property <string> home-temp: "१८°";
+    in property <string> home-cond: "Haze";
+    in property <string> home-mood: "haze";
+    in property <string> home-detail: "H २१° · L ९°";
+
+    in property <string> world-hh: "05";
+    in property <string> world-mm: "54";
+    in property <string> world-ampm: "PM";
+    in property <string> world-weekday: "WEDNESDAY";
+    in property <string> world-day: "16";
+    in property <string> world-month: "DECEMBER";
+    in property <string> world-city: "Home";
+    in property <string> world-temp: "18°";
+    in property <string> world-cond: "Haze";
+    in property <string> world-mood: "haze";
+    in property <string> world-region: "Local time";
+    in property <string> world-sun: "Sunrise 06:00 AM · sunset 06:00 PM · 12 h";
+    in property <string> world-hub-time: "05:54";
+    in property <[DialLabel]> dial-labels: [];
+    in property <float> dial-rotation: 0;
+    in property <bool> home-selected: true;
+
+    in property <int> page-index: 0;
+    in property <int> highlighted-dot: 0;
+    in property <length> extra-inset-left: 0px;
+    in property <length> extra-inset-right: 0px;
+
+    callback pointer-down(length, length);
+    callback pointer-move(length, length);
+    callback pointer-up(length, length);
+    callback pointer-cancel();
+
+    private property <length> safe-l: root.safe-area-insets.left + root.extra-inset-left;
+    private property <length> safe-r: root.safe-area-insets.right + root.extra-inset-right;
+    private property <length> safe-t: root.safe-area-insets.top;
+    private property <length> safe-b: root.safe-area-insets.bottom;
+
+    private property <length> dial-size: Tokens.dial-size(root.height);
+    out property <length> layout-dial-cx: root.width - root.safe-r - Tokens.gutter(root.width)
+        - root.dial-size / 2;
+    out property <length> layout-dial-cy: root.safe-t + Tokens.dial-top(root.height)
+        + root.dial-size / 2;
+    out property <length> layout-dial-hit: root.dial-size / 2;
+    out property <length> layout-swipe-decide: Tokens.swipe-decide(root.height);
+    out property <length> layout-swipe-commit: Tokens.swipe-commit(root.width);
+    out property <length> layout-drag-threshold: Tokens.dial-drag-threshold(root.height);
+
+    HomePage {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        visible: root.page-index == 0;
+        inset-left: root.safe-l;
+        inset-top: root.safe-t;
+        inset-right: root.safe-r;
+        inset-bottom: root.safe-b;
+        home-hh: root.home-hh;
+        home-mm: root.home-mm;
+        home-weekday: root.home-weekday;
+        home-day: root.home-day;
+        home-month-year: root.home-month-year;
+        home-temp: root.home-temp;
+        home-cond: root.home-cond;
+        home-mood: root.home-mood;
+        home-detail: root.home-detail;
+    }
+
+    WorldPage {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        visible: root.page-index == 1;
+        inset-left: root.safe-l;
+        inset-top: root.safe-t;
+        inset-right: root.safe-r;
+        inset-bottom: root.safe-b;
+        world-hh: root.world-hh;
+        world-mm: root.world-mm;
+        world-ampm: root.world-ampm;
+        world-weekday: root.world-weekday;
+        world-day: root.world-day;
+        world-month: root.world-month;
+        world-city: root.world-city;
+        world-temp: root.world-temp;
+        world-cond: root.world-cond;
+        world-mood: root.world-mood;
+        world-region: root.world-region;
+        world-sun: root.world-sun;
+        world-hub-time: root.world-hub-time;
+        dial-labels: root.dial-labels;
+        dial-rotation: root.dial-rotation;
+        home-selected: root.home-selected;
+    }
+
+    TouchArea {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                root.pointer-down(self.mouse-x, self.mouse-y);
+            } else if (event.kind == PointerEventKind.move) {
+                root.pointer-move(self.mouse-x, self.mouse-y);
+            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                root.pointer-up(self.mouse-x, self.mouse-y);
+            } else if (event.kind == PointerEventKind.cancel) {
+                root.pointer-cancel();
+            }
+        }
+    }
 }
