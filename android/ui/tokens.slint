@@ -87,8 +87,24 @@ export global Tokens {
     public pure function place-width(w: length) -> length { cqw(w, 54.0); }
     public pure function head-gap(w: length) -> length { cqw(w, 2.4); }
     public pure function weather-gap(w: length) -> length { cqw(w, 1.0); }
+    public pure function is-portrait(w: length, h: length) -> bool { w < h; }
     public pure function dial-size(h: length) -> length { cqh(h, 56.0); }
     public pure function dial-top(h: length) -> length { cqh(h, 5.0); }
+    // Responsive dial geometry: landscape keeps the PhoneBox 16:9 layout, portrait centres a larger dial.
+    public pure function page-dial-size(w: length, h: length) -> length {
+        is-portrait(w, h) ? cqw(w, 84.0) : dial-size(h);
+    }
+    public pure function page-dial-x(w: length, h: length, inset-right: length) -> length {
+        is-portrait(w, h)
+            ? (w - page-dial-size(w, h)) / 2
+            : w - inset-right - gutter(w) - page-dial-size(w, h);
+    }
+    public pure function page-dial-y(w: length, h: length, inset-top: length) -> length {
+        is-portrait(w, h) ? inset-top + cqw(w, 101.0) : inset-top + dial-top(h);
+    }
+    public pure function dial-scale-height(w: length, h: length) -> length {
+        is-portrait(w, h) ? cqw(w, 156.0) : h;
+    }
     public pure function dial-ring-width(h: length) -> length { cqh(h, 0.7) * 0.28; }
     public pure function dial-tick-width(h: length) -> length { cqh(h, 0.7) * 0.28; }
     public pure function dial-label-size(h: length) -> length { cqh(h, 3.2); }
@@ -100,7 +116,13 @@ export global Tokens {
     public pure function homebar-width(w: length) -> length { cqw(w, 14.0); }
     public pure function homebar-height(h: length) -> length { cqh(h, 0.9); }
     public pure function homebar-bottom(h: length) -> length { cqh(h, 2.0); }
-    public pure function swipe-decide(h: length) -> length { cqh(h, 3.4); }
-    public pure function swipe-commit(w: length) -> length { cqw(w, 8.0); }
-    public pure function dial-drag-threshold(h: length) -> length { cqh(h, 1.1); }
+    public pure function swipe-decide(w: length, h: length) -> length {
+        is-portrait(w, h) ? cqw(w, 3.4) : cqh(h, 3.4);
+    }
+    public pure function swipe-commit(w: length, h: length) -> length {
+        is-portrait(w, h) ? cqw(w, 15.0) : cqw(w, 8.0);
+    }
+    public pure function dial-drag-threshold(w: length, h: length) -> length {
+        is-portrait(w, h) ? cqw(w, 2.5) : cqh(h, 1.1);
+    }
 }

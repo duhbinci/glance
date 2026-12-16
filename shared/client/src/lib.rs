@@ -7,10 +7,9 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use glance_protocol::{
-    ClientMessage, ClockEstimate, HelperInfo, Ident, MIN_PROTOCOL_VERSION, Module,
-    PairingCode, PairingOffer, Permissions, RefusedReason, Secret, ServerMessage, Topic,
-    COMMAND_LIFETIME_MS, MAX_SERVER_BYTES, PROTOCOL_VERSION, decode_clock, decode_server,
-    encode_client,
+    COMMAND_LIFETIME_MS, ClientMessage, ClockEstimate, HelperInfo, Ident, MAX_SERVER_BYTES,
+    MIN_PROTOCOL_VERSION, Module, PROTOCOL_VERSION, PairingCode, PairingOffer, Permissions,
+    RefusedReason, Secret, ServerMessage, Topic, decode_clock, decode_server, encode_client,
 };
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
@@ -129,11 +128,13 @@ impl ServerCertVerifier for FingerprintVerifier {
             };
             *seen = Some(fingerprint);
         }
-        if let Some(expected) = self.expected {
-            if fingerprint != expected {
-                self.rejected.store(true, Ordering::SeqCst);
-                return Err(TlsError::General("certificate fingerprint mismatch".to_string()));
-            }
+        if let Some(expected) = self.expected
+            && fingerprint != expected
+        {
+            self.rejected.store(true, Ordering::SeqCst);
+            return Err(TlsError::General(
+                "certificate fingerprint mismatch".to_string(),
+            ));
         }
         Ok(ServerCertVerified::assertion())
     }
@@ -184,16 +185,13 @@ fn ring_provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
-fn build_client_config(
-    expected: Option<[u8; 32]>,
-) -> Result<
-    (
-        Arc<rustls::ClientConfig>,
-        Arc<FingerprintVerifier>,
-        Arc<AtomicBool>,
-    ),
-    ClientError,
-> {
+type ClientConfigBundle = (
+    Arc<rustls::ClientConfig>,
+    Arc<FingerprintVerifier>,
+    Arc<AtomicBool>,
+);
+
+fn build_client_config(expected: Option<[u8; 32]>) -> Result<ClientConfigBundle, ClientError> {
     let provider = ring_provider();
     let rejected = Arc::new(AtomicBool::new(false));
     let verifier = Arc::new(FingerprintVerifier {
@@ -299,31 +297,25 @@ async fn pair_attempt(
         .await
         .map_err(|_| ClientError::Unreachable)?;
     let connector = TlsConnector::from(config);
-    let server_name =
-        ServerName::try_from(SERVER_NAME).map_err(|_| ClientError::Protocol)?;
+    let server_name = ServerName::try_from(SERVER_NAME).map_err(|_| ClientError::Protocol)?;
     let tls = connector
         .connect(server_name, tcp)
         .await
         .map_err(|_| map_tls_error(&rejected))?;
-    let seen_fingerprint = verifier
-        .seen_fingerprint()
-        .ok_or(ClientError::Protocol)?;
-    if let Some(expected) = expected_fingerprint {
-        if seen_fingerprint != expected {
-            return Err(ClientError::WrongCertificate);
-        }
+    let seen_fingerprint = verifier.seen_fingerprint().ok_or(ClientError::Protocol)?;
+    if let Some(expected) = expected_fingerprint
+        && seen_fingerprint != expected
+    {
+        return Err(ClientError::WrongCertificate);
     }
 
     let ws_config = WebSocketConfig::default()
         .max_message_size(Some(MAX_SERVER_BYTES))
         .max_frame_size(Some(MAX_SERVER_BYTES));
-    let (mut ws, _) = client_async_with_config(
-        format!("ws://{SERVER_NAME}/"),
-        tls,
-        Some(ws_config),
-    )
-    .await
-    .map_err(|_| ClientError::Unreachable)?;
+    let (mut ws, _) =
+        client_async_with_config(format!("ws://{SERVER_NAME}/"), tls, Some(ws_config))
+            .await
+            .map_err(|_| ClientError::Unreachable)?;
 
     let proof = code.phone_proof(&seen_fingerprint);
     let message = ClientMessage::Pair {
@@ -340,8 +332,7 @@ async fn pair_attempt(
     loop {
         match ws.next().await {
             Some(Ok(Message::Text(text))) => {
-                let response =
-                    decode_server(text.as_str()).map_err(|_| ClientError::Protocol)?;
+                let response = decode_server(text.as_str()).map_err(|_| ClientError::Protocol)?;
                 return finish_pair(
                     response,
                     code,
@@ -377,10 +368,10 @@ fn finish_pair(
             helper,
             permissions,
         } => {
-            if let Some(expected) = expected_helper_id {
-                if &helper.id != expected {
-                    return Err(ClientError::Protocol);
-                }
+            if let Some(expected) = expected_helper_id
+                && &helper.id != expected
+            {
+                return Err(ClientError::Protocol);
             }
             let expected_proof = code.helper_proof(seen_fingerprint);
             if !proof.matches(&expected_proof) {
@@ -437,8 +428,7 @@ async fn connect_attempt(
         .await
         .map_err(|_| ClientError::Unreachable)?;
     let connector = TlsConnector::from(config);
-    let server_name =
-        ServerName::try_from(SERVER_NAME).map_err(|_| ClientError::Protocol)?;
+    let server_name = ServerName::try_from(SERVER_NAME).map_err(|_| ClientError::Protocol)?;
     let tls = connector
         .connect(server_name, tcp)
         .await
@@ -447,13 +437,10 @@ async fn connect_attempt(
     let ws_config = WebSocketConfig::default()
         .max_message_size(Some(MAX_SERVER_BYTES))
         .max_frame_size(Some(MAX_SERVER_BYTES));
-    let (mut ws, _) = client_async_with_config(
-        format!("ws://{SERVER_NAME}/"),
-        tls,
-        Some(ws_config),
-    )
-    .await
-    .map_err(|_| ClientError::Unreachable)?;
+    let (mut ws, _) =
+        client_async_with_config(format!("ws://{SERVER_NAME}/"), tls, Some(ws_config))
+            .await
+            .map_err(|_| ClientError::Unreachable)?;
 
     let hello = ClientMessage::Hello {
         min_protocol: MIN_PROTOCOL_VERSION,
@@ -469,8 +456,7 @@ async fn connect_attempt(
     loop {
         match ws.next().await {
             Some(Ok(Message::Text(text))) => {
-                let response =
-                    decode_server(text.as_str()).map_err(|_| ClientError::Protocol)?;
+                let response = decode_server(text.as_str()).map_err(|_| ClientError::Protocol)?;
                 return match response {
                     ServerMessage::Welcome {
                         protocol,
@@ -555,11 +541,7 @@ impl Connection {
     }
 
     /// Sends a command with a deadline computed from the estimated helper clock.
-    pub async fn command(
-        &mut self,
-        module: &Ident,
-        action: &Ident,
-    ) -> Result<u64, ClientError> {
+    pub async fn command(&mut self, module: &Ident, action: &Ident) -> Result<u64, ClientError> {
         let now = self
             .clock
             .now(self.local_now_ms())
@@ -585,7 +567,7 @@ impl Connection {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
-        use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
     use std::path::PathBuf;
     use std::sync::atomic::AtomicUsize;
     use std::sync::{Arc, Mutex as StdMutex};
@@ -604,10 +586,10 @@ mod tests {
     use tokio::sync::mpsc;
     use tokio::time::sleep;
     use tokio_rustls::TlsAcceptor;
-    use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
     use tokio_tungstenite::accept_async_with_config;
-    use tokio_tungstenite::tungstenite::Message;
     use tokio_tungstenite::client_async_with_config;
+    use tokio_tungstenite::tungstenite::Message;
+    use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
     static DIR_COUNTER: AtomicUsize = AtomicUsize::new(1);
 
@@ -665,7 +647,7 @@ mod tests {
     }
 
     impl TestModule {
-        fn new() -> (Box<dyn Module>, TestControls) {
+        fn create() -> (Box<dyn Module>, TestControls) {
             let (tx, rx) = mpsc::unbounded_channel();
             let controls = TestControls {
                 active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -784,7 +766,7 @@ mod tests {
     }
 
     async fn start_server() -> (TestServer, TestControls) {
-        let (module, controls) = TestModule::new();
+        let (module, controls) = TestModule::create();
         let server = start_server_with_dir(TempDir::new(), vec![module], 32, 32, 4).await;
         (server, controls)
     }
@@ -826,7 +808,10 @@ mod tests {
     async fn wait_until<F: Fn() -> bool>(predicate: F) {
         let start = StdInstant::now();
         while !predicate() {
-            assert!(start.elapsed() < Duration::from_secs(3), "condition timed out");
+            assert!(
+                start.elapsed() < Duration::from_secs(3),
+                "condition timed out"
+            );
             sleep(Duration::from_millis(5)).await;
         }
     }
@@ -846,9 +831,7 @@ mod tests {
         let start = StdInstant::now();
         loop {
             assert!(start.elapsed() < Duration::from_secs(2), "update timed out");
-            match tokio::time::timeout(Duration::from_millis(200), connection.next())
-                .await
-            {
+            match tokio::time::timeout(Duration::from_millis(200), connection.next()).await {
                 Ok(Ok(Some(message @ ServerMessage::Update { .. }))) => return message,
                 Ok(Ok(Some(_))) => continue,
                 Ok(Ok(None)) => panic!("connection closed while waiting for update"),
@@ -897,7 +880,10 @@ mod tests {
         let first = next_update(&mut connection).await;
         match first {
             ServerMessage::Update {
-                topic: t, value, ttl_ms, ..
+                topic: t,
+                value,
+                ttl_ms,
+                ..
             } => {
                 assert_eq!(t.as_str(), "system");
                 assert_eq!(value, json!({"value": 1}));
@@ -958,13 +944,10 @@ mod tests {
             let ws_config = WebSocketConfig::default()
                 .max_message_size(Some(MAX_SERVER_BYTES))
                 .max_frame_size(Some(MAX_SERVER_BYTES));
-            let (mut real_ws, _) = client_async_with_config(
-                format!("ws://{SERVER_NAME}/"),
-                tls,
-                Some(ws_config),
-            )
-            .await
-            .unwrap();
+            let (mut real_ws, _) =
+                client_async_with_config(format!("ws://{SERVER_NAME}/"), tls, Some(ws_config))
+                    .await
+                    .unwrap();
             real_ws.send(Message::Text(text)).await.unwrap();
             loop {
                 match real_ws.next().await {
@@ -1155,7 +1138,7 @@ mod tests {
     #[tokio::test]
     async fn revoke_closes_connection_and_survives_restart() {
         let dir = TempDir::new();
-        let (module, _controls) = TestModule::new();
+        let (module, _controls) = TestModule::create();
         let server = start_server_with_dir(dir, vec![module], 32, 32, 4).await;
         let (phone_a, _) = pair_with_code(&server, view_only(), "Phone A").await;
         let (phone_b, _) = pair_with_code(&server, view_only(), "Phone B").await;
@@ -1184,7 +1167,7 @@ mod tests {
         drop(conn_b);
 
         let dir = server.into_dir().await;
-        let (module, _controls) = TestModule::new();
+        let (module, _controls) = TestModule::create();
         let server = start_server_with_dir(dir, vec![module], 32, 32, 4).await;
         assert_eq!(server.handle.fingerprint(), phone_a.fingerprint);
         assert_eq!(server.handle.status().id, phone_a.helper.id);
@@ -1267,10 +1250,7 @@ mod tests {
         assert_eq!(error.as_deref(), Some("action failed on purpose"));
 
         let missing_module = Ident::parse("missing").unwrap();
-        let id = connection
-            .command(&missing_module, &ping)
-            .await
-            .unwrap();
+        let id = connection.command(&missing_module, &ping).await.unwrap();
         let (result_id, error) = next_result(&mut connection).await;
         assert_eq!(result_id, id);
         assert_eq!(error.as_deref(), Some("unknown module"));
@@ -1285,18 +1265,19 @@ mod tests {
         assert_eq!(error.as_deref(), Some("unknown action"));
 
         // Expired and too-far deadlines need raw deadlines.
-        let now = connection
-            .clock
-            .now(connection.local_now_ms())
-            .unwrap();
-        let id = raw_command(&mut connection, module_id.clone(), ping.clone(), now.saturating_sub(1))
-            .await;
+        let now = connection.clock.now(connection.local_now_ms()).unwrap();
+        let id = raw_command(
+            &mut connection,
+            module_id.clone(),
+            ping.clone(),
+            now.saturating_sub(1),
+        )
+        .await;
         let (result_id, error) = next_result(&mut connection).await;
         assert_eq!(result_id, id);
         assert_eq!(error.as_deref(), Some("command expired"));
-        let far = now + glance_protocol::COMMAND_LIFETIME_MS
-            + glance_protocol::DEADLINE_SLACK_MS
-            + 5_000;
+        let far =
+            now + glance_protocol::COMMAND_LIFETIME_MS + glance_protocol::DEADLINE_SLACK_MS + 5_000;
         let id = raw_command(&mut connection, module_id.clone(), ping.clone(), far).await;
         let (result_id, error) = next_result(&mut connection).await;
         assert_eq!(result_id, id);
@@ -1325,7 +1306,7 @@ mod tests {
 
     #[tokio::test]
     async fn connection_limits_and_bad_first_messages() {
-        let (module, _controls) = TestModule::new();
+        let (module, _controls) = TestModule::create();
         let server = start_server_with_dir(TempDir::new(), vec![module], 4, 2, 1).await;
         let (phone_a, _) = pair_with_code(&server, view_only(), "Phone A").await;
         let (phone_b, _) = pair_with_code(&server, view_only(), "Phone B").await;
@@ -1375,13 +1356,14 @@ mod tests {
         ));
         let _ = ws
             .send(Message::Text(
-                encode_client(&ClientMessage::Subscribe { topics: Vec::new() }).unwrap().into(),
+                encode_client(&ClientMessage::Subscribe { topics: Vec::new() })
+                    .unwrap()
+                    .into(),
             ))
             .await;
         let second = tokio::time::timeout(Duration::from_millis(500), ws.next()).await;
-        match second {
-            Ok(Some(Ok(Message::Text(_)))) => panic!("unexpected answer after refused"),
-            _ => {}
+        if let Ok(Some(Ok(Message::Text(_)))) = second {
+            panic!("unexpected answer after refused");
         }
 
         // Oversized first message closes.
@@ -1389,18 +1371,18 @@ mod tests {
         let oversized = "x".repeat(MAX_CLIENT_BYTES + 1);
         let _ = ws.send(Message::Text(oversized.into())).await;
         let next = tokio::time::timeout(Duration::from_millis(1000), ws.next()).await;
-        match next {
-            Ok(Some(Ok(Message::Text(_)))) => panic!("oversized message was answered"),
-            _ => {}
+        if let Ok(Some(Ok(Message::Text(_)))) = next {
+            panic!("oversized message was answered");
         }
 
         // Binary first message closes.
         let mut ws = raw_ws(&server.addr, server.handle.fingerprint()).await;
-        ws.send(Message::Binary(vec![1, 2, 3].into())).await.unwrap();
+        ws.send(Message::Binary(vec![1, 2, 3].into()))
+            .await
+            .unwrap();
         let next = tokio::time::timeout(Duration::from_millis(1000), ws.next()).await;
-        match next {
-            Ok(Some(Ok(Message::Text(_)))) => panic!("binary message was answered"),
-            _ => {}
+        if let Ok(Some(Ok(Message::Text(_)))) = next {
+            panic!("binary message was answered");
         }
 
         drop(connection_a);
@@ -1481,8 +1463,8 @@ mod tests {
     }
 
     fn make_cert() -> TestCert {
-        let generated = rcgen::generate_simple_self_signed(vec!["helper.example".to_string()])
-            .unwrap();
+        let generated =
+            rcgen::generate_simple_self_signed(vec!["helper.example".to_string()]).unwrap();
         let cert_der = generated.cert.der().to_vec();
         let key_der = generated.signing_key.serialize_der();
         let digest = Sha256::digest(&cert_der);
@@ -1502,7 +1484,9 @@ mod tests {
             .unwrap()
             .with_no_client_auth()
             .with_single_cert(
-                vec![rustls::pki_types::CertificateDer::from(cert.cert_der.clone())],
+                vec![rustls::pki_types::CertificateDer::from(
+                    cert.cert_der.clone(),
+                )],
                 rustls::pki_types::PrivateKeyDer::Pkcs8(
                     rustls::pki_types::PrivatePkcs8KeyDer::from(cert.key_der.clone()),
                 ),
@@ -1531,7 +1515,9 @@ mod tests {
             ))
             .unwrap();
         let certified = Arc::new(CertifiedKey::new(
-            vec![rustls::pki_types::CertificateDer::from(cert_a.cert_der.clone())],
+            vec![rustls::pki_types::CertificateDer::from(
+                cert_a.cert_der.clone(),
+            )],
             key,
         ));
         let config = rustls::ServerConfig::builder_with_provider(provider)
@@ -1553,24 +1539,21 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap().to_string();
         let task = tokio::spawn(async move {
-            if let Ok((stream, _)) = listener.accept().await {
-                if let Ok(tls) = acceptor.accept(stream).await {
-                    let config = WebSocketConfig::default()
-                        .max_message_size(Some(MAX_CLIENT_BYTES))
-                        .max_frame_size(Some(MAX_CLIENT_BYTES));
-                    if let Ok(ws) = accept_async_with_config(tls, Some(config)).await {
-                        handler(ws).await;
-                    }
+            if let Ok((stream, _)) = listener.accept().await
+                && let Ok(tls) = acceptor.accept(stream).await
+            {
+                let config = WebSocketConfig::default()
+                    .max_message_size(Some(MAX_CLIENT_BYTES))
+                    .max_frame_size(Some(MAX_CLIENT_BYTES));
+                if let Ok(ws) = accept_async_with_config(tls, Some(config)).await {
+                    handler(ws).await;
                 }
             }
         });
         (addr, task)
     }
 
-    async fn raw_ws(
-        address: &str,
-        fingerprint: [u8; 32],
-    ) -> WebSocketStream<TlsStream<TcpStream>> {
+    async fn raw_ws(address: &str, fingerprint: [u8; 32]) -> WebSocketStream<TlsStream<TcpStream>> {
         let (config, _verifier, _rejected) = build_client_config(Some(fingerprint)).unwrap();
         let tcp = TcpStream::connect(address).await.unwrap();
         let tls = TlsConnector::from(config)
@@ -1587,9 +1570,7 @@ mod tests {
         ws
     }
 
-    async fn read_text(
-        ws: &mut WebSocketStream<TlsStream<TcpStream>>,
-    ) -> ServerMessage {
+    async fn read_text(ws: &mut WebSocketStream<TlsStream<TcpStream>>) -> ServerMessage {
         let start = StdInstant::now();
         loop {
             assert!(start.elapsed() < Duration::from_secs(2));
@@ -1616,9 +1597,7 @@ mod tests {
         let tcp = match source {
             Some(ip) => {
                 let socket = TcpSocket::new_v4().unwrap();
-                socket
-                    .bind(SocketAddr::new(ip, 0))
-                    .unwrap();
+                socket.bind(SocketAddr::new(ip, 0)).unwrap();
                 socket.connect(address.parse().unwrap()).await.unwrap()
             }
             None => TcpStream::connect(address).await.unwrap(),

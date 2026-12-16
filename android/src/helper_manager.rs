@@ -1,0 +1,1243 @@
+//! Background pairing, helper connections, reconnect backoff and discovery.
+//!
+//! The Slint runtime never does network I/O. It sends commands through
+//! [`ManagerHandle`] and reads [`ManagerSnapshot`] on the UI thread. Each paired
+//! helper has its own connection task; discovery updates wake them immediately
+//! when a helper appears at a new address.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use glance_client::{ClientError, PairedHelper, Welcome, connect, pair, pair_typed};
+use glance_protocol::{
+    CLIENT_HELLO_TOPICS, HelperInfo, Ident, PairingOffer, Permissions, RefusedReason, Secret,
+    ServerMessage, Topic,
+};
+use tokio::sync::{mpsc, watch};
+use tokio::task::AbortHandle;
+use tokio::time::sleep;
+
+use crate::discovery::{self, DiscoveredHelper, DiscoveryEvent, MAX_ADDRESSES};
+use crate::pairing_store::{PairingStore, StoredHelper};
+use crate::server_model::{
+    AlertInput, ConnectionState, ServerData, ServerView, ServerViewInput, alerts, home_alert_line,
+    placeholder_server_view, server_view,
+};
+
+const BACKOFF_START: Duration = Duration::from_secs(1);
+const BACKOFF_MAX: Duration = Duration::from_secs(30);
+
+/// Error starting the background helper manager.
+#[derive(Debug)]
+pub enum ManagerError {
+    /// Paired helper files could not be loaded.
+    Store(crate::pairing_store::StoreError),
+    /// The background thread could not be spawned.
+    Thread(std::io::Error),
+    /// The async runtime could not be built.
+    Runtime(String),
+}
+
+impl fmt::Display for ManagerError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Store(error) => write!(formatter, "{error}"),
+            Self::Thread(error) => write!(formatter, "helper manager thread failed: {error}"),
+            Self::Runtime(message) => write!(formatter, "helper manager runtime failed: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for ManagerError {}
+
+impl From<crate::pairing_store::StoreError> for ManagerError {
+    fn from(error: crate::pairing_store::StoreError) -> Self {
+        Self::Store(error)
+    }
+}
+
+/// Commands sent from the UI to the background manager.
+enum Command {
+    PairUri(String),
+    PairTyped { address: String, code: String },
+    Reconnect(String),
+    Forget(String),
+    CycleServer(i32),
+    SelectServer(String),
+    NetworkChanged,
+    Note(String),
+    Shutdown,
+}
+
+struct PairOutcome {
+    result: Result<PairedHelper, String>,
+}
+
+#[derive(Clone)]
+struct HelperSlot {
+    id: Ident,
+    name: String,
+    version: String,
+    fingerprint: [u8; 32],
+    addresses: Vec<String>,
+    permissions: Permissions,
+    credential: Option<Secret>,
+    status: ConnectionState,
+    data: ServerData,
+}
+
+impl HelperSlot {
+    fn from_stored(stored: StoredHelper) -> Self {
+        Self {
+            id: stored.id,
+            name: stored.name,
+            version: stored.version,
+            fingerprint: stored.fingerprint,
+            addresses: stored.addresses,
+            permissions: stored.permissions,
+            credential: Some(stored.credential),
+            status: ConnectionState::Offline {
+                message: "Connecting…".to_owned(),
+            },
+            data: ServerData::default(),
+        }
+    }
+
+    fn missing_credential(id: Ident) -> Self {
+        let name = id.as_str().to_owned();
+        Self {
+            id,
+            name,
+            version: String::new(),
+            fingerprint: [0u8; 32],
+            addresses: Vec::new(),
+            permissions: Permissions::default(),
+            credential: None,
+            status: ConnectionState::CredentialMissing,
+            data: ServerData::default(),
+        }
+    }
+
+    fn from_paired(paired: PairedHelper) -> Self {
+        let PairedHelper {
+            helper,
+            fingerprint,
+            addresses,
+            credential,
+            permissions,
+        } = paired;
+        Self {
+            id: helper.id,
+            name: helper.name,
+            version: helper.version,
+            fingerprint,
+            addresses,
+            permissions,
+            credential: Some(credential),
+            status: ConnectionState::Offline {
+                message: "Connecting…".to_owned(),
+            },
+            data: ServerData::default(),
+        }
+    }
+
+    fn to_stored(&self) -> Option<StoredHelper> {
+        self.credential.clone().map(|credential| StoredHelper {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            version: self.version.clone(),
+            fingerprint: self.fingerprint,
+            addresses: self.addresses.clone(),
+            permissions: self.permissions,
+            credential,
+        })
+    }
+
+    fn to_paired(&self) -> Option<PairedHelper> {
+        self.credential.clone().map(|credential| PairedHelper {
+            helper: HelperInfo {
+                id: self.id.clone(),
+                name: self.name.clone(),
+                version: self.version.clone(),
+            },
+            fingerprint: self.fingerprint,
+            addresses: self.addresses.clone(),
+            credential,
+            permissions: self.permissions,
+        })
+    }
+}
+
+struct PairingUi {
+    status: String,
+    busy: bool,
+}
+
+struct ManagerState {
+    slots: Vec<HelperSlot>,
+    selected: Option<String>,
+    pairing: PairingUi,
+    discovered: Vec<DiscoveredHelper>,
+}
+
+/// One paired helper row for the pairing screen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HelperRow {
+    /// Helper id.
+    pub id: String,
+    /// Display name.
+    pub name: String,
+    /// Connection state text.
+    pub status: String,
+    /// First known address and extra count.
+    pub detail: String,
+    /// Granted permissions text.
+    pub permissions: String,
+    /// True when signed in and receiving updates.
+    pub connected: bool,
+    /// Button label for reconnecting.
+    pub reconnect_label: String,
+}
+
+/// Immutable view of the helper manager for the UI.
+#[derive(Clone, Debug)]
+pub struct ManagerSnapshot {
+    /// Paired helpers in saved order.
+    pub helpers: Vec<HelperRow>,
+    /// Helpers currently seen on the local network.
+    pub discovered: Vec<DiscoveredHelper>,
+    /// Selected helper id.
+    pub selected: Option<String>,
+    /// Zero-based selected helper index.
+    pub selected_index: usize,
+    /// Number of paired helpers.
+    pub selected_count: usize,
+    /// Server page values for the selected helper, or standalone placeholder.
+    pub server: ServerView,
+    /// Home alerts.
+    pub alerts: Vec<String>,
+    /// Joined Home alert line.
+    pub home_alert: String,
+    /// Pairing flow status text.
+    pub pairing_status: String,
+    /// True while a QR or typed pair attempt is running.
+    pub pairing_busy: bool,
+    /// Selected helper permissions, or all false when none is selected.
+    pub permissions: Permissions,
+}
+
+/// Cloneable command/snapshot handle shared with the UI and QR bridge.
+#[derive(Clone)]
+pub struct ManagerHandle {
+    sender: mpsc::UnboundedSender<Command>,
+    shared: Arc<Mutex<ManagerState>>,
+}
+
+impl ManagerHandle {
+    fn send(&self, command: Command) -> bool {
+        if self.sender.send(command).is_ok() {
+            return true;
+        }
+        let mut state = lock_state(&self.shared);
+        state.pairing.busy = false;
+        state.pairing.status = "Helper service stopped".to_owned();
+        false
+    }
+
+    /// Starts pairing from a scanned `glance://pair` URI.
+    pub fn pair_uri(&self, uri: impl Into<String>) -> bool {
+        self.send(Command::PairUri(uri.into()))
+    }
+
+    /// Starts typed pairing with an address and 12-character code.
+    pub fn pair_typed(&self, address: impl Into<String>, code: impl Into<String>) -> bool {
+        self.send(Command::PairTyped {
+            address: address.into(),
+            code: code.into(),
+        })
+    }
+
+    /// Reconnects one paired helper now, resetting its backoff.
+    pub fn reconnect(&self, id: impl Into<String>) -> bool {
+        self.send(Command::Reconnect(id.into()))
+    }
+
+    /// Forgets one paired helper and removes its stored credential.
+    pub fn forget(&self, id: impl Into<String>) -> bool {
+        self.send(Command::Forget(id.into()))
+    }
+
+    /// Moves the Server page picker forward or backward.
+    pub fn cycle_server(&self, delta: i32) -> bool {
+        self.send(Command::CycleServer(delta))
+    }
+
+    /// Selects one paired helper for the Server page.
+    pub fn select_server(&self, id: impl Into<String>) -> bool {
+        self.send(Command::SelectServer(id.into()))
+    }
+
+    /// Retries disconnected helpers immediately after a network change.
+    pub fn network_changed(&self) -> bool {
+        self.send(Command::NetworkChanged)
+    }
+
+    /// Shows a local message in the pairing flow status line.
+    pub fn note(&self, message: impl Into<String>) -> bool {
+        self.send(Command::Note(message.into()))
+    }
+
+    /// Builds a current UI snapshot.
+    pub fn snapshot(&self) -> ManagerSnapshot {
+        let state = lock_state(&self.shared);
+        let now = Instant::now();
+        let alert_inputs: Vec<AlertInput<'_>> = state
+            .slots
+            .iter()
+            .map(|slot| AlertInput {
+                name: &slot.name,
+                connected: slot.status.is_connected(),
+                data: Some(&slot.data),
+            })
+            .collect();
+        let alerts = alerts(&alert_inputs, now);
+        let home_alert = home_alert_line(&alerts);
+
+        let helpers = state
+            .slots
+            .iter()
+            .map(|slot| HelperRow {
+                id: slot.id.as_str().to_owned(),
+                name: slot.name.clone(),
+                status: slot.status.status_text(),
+                detail: format_detail(slot),
+                permissions: format_permissions(slot.permissions),
+                connected: slot.status.is_connected(),
+                reconnect_label: "Reconnect".to_owned(),
+            })
+            .collect();
+
+        let selected_index = state
+            .selected
+            .as_deref()
+            .and_then(|id| state.slots.iter().position(|slot| slot.id.as_str() == id))
+            .or_else(|| (!state.slots.is_empty()).then_some(0))
+            .unwrap_or(0);
+        let selected_slot = state
+            .selected
+            .as_deref()
+            .and_then(|id| state.slots.iter().find(|slot| slot.id.as_str() == id))
+            .or_else(|| state.slots.first());
+        let selected = state
+            .selected
+            .clone()
+            .or_else(|| selected_slot.map(|slot| slot.id.as_str().to_owned()));
+        let server = match selected_slot {
+            Some(slot) => server_view(ServerViewInput {
+                name: Some(&slot.name),
+                index: selected_index,
+                count: state.slots.len(),
+                connection: Some(&slot.status),
+                data: &slot.data,
+                now,
+            }),
+            None => placeholder_server_view(),
+        };
+        let permissions = selected_slot
+            .map(|slot| slot.permissions)
+            .unwrap_or_default();
+
+        ManagerSnapshot {
+            helpers,
+            discovered: state.discovered.clone(),
+            selected,
+            selected_index,
+            selected_count: state.slots.len(),
+            server,
+            alerts,
+            home_alert,
+            pairing_status: state.pairing.status.clone(),
+            pairing_busy: state.pairing.busy,
+            permissions,
+        }
+    }
+}
+
+fn format_detail(slot: &HelperSlot) -> String {
+    match slot.addresses.first() {
+        Some(first) if slot.addresses.len() > 1 => {
+            format!("{first}  +{}", slot.addresses.len() - 1)
+        }
+        Some(first) => first.clone(),
+        None if slot.credential.is_none() => "Credential missing from secret storage".to_owned(),
+        None => "No address yet".to_owned(),
+    }
+}
+
+fn format_permissions(permissions: Permissions) -> String {
+    let mut parts = Vec::new();
+    if permissions.view {
+        parts.push("view");
+    }
+    if permissions.media {
+        parts.push("media");
+    }
+    if permissions.actions {
+        parts.push("actions");
+    }
+    if parts.is_empty() {
+        "none".to_owned()
+    } else {
+        parts.join(" · ")
+    }
+}
+
+/// Owns the background thread; dropping it stops the manager.
+pub struct HelperManager {
+    handle: ManagerHandle,
+    join: Option<std::thread::JoinHandle<()>>,
+}
+
+impl HelperManager {
+    /// Loads paired helpers and starts discovery, reconnect and pairing tasks.
+    pub fn start(store: Arc<PairingStore>, device_name: String) -> Result<Self, ManagerError> {
+        Self::start_inner(store, device_name, true)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn start_without_discovery(
+        store: Arc<PairingStore>,
+        device_name: String,
+    ) -> Result<Self, ManagerError> {
+        Self::start_inner(store, device_name, false)
+    }
+
+    fn start_inner(
+        store: Arc<PairingStore>,
+        device_name: String,
+        enable_discovery: bool,
+    ) -> Result<Self, ManagerError> {
+        let loaded = store.load()?;
+        let mut slots: Vec<HelperSlot> = loaded
+            .helpers
+            .into_iter()
+            .map(HelperSlot::from_stored)
+            .collect();
+        for id in loaded.missing_credentials {
+            if let Ok(ident) = Ident::parse(&id) {
+                slots.push(HelperSlot::missing_credential(ident));
+            }
+        }
+        let selected = loaded
+            .selected
+            .filter(|id| slots.iter().any(|slot| slot.id.as_str() == id))
+            .or_else(|| slots.first().map(|slot| slot.id.as_str().to_owned()));
+        let status = if slots.is_empty() {
+            "No helpers paired".to_owned()
+        } else if slots.len() == 1 {
+            "1 helper paired".to_owned()
+        } else {
+            format!("{} helpers paired", slots.len())
+        };
+        let shared = Arc::new(Mutex::new(ManagerState {
+            slots,
+            selected,
+            pairing: PairingUi {
+                status,
+                busy: false,
+            },
+            discovered: Vec::new(),
+        }));
+        let (sender, commands) = mpsc::unbounded_channel();
+        let handle = ManagerHandle {
+            sender,
+            shared: Arc::clone(&shared),
+        };
+        let thread_shared = Arc::clone(&shared);
+        let thread_handle = std::thread::Builder::new()
+            .name("glance-helpers".to_owned())
+            .spawn(move || {
+                let runtime = match tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(1)
+                    .enable_all()
+                    .build()
+                {
+                    Ok(runtime) => runtime,
+                    Err(error) => {
+                        let mut state = lock_state(&thread_shared);
+                        state.pairing.status = format!("Helper service failed: {error}");
+                        return;
+                    }
+                };
+                runtime.block_on(run_supervisor(
+                    thread_shared,
+                    store,
+                    device_name,
+                    enable_discovery,
+                    commands,
+                ));
+            })
+            .map_err(ManagerError::Thread)?;
+        Ok(Self {
+            handle,
+            join: Some(thread_handle),
+        })
+    }
+
+    /// Returns a cloneable handle for UI commands and snapshots.
+    pub fn handle(&self) -> ManagerHandle {
+        self.handle.clone()
+    }
+}
+
+impl Drop for HelperManager {
+    fn drop(&mut self) {
+        let _ = self.handle.sender.send(Command::Shutdown);
+        if let Some(join) = self.join.take() {
+            let _ = join.join();
+        }
+    }
+}
+
+fn lock_state(shared: &Arc<Mutex<ManagerState>>) -> std::sync::MutexGuard<'_, ManagerState> {
+    match shared.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+fn bump_epoch(epoch: &watch::Sender<u64>) {
+    epoch.send_modify(|value| *value = value.wrapping_add(1));
+}
+
+fn spawn_worker(
+    id: &str,
+    shared: &Arc<Mutex<ManagerState>>,
+    store: &Arc<PairingStore>,
+    tasks: &mut BTreeMap<String, AbortHandle>,
+    epoch: &watch::Sender<u64>,
+) {
+    if let Some(old) = tasks.remove(id) {
+        old.abort();
+    }
+    let Ok(ident) = Ident::parse(id) else {
+        return;
+    };
+    let receiver = epoch.subscribe();
+    let shared = Arc::clone(shared);
+    let store = Arc::clone(store);
+    let join = tokio::spawn(run_worker(ident, shared, store, receiver));
+    tasks.insert(id.to_owned(), join.abort_handle());
+}
+
+type PairSender = mpsc::UnboundedSender<PairOutcome>;
+
+fn start_pairing<F>(future: F, pair_sender: PairSender)
+where
+    F: std::future::Future<Output = Result<PairedHelper, ClientError>> + Send + 'static,
+{
+    tokio::spawn(async move {
+        let result = future.await.map_err(|error| client_error_text(&error));
+        let _ = pair_sender.send(PairOutcome { result });
+    });
+}
+
+async fn run_supervisor(
+    shared: Arc<Mutex<ManagerState>>,
+    store: Arc<PairingStore>,
+    device_name: String,
+    enable_discovery: bool,
+    mut commands: mpsc::UnboundedReceiver<Command>,
+) {
+    let (epoch, _) = watch::channel(0u64);
+    let (pair_sender, mut pair_results) = mpsc::unbounded_channel::<PairOutcome>();
+    let (discovery_sender, mut discovery_events) = mpsc::unbounded_channel::<DiscoveryEvent>();
+    let mut tasks: BTreeMap<String, AbortHandle> = BTreeMap::new();
+    let mut discovery_task: Option<tokio::task::JoinHandle<()>> = if enable_discovery {
+        let sender = discovery_sender.clone();
+        Some(tokio::spawn(discovery::browse(sender)))
+    } else {
+        None
+    };
+
+    let initial_ids: Vec<String> = {
+        let state = lock_state(&shared);
+        state
+            .slots
+            .iter()
+            .filter(|slot| slot.credential.is_some())
+            .map(|slot| slot.id.as_str().to_owned())
+            .collect()
+    };
+    for id in initial_ids {
+        spawn_worker(&id, &shared, &store, &mut tasks, &epoch);
+    }
+
+    loop {
+        tokio::select! {
+            command = commands.recv() => {
+                let Some(command) = command else {
+                    break;
+                };
+                match command {
+                    Command::Shutdown => break,
+                    Command::PairUri(uri) => {
+                        handle_pair_uri(&uri, &device_name, &shared, &pair_sender);
+                    }
+                    Command::PairTyped { address, code } => {
+                        handle_pair_typed(&address, &code, &device_name, &shared, &pair_sender);
+                    }
+                    Command::Reconnect(id) => {
+                        let exists = {
+                            let mut state = lock_state(&shared);
+                            if let Some(slot) = state.slots.iter_mut().find(|slot| slot.id.as_str() == id) {
+                                if slot.credential.is_some() {
+                                    slot.status = ConnectionState::Offline {
+                                        message: "Reconnecting…".to_owned(),
+                                    };
+                                    true
+                                } else {
+                                    state.pairing.status = format!("Pair {} again to restore its credential", slot.name);
+                                    false
+                                }
+                            } else {
+                                false
+                            }
+                        };
+                        if exists {
+                            if !tasks.contains_key(&id) {
+                                spawn_worker(&id, &shared, &store, &mut tasks, &epoch);
+                            }
+                            bump_epoch(&epoch);
+                        }
+                    }
+                    Command::Forget(id) => {
+                        if let Some(task) = tasks.remove(&id) {
+                            task.abort();
+                        }
+                        {
+                            let mut state = lock_state(&shared);
+                            if let Some(position) = state.slots.iter().position(|slot| slot.id.as_str() == id) {
+                                let removed = state.slots.remove(position);
+                                if state.selected.as_deref() == Some(id.as_str()) {
+                                    state.selected = state.slots.first().map(|slot| slot.id.as_str().to_owned());
+                                }
+                                state.discovered.retain(|helper| helper.id != id);
+                                if state.slots.is_empty() {
+                                    state.pairing.status = "No helpers paired".to_owned();
+                                } else {
+                                    state.pairing.status = format!("Forgot {}", removed.name);
+                                }
+                            }
+                        }
+                        persist_state(&store, &shared);
+                    }
+                    Command::CycleServer(delta) => {
+                        {
+                            let mut state = lock_state(&shared);
+                            if !state.slots.is_empty() {
+                                let count = state.slots.len() as i32;
+                                let current = state
+                                    .selected
+                                    .as_deref()
+                                    .and_then(|id| state.slots.iter().position(|slot| slot.id.as_str() == id))
+                                    .unwrap_or(0) as i32;
+                                let next = ((current + delta) % count + count) % count;
+                                state.selected = Some(state.slots[next as usize].id.as_str().to_owned());
+                            }
+                        }
+                        persist_state(&store, &shared);
+                    }
+                    Command::SelectServer(id) => {
+                        {
+                            let mut state = lock_state(&shared);
+                            if state.slots.iter().any(|slot| slot.id.as_str() == id) {
+                                state.selected = Some(id);
+                            }
+                        }
+                        persist_state(&store, &shared);
+                    }
+                    Command::NetworkChanged => {
+                        bump_epoch(&epoch);
+                    }
+                    Command::Note(message) => {
+                        let mut state = lock_state(&shared);
+                        if !state.pairing.busy {
+                            state.pairing.status = message;
+                        }
+                    }
+                }
+            }
+            Some(outcome) = pair_results.recv() => {
+                match outcome.result {
+                    Ok(paired) => {
+                        let id = paired.helper.id.as_str().to_owned();
+                        let name = paired.helper.name.clone();
+                        let slot = HelperSlot::from_paired(paired);
+                        {
+                            let mut state = lock_state(&shared);
+                            if let Some(existing) = state.slots.iter_mut().find(|slot| slot.id.as_str() == id) {
+                                *existing = slot;
+                            } else {
+                                state.slots.push(slot);
+                            }
+                            state.selected = Some(id.clone());
+                            state.pairing.busy = false;
+                            state.pairing.status = format!("Paired with {name}");
+                        }
+                        persist_state(&store, &shared);
+                        spawn_worker(&id, &shared, &store, &mut tasks, &epoch);
+                    }
+                    Err(message) => {
+                        let mut state = lock_state(&shared);
+                        state.pairing.busy = false;
+                        state.pairing.status = message;
+                    }
+                }
+            }
+            Some(event) = discovery_events.recv() => {
+                handle_discovery_event(event, &shared, &store, &epoch);
+            }
+            else => break,
+        }
+    }
+
+    for (_, task) in tasks {
+        task.abort();
+    }
+    if let Some(task) = discovery_task.take() {
+        task.abort();
+    }
+}
+
+fn handle_pair_uri(
+    uri: &str,
+    device_name: &str,
+    shared: &Arc<Mutex<ManagerState>>,
+    pair_sender: &PairSender,
+) {
+    {
+        let mut state = lock_state(shared);
+        if state.pairing.busy {
+            state.pairing.status = "Already pairing…".to_owned();
+            return;
+        }
+    }
+    let offer = match PairingOffer::parse(uri) {
+        Ok(offer) => offer,
+        Err(_) => {
+            let mut state = lock_state(shared);
+            state.pairing.busy = false;
+            state.pairing.status = "That QR code is not a Glance pairing code".to_owned();
+            return;
+        }
+    };
+    {
+        let mut state = lock_state(shared);
+        state.pairing.busy = true;
+        state.pairing.status = "Pairing…".to_owned();
+    }
+    let device = device_name.to_owned();
+    start_pairing(
+        async move { pair(&offer, &device).await },
+        pair_sender.clone(),
+    );
+}
+
+fn handle_pair_typed(
+    address: &str,
+    code: &str,
+    device_name: &str,
+    shared: &Arc<Mutex<ManagerState>>,
+    pair_sender: &PairSender,
+) {
+    let address = address.trim().to_owned();
+    let code = code.trim().to_owned();
+    {
+        let mut state = lock_state(shared);
+        if state.pairing.busy {
+            state.pairing.status = "Already pairing…".to_owned();
+            return;
+        }
+        if address.is_empty() || code.is_empty() {
+            state.pairing.busy = false;
+            state.pairing.status = "Enter the helper address and 12-character code".to_owned();
+            return;
+        }
+        state.pairing.busy = true;
+        state.pairing.status = "Pairing…".to_owned();
+    }
+    let device_name = device_name.to_owned();
+    start_pairing(
+        async move { pair_typed(&address, &code, &device_name).await },
+        pair_sender.clone(),
+    );
+}
+
+fn handle_discovery_event(
+    event: DiscoveryEvent,
+    shared: &Arc<Mutex<ManagerState>>,
+    store: &PairingStore,
+    epoch: &watch::Sender<u64>,
+) {
+    match event {
+        DiscoveryEvent::Resolved(helper) => {
+            let mut addresses_changed = false;
+            {
+                let mut state = lock_state(shared);
+                if let Some(existing) = state
+                    .discovered
+                    .iter_mut()
+                    .find(|existing| existing.id == helper.id)
+                {
+                    if *existing != helper {
+                        *existing = helper.clone();
+                    }
+                } else {
+                    state.discovered.push(helper.clone());
+                }
+                if let Some(slot) = state
+                    .slots
+                    .iter_mut()
+                    .find(|slot| slot.id.as_str() == helper.id && slot.credential.is_some())
+                {
+                    let mut merged = helper.addresses.clone();
+                    for old in &slot.addresses {
+                        if !merged.contains(old) {
+                            merged.push(old.clone());
+                        }
+                    }
+                    merged.truncate(MAX_ADDRESSES);
+                    if merged != slot.addresses {
+                        slot.addresses = merged;
+                        addresses_changed = true;
+                    }
+                    if !helper.name.is_empty() && helper.name != slot.name {
+                        slot.name = helper.name;
+                    }
+                }
+            }
+            if addresses_changed {
+                persist_state(store, shared);
+                bump_epoch(epoch);
+            }
+        }
+        DiscoveryEvent::Removed { id } => {
+            let mut state = lock_state(shared);
+            state.discovered.retain(|helper| helper.id != id);
+        }
+    }
+}
+
+fn persist_state(store: &PairingStore, shared: &Arc<Mutex<ManagerState>>) {
+    let (stored, selected) = {
+        let state = lock_state(shared);
+        let stored: Vec<StoredHelper> = state
+            .slots
+            .iter()
+            .filter_map(HelperSlot::to_stored)
+            .collect();
+        (stored, state.selected.clone())
+    };
+    if let Err(error) = store.save(&stored, selected.as_deref()) {
+        eprintln!("Glance: saving paired helpers failed: {error}");
+    }
+}
+
+fn client_error_text(error: &ClientError) -> String {
+    match error {
+        ClientError::Unreachable => "Helper is unreachable".to_owned(),
+        ClientError::WrongCertificate => {
+            "Wrong certificate — check the helper and scan its QR code again".to_owned()
+        }
+        ClientError::Refused(RefusedReason::BadPairingCode) => {
+            "Pairing code did not match".to_owned()
+        }
+        ClientError::Refused(RefusedReason::PairingClosed) => {
+            "Pairing code is closed or expired".to_owned()
+        }
+        ClientError::Refused(RefusedReason::BadCredential) => {
+            "Phone was revoked on this helper — pair again".to_owned()
+        }
+        ClientError::Refused(RefusedReason::Version) => {
+            "Helper does not support this protocol version".to_owned()
+        }
+        ClientError::Refused(RefusedReason::Busy) => "Helper is busy — try again".to_owned(),
+        ClientError::Refused(_) => "Helper refused the connection".to_owned(),
+        ClientError::BadHelperProof => "Helper could not prove the pairing code".to_owned(),
+        ClientError::InvalidCode => "Enter the 12-character pairing code".to_owned(),
+        ClientError::Protocol => "Helper sent an unexpected message".to_owned(),
+    }
+}
+
+fn connect_refusal_text(reason: RefusedReason) -> String {
+    match reason {
+        RefusedReason::Busy => "Helper is busy — retrying".to_owned(),
+        RefusedReason::Version => "Helper protocol version is not supported".to_owned(),
+        RefusedReason::BadCredential => "Revoked — pair again".to_owned(),
+        _ => "Helper refused the connection".to_owned(),
+    }
+}
+
+fn collect_topics(welcome: &Welcome) -> Vec<Topic> {
+    let mut unique = BTreeSet::new();
+    for module in &welcome.modules {
+        for topic in &module.topics {
+            unique.insert(topic.clone());
+            if unique.len() >= CLIENT_HELLO_TOPICS {
+                break;
+            }
+        }
+        if unique.len() >= CLIENT_HELLO_TOPICS {
+            break;
+        }
+    }
+    unique.into_iter().collect()
+}
+
+fn slot_paired(shared: &Arc<Mutex<ManagerState>>, id: &Ident) -> Option<PairedHelper> {
+    let state = lock_state(shared);
+    state
+        .slots
+        .iter()
+        .find(|slot| &slot.id == id)
+        .and_then(HelperSlot::to_paired)
+}
+
+fn set_status(shared: &Arc<Mutex<ManagerState>>, id: &Ident, status: ConnectionState) {
+    let mut state = lock_state(shared);
+    if let Some(slot) = state.slots.iter_mut().find(|slot| &slot.id == id) {
+        slot.status = status;
+    }
+}
+
+enum WaitOutcome {
+    Elapsed,
+    Woke,
+    Closed,
+}
+
+async fn wait_epoch_or_timeout(
+    receiver: &mut watch::Receiver<u64>,
+    duration: Duration,
+) -> WaitOutcome {
+    tokio::select! {
+        changed = receiver.changed() => match changed {
+            Ok(()) => WaitOutcome::Woke,
+            Err(_) => WaitOutcome::Closed,
+        },
+        _ = sleep(duration) => WaitOutcome::Elapsed,
+    }
+}
+
+async fn wait_epoch(receiver: &mut watch::Receiver<u64>) -> bool {
+    receiver.changed().await.is_ok()
+}
+
+async fn run_worker(
+    id: Ident,
+    shared: Arc<Mutex<ManagerState>>,
+    store: Arc<PairingStore>,
+    mut epoch: watch::Receiver<u64>,
+) {
+    let mut backoff = BACKOFF_START;
+    loop {
+        let Some(paired) = slot_paired(&shared, &id) else {
+            if !wait_epoch(&mut epoch).await {
+                return;
+            }
+            continue;
+        };
+        set_status(
+            &shared,
+            &id,
+            ConnectionState::Offline {
+                message: "Connecting…".to_owned(),
+            },
+        );
+        let mut connection = match connect(&paired).await {
+            Ok(connection) => connection,
+            Err(error) => {
+                match error {
+                    ClientError::WrongCertificate => {
+                        set_status(&shared, &id, ConnectionState::CertificateChanged);
+                        if !wait_epoch(&mut epoch).await {
+                            return;
+                        }
+                        backoff = BACKOFF_START;
+                        continue;
+                    }
+                    ClientError::Refused(RefusedReason::BadCredential) => {
+                        set_status(&shared, &id, ConnectionState::Revoked);
+                        if !wait_epoch(&mut epoch).await {
+                            return;
+                        }
+                        backoff = BACKOFF_START;
+                        continue;
+                    }
+                    ClientError::Refused(reason) => {
+                        set_status(
+                            &shared,
+                            &id,
+                            ConnectionState::Offline {
+                                message: connect_refusal_text(reason),
+                            },
+                        );
+                    }
+                    _ => {
+                        set_status(
+                            &shared,
+                            &id,
+                            ConnectionState::Offline {
+                                message: "Unreachable — retrying".to_owned(),
+                            },
+                        );
+                    }
+                }
+                match wait_epoch_or_timeout(&mut epoch, backoff).await {
+                    WaitOutcome::Elapsed => {
+                        backoff = (backoff * 2).min(BACKOFF_MAX);
+                    }
+                    WaitOutcome::Woke => backoff = BACKOFF_START,
+                    WaitOutcome::Closed => return,
+                }
+                continue;
+            }
+        };
+
+        backoff = BACKOFF_START;
+        let welcome = connection.welcome.clone();
+        {
+            let mut state = lock_state(&shared);
+            if let Some(slot) = state.slots.iter_mut().find(|slot| slot.id == id) {
+                slot.status = ConnectionState::Connected {
+                    protocol: welcome.protocol,
+                    version: welcome.helper.version.clone(),
+                    modules: welcome
+                        .modules
+                        .iter()
+                        .map(|module| module.id.as_str().to_owned())
+                        .collect(),
+                };
+                slot.name = welcome.helper.name.clone();
+                slot.version = welcome.helper.version.clone();
+                slot.permissions = welcome.permissions;
+            }
+        }
+        persist_state(&store, &shared);
+
+        let topics = collect_topics(&welcome);
+        if !topics.is_empty() && connection.subscribe(&topics).await.is_err() {
+            set_status(
+                &shared,
+                &id,
+                ConnectionState::Offline {
+                    message: "Reconnecting…".to_owned(),
+                },
+            );
+            match wait_epoch_or_timeout(&mut epoch, backoff).await {
+                WaitOutcome::Closed => return,
+                WaitOutcome::Woke | WaitOutcome::Elapsed => {
+                    backoff = (backoff * 2).min(BACKOFF_MAX);
+                    continue;
+                }
+            }
+        }
+
+        let mut terminal = false;
+        let mut reconnect_now = false;
+        loop {
+            tokio::select! {
+                message = connection.next() => {
+                    match message {
+                        Ok(Some(ServerMessage::Update { topic, value, age_ms, ttl_ms })) => {
+                            let now = Instant::now();
+                            let mut state = lock_state(&shared);
+                            if let Some(slot) = state.slots.iter_mut().find(|slot| slot.id == id) {
+                                slot.data.apply_update(topic.as_str(), &value, age_ms, ttl_ms, now);
+                            }
+                        }
+                        Ok(Some(ServerMessage::Refused { reason })) => {
+                            if reason == RefusedReason::BadCredential {
+                                set_status(&shared, &id, ConnectionState::Revoked);
+                                terminal = true;
+                            } else {
+                                set_status(
+                                    &shared,
+                                    &id,
+                                    ConnectionState::Offline {
+                                        message: connect_refusal_text(reason),
+                                    },
+                                );
+                            }
+                            break;
+                        }
+                        Ok(Some(_)) => {}
+                        Ok(None) => break,
+                        Err(ClientError::WrongCertificate) => {
+                            set_status(&shared, &id, ConnectionState::CertificateChanged);
+                            terminal = true;
+                            break;
+                        }
+                        Err(_) => break,
+                    }
+                }
+                changed = epoch.changed() => {
+                    if changed.is_err() {
+                        return;
+                    }
+                    reconnect_now = true;
+                    break;
+                }
+            }
+        }
+
+        if terminal {
+            if !wait_epoch(&mut epoch).await {
+                return;
+            }
+            backoff = BACKOFF_START;
+            continue;
+        }
+        if reconnect_now {
+            backoff = BACKOFF_START;
+            continue;
+        }
+        set_status(
+            &shared,
+            &id,
+            ConnectionState::Offline {
+                message: "Reconnecting…".to_owned(),
+            },
+        );
+        match wait_epoch_or_timeout(&mut epoch, backoff).await {
+            WaitOutcome::Elapsed => backoff = (backoff * 2).min(BACKOFF_MAX),
+            WaitOutcome::Woke => backoff = BACKOFF_START,
+            WaitOutcome::Closed => return,
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use crate::secret_store::PlainFileSecretStore;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration as StdDuration;
+
+    static COUNTER: AtomicUsize = AtomicUsize::new(1);
+
+    struct TempDir(std::path::PathBuf);
+
+    impl TempDir {
+        fn new() -> Self {
+            let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+            let path = std::env::temp_dir()
+                .join(format!("glance-manager-test-{}-{n}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn store(dir: &TempDir) -> Arc<PairingStore> {
+        Arc::new(PairingStore::new(
+            &dir.0,
+            Box::new(PlainFileSecretStore::new(dir.0.join("secrets.json"))),
+        ))
+    }
+
+    #[test]
+    fn manager_starts_standalone_without_helpers_and_no_network_folder() {
+        let dir = TempDir::new();
+        let manager =
+            HelperManager::start_without_discovery(store(&dir), "Test phone".to_owned()).unwrap();
+        let snapshot = manager.handle().snapshot();
+        assert!(snapshot.helpers.is_empty());
+        assert!(!snapshot.server.has_helper);
+        assert_eq!(snapshot.pairing_status, "No helpers paired");
+        assert!(snapshot.alerts.is_empty());
+        assert!(snapshot.home_alert.is_empty());
+    }
+
+    #[test]
+    fn manager_accepts_pairing_commands_even_without_helper() {
+        let dir = TempDir::new();
+        let manager =
+            HelperManager::start_without_discovery(store(&dir), "Test phone".to_owned()).unwrap();
+        let handle = manager.handle();
+        assert!(handle.pair_uri("not-a-pair-uri"));
+        wait_until(|| handle.snapshot().pairing_status.contains("not a Glance"));
+        assert!(!handle.snapshot().pairing_busy);
+        assert!(handle.pair_typed("", ""));
+        wait_until(|| {
+            handle
+                .snapshot()
+                .pairing_status
+                .contains("Enter the helper address")
+        });
+    }
+
+    #[test]
+    fn stored_helper_is_loaded_as_offline_and_missing_credentials_are_visible() {
+        let dir = TempDir::new();
+        let secret = dir.0.join("secrets.json");
+        let pairing_store = Arc::new(PairingStore::new(
+            &dir.0,
+            Box::new(PlainFileSecretStore::new(&secret)),
+        ));
+        let helper = StoredHelper {
+            id: Ident::parse("h0123456789abcdef").unwrap(),
+            name: "Test helper".to_owned(),
+            version: "0.1.0".to_owned(),
+            fingerprint: [1; 32],
+            addresses: vec!["192.0.2.10:47800".to_owned()],
+            permissions: Permissions {
+                view: true,
+                media: true,
+                actions: false,
+            },
+            credential: Secret::from_bytes([9; 32]),
+        };
+        pairing_store
+            .save(&[helper], Some("h0123456789abcdef"))
+            .unwrap();
+        let manager =
+            HelperManager::start_without_discovery(pairing_store, "Test phone".to_owned()).unwrap();
+        let snapshot = manager.handle().snapshot();
+        assert_eq!(snapshot.helpers.len(), 1);
+        assert_eq!(snapshot.helpers[0].name, "Test helper");
+        assert!(snapshot.helpers[0].permissions.contains("media"));
+        assert_eq!(snapshot.selected.as_deref(), Some("h0123456789abcdef"));
+        drop(manager);
+
+        std::fs::remove_file(&secret).unwrap();
+        let pairing_store = store(&dir);
+        let manager =
+            HelperManager::start_without_discovery(pairing_store, "Test phone".to_owned()).unwrap();
+        let snapshot = manager.handle().snapshot();
+        assert_eq!(snapshot.helpers.len(), 1);
+        assert!(snapshot.helpers[0].status.contains("Credential missing"));
+        assert!(!snapshot.helpers[0].connected);
+    }
+
+    fn wait_until<F: Fn() -> bool>(predicate: F) {
+        let start = std::time::Instant::now();
+        while !predicate() {
+            assert!(
+                start.elapsed() < StdDuration::from_secs(3),
+                "condition timed out"
+            );
+            std::thread::sleep(StdDuration::from_millis(10));
+        }
+    }
+}

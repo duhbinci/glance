@@ -1,0 +1,343 @@
+// Shortcuts page styled after the PhoneBox Shortcuts screen, with a responsive portrait layout.
+
+import { Tokens } from "tokens.slint";
+import { Marquee } from "components.slint";
+
+export struct ShortcutItem {
+    id: string,
+    label: string,
+    icon: string,
+    symbol: string,
+    col: int,
+    row: int
+}
+
+component LineIcon inherits Path {
+    in property <string> commands-text;
+    in property <length> icon-size: 26px;
+    in property <color> icon-color: #141414;
+
+    x: 0;
+    y: 0;
+    width: root.icon-size;
+    height: root.icon-size;
+    viewbox-x: 0;
+    viewbox-y: 0;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    fill: transparent;
+    stroke: root.icon-color;
+    stroke-width: root.icon-size * (1.8 / 24.0);
+    stroke-line-cap: round;
+    stroke-line-join: round;
+    commands: root.commands-text;
+}
+
+component ShortcutGlyph inherits Rectangle {
+    in property <string> icon: "";
+    in property <string> symbol: "";
+    in property <length> icon-size: 26px;
+    in property <color> icon-color: #141414;
+
+    width: root.icon-size;
+    height: root.icon-size;
+    background: transparent;
+
+    if root.icon == "terminal" : LineIcon {
+        commands-text: "M4 6h16v12H4zM7 10l3 2-3 2M12 15h5";
+        icon-size: root.icon-size;
+        icon-color: root.icon-color;
+    }
+    if root.icon == "explorer" : LineIcon {
+        commands-text: "M3 6h6l2 2h10v11H3z";
+        icon-size: root.icon-size;
+        icon-color: root.icon-color;
+    }
+    if root.icon == "vscode" : LineIcon {
+        commands-text: "M8 7l-5 5 5 5M16 7l5 5-5 5";
+        icon-size: root.icon-size;
+        icon-color: root.icon-color;
+    }
+    if root.icon == "browser" : LineIcon {
+        commands-text: "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0 -18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3 -3 15 0 18";
+        icon-size: root.icon-size;
+        icon-color: root.icon-color;
+    }
+    if root.icon == "applemusic" : LineIcon {
+        commands-text: "M9 18V5l11 -2v13M9 18a3 3 0 1 1 -6 0a3 3 0 0 1 6 0zM20 16a3 3 0 1 1 -6 0a3 3 0 0 1 6 0z";
+        icon-size: root.icon-size;
+        icon-color: root.icon-color;
+    }
+    if root.icon == "settings" : LineIcon {
+        commands-text: "M12 8a4 4 0 1 0 0 8a4 4 0 0 0 0 -8zM12 2v4M12 18v4M2 12h4M18 12h4M5 5l3 3M16 16l3 3M19 5l-3 3M8 16l-3 3";
+        icon-size: root.icon-size;
+        icon-color: root.icon-color;
+    }
+    if root.icon == "snip" : LineIcon {
+        commands-text: "M6 9a3 3 0 1 0 0 -6a3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0 -6a3 3 0 0 0 0 6zM8 8l12 12M8 16L20 4";
+        icon-size: root.icon-size;
+        icon-color: root.icon-color;
+    }
+    if root.icon == "taskmgr" : LineIcon {
+        commands-text: "M4 20V10M10 20V4M16 20v-7M22 20H2";
+        icon-size: root.icon-size;
+        icon-color: root.icon-color;
+    }
+    if root.icon == "mute" : LineIcon {
+        commands-text: "M4 9h4l5-5v16l-5-5H4zM17 9l5 6M22 9l-5 6";
+        icon-size: root.icon-size;
+        icon-color: root.icon-color;
+    }
+    if root.icon == "monitoroff" : LineIcon {
+        commands-text: "M20 14A8 8 0 1 1 10 4a7 7 0 0 0 10 10z";
+        icon-size: root.icon-size;
+        icon-color: root.icon-color;
+    }
+    if root.icon == "lock" : LineIcon {
+        commands-text: "M5 11h14v10H5zM8 11V7a4 4 0 018 0v4";
+        icon-size: root.icon-size;
+        icon-color: root.icon-color;
+    }
+    if root.icon == "phone-settings" : LineIcon {
+        commands-text: "M7 2h10v20H7zM11 18h2";
+        icon-size: root.icon-size;
+        icon-color: root.icon-color;
+    }
+    if root.icon == "allapps" : LineIcon {
+        commands-text: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z";
+        icon-size: root.icon-size;
+        icon-color: root.icon-color;
+    }
+
+    if root.symbol != "" : Text {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        text: root.symbol;
+        font-family: Tokens.font-sans;
+        font-size: root.icon-size * 0.65;
+        font-weight: 600;
+        color: root.icon-color;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component ShortcutTile inherits Rectangle {
+    in property <ShortcutItem> item;
+    in property <bool> portrait: false;
+    in property <length> unit: 360px;
+    in property <color> ink: #141414;
+    in property <color> tile-color: #ffffff57;
+    callback activated(string);
+    callback pointer-down(length, length);
+    callback pointer-move(length, length);
+    callback pointer-up(length, length);
+    callback pointer-cancel();
+
+    private property <bool> done: false;
+    private property <bool> moved: false;
+    private property <length> start-x: 0px;
+    private property <length> start-y: 0px;
+    private property <length> icon-size: root.unit * 0.072;
+    private property <length> label-size: root.portrait ? root.unit * 0.040 : root.unit * 0.047;
+    private property <length> pad-x: root.portrait ? root.unit * 0.014 : root.unit * 0.0278;
+
+    background: root.tile-color;
+    border-radius: root.unit * 0.024;
+    opacity: root.done ? 0.6 : 1.0;
+    animate opacity { duration: 120ms; }
+
+    ta := TouchArea {
+        width: 100%;
+        height: 100%;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                root.start-x = self.mouse-x;
+                root.start-y = self.mouse-y;
+                root.moved = false;
+                root.pointer-down(root.x + self.mouse-x, root.y + self.mouse-y);
+            } else if (event.kind == PointerEventKind.move) {
+                if ((self.mouse-x > root.start-x + 6px) || (self.mouse-x < root.start-x - 6px)
+                    || (self.mouse-y > root.start-y + 6px) || (self.mouse-y < root.start-y - 6px)) {
+                    root.moved = true;
+                }
+                root.pointer-move(root.x + self.mouse-x, root.y + self.mouse-y);
+            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                root.pointer-up(root.x + self.mouse-x, root.y + self.mouse-y);
+                if (!root.moved) {
+                    root.done = true;
+                    root.activated(root.item.id);
+                }
+            } else if (event.kind == PointerEventKind.cancel) {
+                root.moved = false;
+                root.pointer-cancel();
+            }
+        }
+    }
+    done_timer := Timer {
+        interval: 600ms;
+        running: root.done;
+        triggered => { root.done = false; }
+    }
+
+    ShortcutGlyph {
+        x: root.portrait ? (root.width - root.icon-size) / 2 : root.pad-x;
+        y: root.portrait ? root.height * 0.31 - root.icon-size / 2 : (root.height - root.icon-size) / 2;
+        width: root.icon-size;
+        height: root.icon-size;
+        icon: root.item.icon;
+        symbol: root.item.symbol;
+        icon-color: root.ink;
+    }
+    Marquee {
+        x: root.portrait ? root.pad-x : root.pad-x + root.icon-size + root.unit * 0.0222;
+        y: root.portrait ? root.height * 0.56 : 0;
+        width: root.portrait
+            ? root.width - 2 * root.pad-x
+            : root.width - (root.pad-x + root.icon-size + root.unit * 0.0222) - root.pad-x;
+        height: root.portrait ? root.height * 0.30 : root.height;
+        text: root.item.label;
+        font-size: root.label-size;
+        font-weight: 600;
+        font-family: Tokens.font-sans;
+        text-color: root.ink;
+        centered: root.portrait;
+    }
+}
+
+export component ShortcutsPage inherits Rectangle {
+    in property <length> inset-left: 0px;
+    in property <length> inset-top: 0px;
+    in property <length> inset-right: 0px;
+    in property <length> inset-bottom: 0px;
+    in property <string> phase: "day";
+    in property <[ShortcutItem]> items: [];
+
+    callback action(string);
+    callback open-apps();
+    callback pointer-down(length, length);
+    callback pointer-move(length, length);
+    callback pointer-up(length, length);
+    callback pointer-cancel();
+
+    background: transparent;
+
+    private property <bool> moved: false;
+    private property <length> start-x: 0px;
+    private property <length> start-y: 0px;
+    private property <bool> portrait: root.width < root.height;
+    private property <length> u: min(root.width, root.height);
+    private property <length> gutter: Tokens.gutter(root.width);
+    private property <length> content-w: root.width - root.inset-left - root.inset-right - 2 * root.gutter;
+    private property <color> ink: Tokens.ink-for(root.phase);
+    private property <color> tile-color: root.phase == "night" ? #ffffff1f : #ffffff57;
+
+    private property <length> grid-x: root.inset-left + root.gutter;
+    private property <length> grid-y: root.inset-top + (root.portrait ? root.height * 0.12 : root.height * 0.056);
+    private property <length> gap-x: root.portrait ? root.u * 0.03 : root.width * 0.011;
+    private property <length> gap-y: root.portrait ? root.height * 0.022 : root.height * 0.025;
+    private property <length> tile-w: (root.content-w - 3 * root.gap-x) / 4;
+    private property <length> tile-h: root.portrait ? root.height * 0.145 : root.height * 0.186;
+
+    private property <length> all-h: root.portrait ? root.height * 0.085 : root.height * 0.115;
+    private property <length> all-x: root.inset-left + root.gutter;
+    private property <length> all-y: root.portrait
+        ? root.height - root.inset-bottom - root.height * 0.165 - root.all-h
+        : root.inset-top + root.height * 0.689;
+
+    Image {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        source: root.phase == "night" ? @image-url("bg-shortcuts-night.png")
+            : root.phase == "dusk" ? @image-url("bg-shortcuts-dusk.png")
+            : root.phase == "dawn" ? @image-url("bg-shortcuts-dawn.png")
+            : @image-url("bg-shortcuts-day.png");
+        image-fit: fill;
+    }
+
+    for entry in root.items : ShortcutTile {
+        x: root.grid-x + entry.col * (root.tile-w + root.gap-x);
+        y: root.grid-y + entry.row * (root.tile-h + root.gap-y);
+        width: root.tile-w;
+        height: root.tile-h;
+        visible: entry.col >= 0 && entry.col < 4 && entry.row >= 0 && entry.row < 3;
+        item: entry;
+        portrait: root.portrait;
+        unit: root.u;
+        ink: root.ink;
+        tile-color: root.tile-color;
+        activated(id) => { root.action(id); }
+        pointer-down(x, y) => { root.pointer-down(x, y); }
+        pointer-move(x, y) => { root.pointer-move(x, y); }
+        pointer-up(x, y) => { root.pointer-up(x, y); }
+        pointer-cancel => { root.pointer-cancel(); }
+    }
+
+    Rectangle {
+        x: root.all-x;
+        y: root.all-y;
+        width: root.content-w;
+        height: root.all-h;
+        border-radius: root.u * 0.024;
+        background: root.tile-color;
+
+        all_ta := TouchArea {
+            width: 100%;
+            height: 100%;
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                    root.start-x = self.mouse-x;
+                    root.start-y = self.mouse-y;
+                    root.moved = false;
+                    root.pointer-down(root.all-x + self.mouse-x, root.all-y + self.mouse-y);
+                } else if (event.kind == PointerEventKind.move) {
+                    if ((self.mouse-x > root.start-x + 6px) || (self.mouse-x < root.start-x - 6px)
+                        || (self.mouse-y > root.start-y + 6px) || (self.mouse-y < root.start-y - 6px)) {
+                        root.moved = true;
+                    }
+                    root.pointer-move(root.all-x + self.mouse-x, root.all-y + self.mouse-y);
+                } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                    root.pointer-up(root.all-x + self.mouse-x, root.all-y + self.mouse-y);
+                    if (!root.moved) {
+                        root.open-apps();
+                    }
+                } else if (event.kind == PointerEventKind.cancel) {
+                    root.moved = false;
+                    root.pointer-cancel();
+                }
+            }
+        }
+        opacity: all_ta.pressed ? 0.7 : 1.0;
+        animate opacity { duration: 160ms; }
+
+        HorizontalLayout {
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            spacing: root.u * 0.0222;
+            alignment: center;
+
+            ShortcutGlyph {
+                width: root.u * 0.072;
+                height: root.u * 0.072;
+                icon: "allapps";
+                icon-color: root.ink;
+                icon-size: root.u * 0.072;
+            }
+            Text {
+                text: "All apps";
+                font-family: Tokens.font-sans;
+                font-size: root.u * 0.047;
+                font-weight: 600;
+                color: root.ink;
+                vertical-alignment: center;
+                wrap: no-wrap;
+            }
+        }
+    }
+}

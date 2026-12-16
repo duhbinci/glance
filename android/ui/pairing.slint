@@ -1,0 +1,539 @@
+// Pairing and helper management flow: QR scan, typed address and code,
+// permissions list (view/media/actions) and paired helpers with reconnect.
+
+import { Tokens } from "tokens.slint";
+import { ScrollView } from "std-widgets.slint";
+import { ServerDiscoveredRow, ServerHelperRow } from "server_types.slint";
+
+component PairingButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    in property <bool> enabled: true;
+    in property <bool> danger: false;
+    callback clicked();
+
+    background: !root.enabled
+        ? #26303c
+        : (root.primary ? #c3262e : (root.danger ? #3a2228 : #2d3946));
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: root.primary ? #ffffff22 : #ffffff16;
+
+    Text {
+        x: 5px;
+        width: parent.width - 10px;
+        height: parent.height;
+        text: root.label;
+        font-family: Tokens.font-sans;
+        font-size: max(11px, min(15px, root.height * 0.38));
+        font-weight: 600;
+        color: root.enabled ? #eef2f8 : #7d8794;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+
+    TouchArea {
+        clicked => {
+            if (root.enabled) {
+                root.clicked();
+            }
+        }
+    }
+}
+
+component HelperListRow inherits Rectangle {
+    in property <ServerHelperRow> item;
+    in property <length> unit: 360px;
+    callback reconnect(string);
+    callback forget(string);
+
+    background: #1b2430;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: root.item.connected ? #4cc46c55 : #ffffff12;
+
+    Text {
+        x: root.unit * 0.032;
+        y: root.unit * 0.014;
+        width: parent.width - root.unit * 0.38;
+        height: root.unit * 0.052;
+        text: root.item.name;
+        font-family: Tokens.font-sans;
+        font-size: max(12px, root.unit * 0.040);
+        font-weight: 600;
+        color: #eef2f8;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+    Text {
+        x: root.unit * 0.032;
+        y: root.unit * 0.068;
+        width: parent.width - root.unit * 0.38;
+        height: root.unit * 0.040;
+        text: root.item.status;
+        font-family: Tokens.font-sans;
+        font-size: max(10px, root.unit * 0.031);
+        font-weight: 500;
+        color: root.item.connected ? #4cc46c : #ffb84a;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+    Text {
+        x: root.unit * 0.032;
+        y: root.unit * 0.108;
+        width: parent.width - root.unit * 0.38;
+        height: root.unit * 0.036;
+        text: root.item.detail;
+        font-family: Tokens.font-mono;
+        font-size: max(9px, root.unit * 0.027);
+        font-weight: 500;
+        color: #aab4c0;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+    Text {
+        x: root.unit * 0.032;
+        y: root.unit * 0.144;
+        width: parent.width - root.unit * 0.38;
+        height: root.unit * 0.036;
+        text: "Permissions: " + root.item.permissions;
+        font-family: Tokens.font-mono;
+        font-size: max(9px, root.unit * 0.027);
+        font-weight: 500;
+        color: #aab4c0;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+    PairingButton {
+        x: parent.width - root.unit * 0.31;
+        y: root.unit * 0.018;
+        width: root.unit * 0.275;
+        height: root.unit * 0.085;
+        label: root.item.reconnect_label;
+        clicked => { root.reconnect(root.item.id); }
+    }
+    PairingButton {
+        x: parent.width - root.unit * 0.31;
+        y: root.unit * 0.112;
+        width: root.unit * 0.275;
+        height: root.unit * 0.068;
+        label: "Forget";
+        danger: true;
+        clicked => { root.forget(root.item.id); }
+    }
+}
+
+export component PairingPage inherits Rectangle {
+    in property <length> inset-left: 0px;
+    in property <length> inset-top: 0px;
+    in property <length> inset-right: 0px;
+    in property <length> inset-bottom: 0px;
+
+    in property <string> status-text: "No helpers paired";
+    in property <bool> busy: false;
+    in property <[ServerHelperRow]> helpers: [];
+    in property <[ServerDiscoveredRow]> discovered: [];
+    in property <bool> permission-view: false;
+    in property <bool> permission-media: false;
+    in property <bool> permission-actions: false;
+
+    callback scan-qr();
+    callback pair-typed(string, string);
+    callback reconnect-helper(string);
+    callback forget-helper(string);
+    callback open-server();
+
+    private property <bool> portrait: root.width < root.height;
+    private property <length> u: min(root.width, root.height);
+    private property <length> gutter: root.portrait ? root.u * 0.045 : Tokens.gutter(root.width);
+    private property <length> left-x: root.inset-left + root.gutter;
+    private property <length> content-w: root.width - root.inset-left - root.inset-right - 2 * root.gutter;
+    private property <length> top: root.inset-top + root.u * 0.025;
+    private property <length> header-h: root.u * 0.14;
+    private property <length> body-y: root.top + root.header-h;
+    private property <length> body-h: root.height - root.inset-bottom - root.body-y - root.u * 0.02;
+    private property <length> gap: root.u * 0.028;
+    private property <length> pad: root.u * 0.034;
+    private property <length> label-size: max(Tokens.text-floor(root.u), root.u * 0.030);
+    private property <length> form-w: root.portrait ? root.content-w : root.content-w * 0.39;
+    private property <length> form-h: root.portrait ? root.body-h * 0.45 : root.body-h;
+    private property <length> list-x: root.portrait ? root.left-x : root.left-x + root.form-w + root.gap;
+    private property <length> list-y: root.portrait ? root.body-y + root.form-h + root.gap : root.body-y;
+    private property <length> list-w: root.portrait ? root.content-w : root.content-w - root.form-w - root.gap;
+    private property <length> list-h: root.portrait ? root.body-h - root.form-h - root.gap : root.body-h;
+    private property <length> inner-w: root.form-w - 2 * root.pad;
+    private property <length> button-h: root.u * 0.115;
+    private property <length> input-h: root.u * 0.10;
+
+    background: #101418;
+
+    // Header.
+    Text {
+        x: root.left-x;
+        y: root.top;
+        width: root.content-w * 0.62;
+        height: root.label-size * 1.4;
+        text: "PAIRING & HELPERS";
+        font-family: Tokens.font-mono;
+        font-size: root.label-size;
+        font-weight: 700;
+        letter-spacing: root.label-size * 0.08;
+        color: #aab4c0;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+    Text {
+        x: root.left-x;
+        y: root.top + root.label-size * 1.5;
+        width: root.content-w * 0.65;
+        height: root.u * 0.07;
+        text: root.busy ? "Pairing…" : root.status-text;
+        font-family: Tokens.font-sans;
+        font-size: max(Tokens.text-floor(root.u), root.u * 0.045);
+        font-weight: 600;
+        color: root.busy ? #ffb84a : #eef2f8;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+    PairingButton {
+        x: root.left-x + root.content-w - root.u * 0.25;
+        y: root.top + root.label-size * 0.7;
+        width: root.u * 0.25;
+        height: root.u * 0.115;
+        label: "Server";
+        clicked => { root.open-server(); }
+    }
+
+    // Pairing form.
+    Rectangle {
+        x: root.left-x;
+        y: root.body-y;
+        width: root.form-w;
+        height: root.form-h;
+        background: #18212b;
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: #ffffff14;
+        clip: true;
+
+        Text {
+            x: root.pad;
+            y: root.pad;
+            width: root.inner-w;
+            height: root.label-size * 1.2;
+            text: "PAIR A HELPER";
+            font-family: Tokens.font-mono;
+            font-size: root.label-size;
+            font-weight: 700;
+            letter-spacing: root.label-size * 0.08;
+            color: #aab4c0;
+            vertical-alignment: center;
+        }
+
+        PairingButton {
+            x: root.pad;
+            y: root.pad + root.label-size * 1.4;
+            width: root.inner-w;
+            height: root.button-h;
+            label: root.busy ? "Pairing…" : "Scan QR code";
+            primary: true;
+            enabled: !root.busy;
+            clicked => { root.scan-qr(); }
+        }
+
+        Text {
+            x: root.pad;
+            y: root.pad + root.label-size * 1.4 + root.button-h + root.u * 0.022;
+            width: root.inner-w;
+            height: root.label-size;
+            text: "OR TYPE ADDRESS AND 12-CHARACTER CODE";
+            font-family: Tokens.font-mono;
+            font-size: max(9px, root.label-size * 0.86);
+            font-weight: 700;
+            letter-spacing: root.label-size * 0.04;
+            color: #aab4c0;
+            vertical-alignment: center;
+            wrap: no-wrap;
+            overflow: clip;
+        }
+
+        Rectangle {
+            x: root.pad;
+            y: root.pad + root.label-size * 2.6 + root.button-h + root.u * 0.030;
+            width: root.inner-w * 0.56;
+            height: root.input-h;
+            background: #0d111a;
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: #ffffff1f;
+
+            address_input := TextInput {
+                x: 8px;
+                y: 0;
+                width: parent.width - 16px;
+                height: parent.height;
+                font-family: Tokens.font-mono;
+                font-size: max(10px, root.u * 0.032);
+                color: #eef2f8;
+                vertical-alignment: center;
+                single-line: true;
+            }
+            Text {
+                x: 8px;
+                width: parent.width - 16px;
+                height: parent.height;
+                visible: address_input.text == "";
+                text: "192.0.2.10:47800";
+                font-family: Tokens.font-mono;
+                font-size: max(10px, root.u * 0.032);
+                color: #eef2f84d;
+                vertical-alignment: center;
+            }
+        }
+        Rectangle {
+            x: root.pad + root.inner-w * 0.59;
+            y: root.pad + root.label-size * 2.6 + root.button-h + root.u * 0.030;
+            width: root.inner-w * 0.41;
+            height: root.input-h;
+            background: #0d111a;
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: #ffffff1f;
+
+            code_input := TextInput {
+                x: 8px;
+                y: 0;
+                width: parent.width - 16px;
+                height: parent.height;
+                font-family: Tokens.font-mono;
+                font-size: max(10px, root.u * 0.032);
+                color: #eef2f8;
+                vertical-alignment: center;
+                single-line: true;
+            }
+            Text {
+                x: 8px;
+                width: parent.width - 16px;
+                height: parent.height;
+                visible: code_input.text == "";
+                text: "XXXX-XXXX-XXXX";
+                font-family: Tokens.font-mono;
+                font-size: max(10px, root.u * 0.032);
+                color: #eef2f84d;
+                vertical-alignment: center;
+            }
+        }
+
+        PairingButton {
+            x: root.pad;
+            y: root.pad + root.label-size * 2.6 + root.button-h + root.u * 0.030 + root.input-h + root.u * 0.016;
+            width: root.inner-w;
+            height: root.button-h;
+            label: "Pair with code";
+            enabled: !root.busy;
+            clicked => { root.pair-typed(address_input.text, code_input.text); }
+        }
+
+        Text {
+            x: root.pad;
+            y: root.pad + root.label-size * 2.6 + 2 * root.button-h + root.input-h + 2 * root.u * 0.030;
+            width: root.inner-w;
+            height: root.label-size * 1.2;
+            text: "Code works once and expires after 2 minutes. Credentials stay in Android Keystore.";
+            font-family: Tokens.font-sans;
+            font-size: max(9px, root.u * 0.027);
+            font-weight: 500;
+            color: #8f9aa8;
+            vertical-alignment: center;
+            wrap: no-wrap;
+            overflow: clip;
+        }
+    }
+
+    // Permissions and helper list.
+    Rectangle {
+        x: root.list-x;
+        y: root.list-y;
+        width: root.list-w;
+        height: root.list-h;
+        background: #18212b;
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: #ffffff14;
+        clip: true;
+
+        Text {
+            x: root.pad;
+            y: root.pad * 0.55;
+            width: parent.width - 2 * root.pad;
+            height: root.label-size * 1.1;
+            text: "PERMISSIONS";
+            font-family: Tokens.font-mono;
+            font-size: root.label-size;
+            font-weight: 700;
+            letter-spacing: root.label-size * 0.08;
+            color: #aab4c0;
+            vertical-alignment: center;
+        }
+        Text {
+            x: root.pad;
+            y: root.pad * 0.55 + root.label-size * 1.35;
+            width: parent.width * 0.34;
+            height: root.u * 0.040;
+            text: (root.permission-view ? "✓ " : "– ") + "view";
+            font-family: Tokens.font-sans;
+            font-size: max(10px, root.u * 0.032);
+            font-weight: 600;
+            color: root.permission-view ? #4cc46c : #7d8794;
+            vertical-alignment: center;
+            wrap: no-wrap;
+            overflow: clip;
+        }
+        Text {
+            x: parent.width * 0.34;
+            y: root.pad * 0.55 + root.label-size * 1.35;
+            width: parent.width * 0.33;
+            height: root.u * 0.040;
+            text: (root.permission-media ? "✓ " : "– ") + "media";
+            font-family: Tokens.font-sans;
+            font-size: max(10px, root.u * 0.032);
+            font-weight: 600;
+            color: root.permission-media ? #4cc46c : #7d8794;
+            vertical-alignment: center;
+            wrap: no-wrap;
+            overflow: clip;
+        }
+        Text {
+            x: parent.width * 0.67;
+            y: root.pad * 0.55 + root.label-size * 1.35;
+            width: parent.width * 0.33 - root.pad;
+            height: root.u * 0.040;
+            text: (root.permission-actions ? "✓ " : "– ") + "actions";
+            font-family: Tokens.font-sans;
+            font-size: max(10px, root.u * 0.032);
+            font-weight: 600;
+            color: root.permission-actions ? #4cc46c : #7d8794;
+            vertical-alignment: center;
+            wrap: no-wrap;
+            overflow: clip;
+        }
+
+        Rectangle {
+            x: root.pad * 0.6;
+            y: root.pad * 0.55 + root.label-size * 2.35;
+            width: parent.width - root.pad * 1.2;
+            height: 1px;
+            background: #ffffff1a;
+        }
+
+        Text {
+            x: root.pad;
+            y: root.pad * 0.55 + root.label-size * 2.55;
+            width: parent.width - 2 * root.pad;
+            height: root.label-size * 1.15;
+            text: "PAIRED HELPERS";
+            font-family: Tokens.font-mono;
+            font-size: root.label-size;
+            font-weight: 700;
+            letter-spacing: root.label-size * 0.08;
+            color: #aab4c0;
+            vertical-alignment: center;
+        }
+
+        if (root.helpers.length == 0) : Text {
+            x: root.pad;
+            y: root.pad * 0.55 + root.label-size * 4.1;
+            width: parent.width - 2 * root.pad;
+            height: root.u * 0.09;
+            text: root.discovered.length > 0
+                ? "No paired helpers yet. Scan a helper's QR code to pair."
+                : "No paired helpers yet. Pair a helper to see its server figures.";
+            font-family: Tokens.font-sans;
+            font-size: max(10px, root.u * 0.032);
+            font-weight: 500;
+            color: #aab4c0;
+            wrap: word-wrap;
+            overflow: elide;
+        }
+
+        ScrollView {
+            x: root.pad * 0.6;
+            y: root.pad * 0.55 + root.label-size * 3.9;
+            width: parent.width - root.pad * 1.2;
+            height: parent.height - (root.pad * 0.55 + root.label-size * 3.9) - root.pad * 0.4;
+            content-width: self.width;
+            content-height: root.helpers.length * root.u * 0.245
+                + (root.discovered.length > 0 ? root.label-size * 1.8 + root.discovered.length * root.u * 0.14 : 0px)
+                + root.u * 0.02;
+
+            for row[i] in root.helpers : HelperListRow {
+                x: 0;
+                y: i * root.u * 0.245 + i * root.u * 0.012;
+                width: parent.width;
+                height: root.u * 0.245;
+                unit: root.u;
+                item: row;
+                reconnect(id) => { root.reconnect-helper(id); }
+                forget(id) => { root.forget-helper(id); }
+            }
+
+            if (root.discovered.length > 0) : Text {
+                x: 4px;
+                y: root.helpers.length * root.u * 0.257 + 4px;
+                width: parent.width - 8px;
+                height: root.label-size * 1.2;
+                text: "FOUND ON THE NETWORK";
+                font-family: Tokens.font-mono;
+                font-size: max(9px, root.label-size * 0.9);
+                font-weight: 700;
+                letter-spacing: root.label-size * 0.06;
+                color: #aab4c0;
+                vertical-alignment: center;
+            }
+
+            for row[i] in root.discovered : Rectangle {
+                x: 0;
+                y: root.helpers.length * root.u * 0.257 + root.label-size * 1.4 + i * root.u * 0.14;
+                width: parent.width;
+                height: root.u * 0.14 - 4px;
+                background: #202b38;
+                border-radius: 6px;
+
+                Text {
+                    x: 8px;
+                    y: 3px;
+                    width: parent.width - 16px;
+                    height: parent.height * 0.5;
+                    text: row.name + (row.paired ? "  ·  paired" : "  ·  scan QR to pair");
+                    font-family: Tokens.font-sans;
+                    font-size: max(9px, root.u * 0.030);
+                    font-weight: 600;
+                    color: row.paired ? #4cc46c : #eef2f8;
+                    wrap: no-wrap;
+                    overflow: clip;
+                }
+                Text {
+                    x: 8px;
+                    y: parent.height * 0.5;
+                    width: parent.width - 16px;
+                    height: parent.height * 0.44;
+                    text: row.detail;
+                    font-family: Tokens.font-mono;
+                    font-size: max(8px, root.u * 0.026);
+                    font-weight: 500;
+                    color: #aab4c0;
+                    wrap: no-wrap;
+                    overflow: clip;
+                }
+            }
+        }
+    }
+}

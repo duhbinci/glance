@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
-use glance_helper_core::modules::{DiskConfig, DockerConfig, SystemConfig};
+use glance_helper_core::modules::{CustomConfig, DiskConfig, DockerConfig, SystemConfig};
 use glance_protocol::{Ident, PairingCode, PairingOffer};
 use serde::Deserialize;
 
@@ -27,6 +27,8 @@ pub struct Config {
     pub system: Option<SystemConfig>,
     /// Docker module config when its section exists.
     pub docker: Option<DockerConfig>,
+    /// Custom values module config when its section exists.
+    pub custom: Option<CustomConfig>,
 }
 
 impl Config {
@@ -57,6 +59,8 @@ struct RawModules {
     system: Option<RawSystem>,
     #[serde(default)]
     docker: Option<RawDocker>,
+    #[serde(default)]
+    custom: Option<RawCustom>,
 }
 
 #[derive(Deserialize)]
@@ -83,6 +87,14 @@ struct RawDisk {
 #[serde(deny_unknown_fields)]
 struct RawDocker {
     url: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawCustom {
+    path: String,
+    #[serde(default)]
+    topic: Option<String>,
 }
 
 /// Loads and validates a TOML config file.
@@ -122,15 +134,14 @@ pub fn parse_config(text: &str) -> Result<Config, String> {
         }
     }
 
-    let data_dir = raw
-        .data_dir
-        .unwrap_or_else(|| DEFAULT_DATA_DIR.to_string());
+    let data_dir = raw.data_dir.unwrap_or_else(|| DEFAULT_DATA_DIR.to_string());
     if data_dir.is_empty() {
         return Err("data_dir must not be empty".to_string());
     }
 
     let system = raw.modules.system.map(parse_system).transpose()?;
     let docker = raw.modules.docker.map(parse_docker).transpose()?;
+    let custom = raw.modules.custom.map(parse_custom).transpose()?;
 
     Ok(Config {
         name: raw.name,
@@ -139,6 +150,7 @@ pub fn parse_config(text: &str) -> Result<Config, String> {
         data_dir: PathBuf::from(data_dir),
         system,
         docker,
+        custom,
     })
 }
 
@@ -189,9 +201,22 @@ fn parse_docker(raw: RawDocker) -> Result<DockerConfig, String> {
     Ok(DockerConfig { url: raw.url })
 }
 
+fn parse_custom(raw: RawCustom) -> Result<CustomConfig, String> {
+    if raw.path.trim().is_empty() || raw.path.chars().any(char::is_control) {
+        return Err("module custom path must not be empty".to_string());
+    }
+    if let Some(topic) = &raw.topic {
+        glance_protocol::Topic::parse(topic.trim())
+            .map_err(|_| "module custom topic is invalid".to_string())?;
+    }
+    Ok(CustomConfig {
+        path: PathBuf::from(raw.path),
+        topic: raw.topic,
+    })
+}
+
 fn validate_advertise(addresses: &[String], name: &str) -> Result<(), String> {
-    let helper_id =
-        Ident::parse("h0").map_err(|_| "invalid internal helper id".to_string())?;
+    let helper_id = Ident::parse("h0").map_err(|_| "invalid internal helper id".to_string())?;
     let offer = PairingOffer {
         helper_id,
         name: name.to_string(),
@@ -279,10 +304,7 @@ mod tests {
         assert_eq!(config.name, "Test helper");
         assert_eq!(config.listen, vec!["0.0.0.0:47800".parse().unwrap()]);
         assert_eq!(config.data_dir, PathBuf::from("/data"));
-        assert_eq!(
-            config.advertise,
-            Some(vec!["192.0.2.10:47800".to_string()])
-        );
+        assert_eq!(config.advertise, Some(vec!["192.0.2.10:47800".to_string()]));
         let system = config.system.unwrap();
         assert_eq!(system.proc_dir, PathBuf::from("/host/proc"));
         assert_eq!(system.sys_dir, PathBuf::from("/host/sys"));
@@ -356,9 +378,7 @@ mod tests {
             .map(|i| format!("{{ label = \"d{i}\", path = \"/\" }}"))
             .collect::<Vec<_>>()
             .join(", ");
-        let text = format!(
-            "name = \"Test helper\"\n[modules.system]\ndisks = [{disks}]\n"
-        );
+        let text = format!("name = \"Test helper\"\n[modules.system]\ndisks = [{disks}]\n");
         assert_eq!(
             parse_config(&text).unwrap_err(),
             "module system supports at most 8 disks"

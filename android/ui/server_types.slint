@@ -1,0 +1,24 @@
+// Shared Slint data shapes for the Server and Pairing pages.
+
+export struct ServerHelperRow {
+    id: string,
+    name: string,
+    status: string,
+    detail: string,
+    permissions: string,
+    connected: bool,
+    reconnect_label: string
+}
+
+export struct ServerDiscoveredRow {
+    id: string,
+    name: string,
+    detail: string,
+    paired: bool
+}
+
+export struct ServerContainerRow {
+    name: string,
+    status: string,
+    bad: bool
+}

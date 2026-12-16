@@ -209,9 +209,7 @@ impl PairingManager {
             fingerprint: self.fingerprint,
             code: code.clone(),
         };
-        offer
-            .to_uri()
-            .map_err(PairingOpenError::InvalidOffer)?;
+        offer.to_uri().map_err(PairingOpenError::InvalidOffer)?;
         let deadline = now + PAIRING_LIFETIME;
 
         let mut inner = self.inner.lock().map_err(|_| PairingOpenError::Lock)?;
@@ -297,7 +295,6 @@ impl PairingManager {
         }
         Err(PairFailure::BadCode)
     }
-
 }
 
 /// A handle to one open pairing code and its outcome.
@@ -362,10 +359,8 @@ fn expire_locked(inner: &Arc<Mutex<Inner>>, generation: u64) {
             .open
             .as_ref()
             .is_some_and(|open| open.generation == generation);
-        if matches {
-            if let Some(open) = inner.open.take() {
-                open.sender.send_replace(PairingOutcome::Expired);
-            }
+        if matches && let Some(open) = inner.open.take() {
+            open.sender.send_replace(PairingOutcome::Expired);
         }
     }
 }
@@ -376,10 +371,8 @@ fn cancel_locked(inner: &Arc<Mutex<Inner>>, generation: u64) {
             .open
             .as_ref()
             .is_some_and(|open| open.generation == generation);
-        if matches {
-            if let Some(open) = inner.open.take() {
-                open.sender.send_replace(PairingOutcome::Cancelled);
-            }
+        if matches && let Some(open) = inner.open.take() {
+            open.sender.send_replace(PairingOutcome::Cancelled);
         }
     }
 }
@@ -435,10 +428,7 @@ mod tests {
         let now = Instant::now();
         let manager = manager();
         let mut handle = open(&manager, now);
-        let proof = handle
-            .offer()
-            .code
-            .phone_proof(&handle.offer().fingerprint);
+        let proof = handle.offer().code.phone_proof(&handle.offer().fingerprint);
         let claim = manager
             .try_pair(
                 IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)),
@@ -481,11 +471,12 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(outcome, PairingOutcome::Replaced);
-        let right = second
-            .offer()
-            .code
-            .phone_proof(&second.offer().fingerprint);
-        assert!(manager.try_pair(peer, now + Duration::from_secs(1), &right).is_ok());
+        let right = second.offer().code.phone_proof(&second.offer().fingerprint);
+        assert!(
+            manager
+                .try_pair(peer, now + Duration::from_secs(1), &right)
+                .is_ok()
+        );
     }
 
     #[tokio::test]
@@ -494,11 +485,19 @@ mod tests {
         let manager = manager();
         let mut handle = open(&manager, now);
         handle.cancel();
-        assert_eq!(manager.try_pair(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)), now, &wrong_proof()).unwrap_err(), PairFailure::PairingClosed);
+        assert_eq!(
+            manager
+                .try_pair(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)), now, &wrong_proof())
+                .unwrap_err(),
+            PairFailure::PairingClosed
+        );
         assert_eq!(handle.wait().await, PairingOutcome::Cancelled);
 
         let handle_drop = open(&manager, now);
-        let right = handle_drop.offer().code.phone_proof(&handle_drop.offer().fingerprint);
+        let right = handle_drop
+            .offer()
+            .code
+            .phone_proof(&handle_drop.offer().fingerprint);
         drop(handle_drop);
         assert_eq!(
             manager
@@ -536,21 +535,38 @@ mod tests {
         let peer_a = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1));
         let peer_b = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2));
         for _ in 0..MAX_WRONG_TRIES {
-            assert_eq!(manager.try_pair(peer_a, now, &wrong_proof()).unwrap_err(), PairFailure::BadCode);
+            assert_eq!(
+                manager.try_pair(peer_a, now, &wrong_proof()).unwrap_err(),
+                PairFailure::BadCode
+            );
         }
-        assert_eq!(manager.try_pair(peer_a, now, &right).unwrap_err(), PairFailure::BadCode);
+        assert_eq!(
+            manager.try_pair(peer_a, now, &right).unwrap_err(),
+            PairFailure::BadCode
+        );
 
         let new_handle = open(&manager, now + Duration::from_secs(1));
-        let new_right = new_handle.offer().code.phone_proof(&new_handle.offer().fingerprint);
+        let new_right = new_handle
+            .offer()
+            .code
+            .phone_proof(&new_handle.offer().fingerprint);
         // A new code clears the old peer's wrong-try count.
-        assert!(manager.try_pair(peer_a, now + Duration::from_secs(1), &new_right).is_ok());
+        assert!(
+            manager
+                .try_pair(peer_a, now + Duration::from_secs(1), &new_right)
+                .is_ok()
+        );
 
         let handle = open(&manager, now + Duration::from_secs(2));
         let right = handle.offer().code.phone_proof(&handle.offer().fingerprint);
         for _ in 0..MAX_WRONG_TRIES {
             let _ = manager.try_pair(peer_a, now + Duration::from_secs(2), &wrong_proof());
         }
-        assert!(manager.try_pair(peer_b, now + Duration::from_secs(2), &right).is_ok());
+        assert!(
+            manager
+                .try_pair(peer_b, now + Duration::from_secs(2), &right)
+                .is_ok()
+        );
     }
 
     #[test]
@@ -563,9 +579,15 @@ mod tests {
         let peer_b = IpAddr::V6("2001:db8:1:2::2".parse::<Ipv6Addr>().unwrap());
         let peer_c = IpAddr::V6("2001:db8:1:3::1".parse::<Ipv6Addr>().unwrap());
         for _ in 0..MAX_WRONG_TRIES {
-            assert_eq!(manager.try_pair(peer_a, now, &wrong_proof()).unwrap_err(), PairFailure::BadCode);
+            assert_eq!(
+                manager.try_pair(peer_a, now, &wrong_proof()).unwrap_err(),
+                PairFailure::BadCode
+            );
         }
-        assert_eq!(manager.try_pair(peer_b, now, &right).unwrap_err(), PairFailure::BadCode);
+        assert_eq!(
+            manager.try_pair(peer_b, now, &right).unwrap_err(),
+            PairFailure::BadCode
+        );
         assert!(manager.try_pair(peer_c, now, &right).is_ok());
     }
 
@@ -583,12 +605,9 @@ mod tests {
             let proof = right.clone();
             threads.push(thread::spawn(move || {
                 barrier.wait();
-                manager.try_pair(
-                    IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10 + i)),
-                    now,
-                    &proof,
-                )
-                .is_ok()
+                manager
+                    .try_pair(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10 + i)), now, &proof)
+                    .is_ok()
             }));
         }
         let wins = threads
@@ -617,7 +636,10 @@ mod tests {
             );
         }
         // Quota is used up: even the right proof is ignored without being checked.
-        assert_eq!(manager.try_pair(unknown, now, &right).unwrap_err(), PairFailure::BadCode);
+        assert_eq!(
+            manager.try_pair(unknown, now, &right).unwrap_err(),
+            PairFailure::BadCode
+        );
         let later = now + Duration::from_secs(1);
         assert!(manager.try_pair(unknown, later, &right).is_ok());
     }

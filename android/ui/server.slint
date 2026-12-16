@@ -1,0 +1,653 @@
+// Server page matching the PhoneBox Server layout: bandwidth hero, red rule,
+// vitals bars, 2x2 figures and Docker container status. Standalone placeholder
+// values are shown when no helper is paired.
+
+import { Tokens } from "tokens.slint";
+import { Marquee } from "components.slint";
+import { ScrollView } from "std-widgets.slint";
+import { ServerContainerRow } from "server_types.slint";
+
+component ServerButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    in property <bool> enabled: true;
+    in property <color> ink: #141414;
+    in property <color> accent: #c3262e;
+    callback clicked();
+
+    background: !root.enabled
+        ? #14141426
+        : (root.primary ? root.accent : #1414141f);
+    border-radius: root.height / 2;
+
+    Text {
+        x: 4px;
+        width: parent.width - 8px;
+        height: parent.height;
+        text: root.label;
+        font-family: Tokens.font-sans;
+        font-size: max(11px, root.height * 0.34);
+        font-weight: 600;
+        color: root.primary ? #ffffff : root.ink;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+
+    TouchArea {
+        clicked => {
+            if (root.enabled) {
+                root.clicked();
+            }
+        }
+    }
+}
+
+component VitalRow inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <float> fraction: 0;
+    in property <color> ink: #141414;
+    in property <color> soft: #141414b8;
+    in property <color> track-color: #1414142e;
+    in property <length> font-size: 11px;
+
+    background: transparent;
+
+    Text {
+        x: 0;
+        y: 0;
+        width: parent.width * 0.55;
+        height: parent.height * 0.58;
+        text: root.label;
+        font-family: Tokens.font-mono;
+        font-size: root.font-size;
+        font-weight: 700;
+        letter-spacing: root.font-size * 0.08;
+        color: root.soft;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+    Text {
+        x: parent.width * 0.55;
+        y: 0;
+        width: parent.width * 0.45;
+        height: parent.height * 0.58;
+        text: root.value;
+        font-family: Tokens.font-sans;
+        font-size: root.font-size * 1.1;
+        font-weight: 600;
+        color: root.ink;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+    Rectangle {
+        x: 0;
+        y: parent.height * 0.66;
+        width: parent.width;
+        height: max(3px, parent.height * 0.12);
+        border-radius: self.height / 2;
+        background: root.track-color;
+
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: parent.width * (root.fraction > 1 ? 1 : (root.fraction < 0 ? 0 : root.fraction));
+            height: parent.height;
+            border-radius: self.height / 2;
+            background: root.ink;
+        }
+    }
+}
+
+component ServerTile inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <color> ink: #141414;
+    in property <color> soft: #141414b8;
+    in property <color> tile-color: #ffffff57;
+    in property <length> font-size: 11px;
+
+    background: root.tile-color;
+    border-radius: root.font-size * 0.75;
+
+    Text {
+        x: root.font-size * 0.9;
+        y: root.font-size * 0.55;
+        width: parent.width - root.font-size * 1.8;
+        height: root.font-size * 1.2;
+        text: root.label;
+        font-family: Tokens.font-mono;
+        font-size: root.font-size;
+        font-weight: 700;
+        letter-spacing: root.font-size * 0.08;
+        color: root.soft;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+    Marquee {
+        x: root.font-size * 0.9;
+        y: root.font-size * 2.0;
+        width: parent.width - root.font-size * 1.8;
+        height: parent.height - root.font-size * 2.4;
+        text: root.value;
+        font-size: max(root.font-size * 1.2, parent.height * 0.34);
+        font-weight: 600;
+        font-family: Tokens.font-sans;
+        text-color: root.ink;
+    }
+}
+
+export component ServerPage inherits Rectangle {
+    in property <length> inset-left: 0px;
+    in property <length> inset-top: 0px;
+    in property <length> inset-right: 0px;
+    in property <length> inset-bottom: 0px;
+    in property <string> phase: "day";
+
+    in property <string> helper-name: "No helper";
+    in property <string> host: "No helper paired";
+    in property <string> picker: "No servers";
+    in property <string> status: "Standalone";
+    in property <bool> live: false;
+    in property <string> download: "–";
+    in property <string> upload: "–";
+    in property <string> cpu: "–";
+    in property <float> cpu-bar: 0;
+    in property <string> memory: "–";
+    in property <float> memory-bar: 0;
+    in property <string> disk: "–";
+    in property <float> disk-bar: 0;
+    in property <string> temperature: "–";
+    in property <float> temperature-bar: 0;
+    in property <string> system-placeholder: "Pair a helper to see server figures";
+    in property <string> containers-summary: "–";
+    in property <string> docker-placeholder: "Docker status needs a paired helper";
+    in property <[ServerContainerRow]> container-rows: [];
+    in property <string> footer: "Up –  ·  Containers –  ·  Load –";
+    in property <bool> has-helper: false;
+    in property <bool> can-cycle: false;
+    in property <int> helper-count: 0;
+
+    callback picker-prev();
+    callback picker-next();
+    callback open-pairing();
+
+    private property <bool> portrait: root.width < root.height;
+    private property <length> u: min(root.width, root.height);
+    private property <color> ink: Tokens.ink-for(root.phase);
+    private property <color> soft: Tokens.soft-for(root.phase);
+    private property <color> accent: Tokens.red-for(root.phase);
+    private property <color> track-color: Tokens.ink-30-for(root.phase);
+    private property <length> gutter: Tokens.cqw(root.width, 4.5);
+    private property <length> top: root.inset-top + root.u * 0.025;
+    private property <length> left-x: root.inset-left + root.gutter;
+    private property <length> content-w: root.width - root.inset-left - root.inset-right - 2 * root.gutter;
+    private property <length> header-h: root.portrait ? root.u * 0.24 : root.u * 0.13;
+    private property <length> body-y: root.top + root.header-h;
+    private property <length> footer-h: root.u * 0.065;
+    private property <length> body-h: root.height - root.inset-bottom - root.footer-h - root.body-y - root.u * 0.015;
+    private property <length> gap: root.u * 0.025;
+
+    private property <length> left-w: root.portrait ? root.content-w : root.content-w * 0.285;
+    private property <length> left-h: root.portrait ? root.body-h * 0.43 : root.body-h;
+    private property <length> rule-x: root.portrait ? root.left-x : root.left-x + root.content-w * 0.30;
+    private property <length> rule-y: root.portrait ? root.body-y + root.left-h + root.gap * 0.4 : root.body-y;
+    private property <length> rule-w: root.portrait ? root.content-w : 2px;
+    private property <length> rule-h: root.portrait ? 2px : root.body-h;
+    private property <length> right-x: root.portrait ? root.left-x : root.left-x + root.content-w * 0.325;
+    private property <length> right-y: root.portrait ? root.body-y + root.left-h + root.gap : root.body-y;
+    private property <length> right-w: root.portrait ? root.content-w : root.content-w * 0.675;
+    private property <length> right-h: root.portrait ? root.body-h - root.left-h - root.gap : root.body-h;
+    private property <length> label-size: max(Tokens.text-floor(root.u), root.u * 0.030);
+    private property <length> tile-gap: root.u * 0.018;
+    private property <length> tile-area-h: min(root.u * 0.33, root.right-h * 0.43);
+    private property <length> tile-w: (root.right-w - root.tile-gap) / 2;
+    private property <length> tile-h: (root.tile-area-h - root.tile-gap) / 2;
+    private property <length> docker-y: root.right-y + root.tile-area-h + root.tile-gap;
+    private property <length> docker-h: root.right-h - root.tile-area-h - root.tile-gap;
+
+    // Sky and drawn alpine peak band.
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        background: root.phase == "night"
+            ? #14203a
+            : (root.phase == "dusk" ? #eba64e : (root.phase == "dawn" ? #9a88d0 : #6fa5df));
+    }
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        background: root.phase == "night"
+            ? #2b3a5c80
+            : (root.phase == "dusk" ? #fde6a680 : (root.phase == "dawn" ? #f6cfdc80 : #cfe3f580));
+    }
+    Path {
+        x: root.width * 0.34;
+        y: root.height * 0.74;
+        width: root.width * 0.66;
+        height: root.height * 0.26;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 100;
+        viewbox-height: 30;
+        fill: root.phase == "night" ? #0d1628cc : #ffffff70;
+        stroke-width: 0;
+        commands: "M0 30 L16 13 L28 22 L46 4 L62 19 L76 10 L100 30 Z";
+    }
+
+    // Header: Server label, host and server picker.
+    Text {
+        x: root.left-x;
+        y: root.top;
+        width: root.content-w * (root.portrait ? 0.5 : 0.24);
+        height: root.label-size * 1.2;
+        text: "SERVER";
+        font-family: Tokens.font-mono;
+        font-size: root.label-size;
+        font-weight: 700;
+        letter-spacing: root.label-size * 0.08;
+        color: root.soft;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+    Marquee {
+        x: root.left-x;
+        y: root.top + root.label-size * 1.3;
+        width: root.content-w * (root.portrait ? 0.58 : 0.26);
+        height: root.label-size * 2.0;
+        text: root.host;
+        font-size: max(Tokens.text-floor(root.u), root.u * 0.050);
+        font-weight: 600;
+        font-family: Tokens.font-sans;
+        text-color: root.ink;
+    }
+    Rectangle {
+        x: root.portrait ? root.left-x : root.left-x + root.content-w * 0.285;
+        y: root.portrait ? root.top + root.u * 0.12 : root.top + root.label-size * 0.7;
+        width: root.portrait ? root.content-w - root.u * 0.32 : root.content-w * 301 / 1000;
+        height: root.u * 0.12;
+        border-radius: self.height / 2;
+        background: #ffffff57;
+
+        ServerButton {
+            x: 2px;
+            y: 2px;
+            width: parent.height - 4px;
+            height: parent.height - 4px;
+            label: "‹";
+            enabled: root.can-cycle;
+            ink: root.ink;
+            accent: root.accent;
+            clicked => { root.picker-prev(); }
+        }
+        ServerButton {
+            x: parent.width - parent.height + 2px;
+            y: 2px;
+            width: parent.height - 4px;
+            height: parent.height - 4px;
+            label: "›";
+            enabled: root.can-cycle;
+            ink: root.ink;
+            accent: root.accent;
+            clicked => { root.picker-next(); }
+        }
+        Marquee {
+            x: parent.height;
+            y: 0;
+            width: parent.width - 2 * parent.height;
+            height: parent.height;
+            text: root.picker;
+            font-size: max(Tokens.text-floor(root.u), root.u * 0.036);
+            font-weight: 600;
+            font-family: Tokens.font-sans;
+            text-color: root.ink;
+            centered: true;
+        }
+    }
+    ServerButton {
+        x: root.left-x + root.content-w - root.u * 0.29;
+        y: root.portrait ? root.top + root.u * 0.12 : root.top + root.label-size * 0.7;
+        width: root.u * 0.29;
+        height: root.u * 0.12;
+        label: "Pair a helper";
+        primary: true;
+        ink: root.ink;
+        accent: root.accent;
+        clicked => { root.open-pairing(); }
+    }
+
+    // Left: bandwidth hero and vitals, or the standalone placeholder.
+    Rectangle {
+        x: root.left-x;
+        y: root.body-y;
+        width: root.left-w;
+        height: root.left-h;
+        background: transparent;
+
+        if (root.system-placeholder != "") : Rectangle {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            background: #ffffff38;
+            border-radius: root.label-size * 0.8;
+
+            Text {
+                x: root.label-size;
+                y: root.label-size;
+                width: parent.width - 2 * root.label-size;
+                height: parent.height - 2 * root.label-size;
+                text: root.system-placeholder;
+                font-family: Tokens.font-sans;
+                font-size: max(Tokens.text-floor(root.u), root.u * 0.048);
+                font-weight: 600;
+                color: root.ink;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                wrap: word-wrap;
+                overflow: elide;
+            }
+        }
+
+        if (root.system-placeholder == "") : Rectangle {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            background: transparent;
+
+            Text {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: root.label-size * 1.2;
+                text: "DOWNLOAD";
+                font-family: Tokens.font-mono;
+                font-size: root.label-size;
+                font-weight: 700;
+                letter-spacing: root.label-size * 0.08;
+                color: root.soft;
+            }
+            Marquee {
+                x: 0;
+                y: root.label-size * 1.3;
+                width: parent.width;
+                height: root.u * 0.105;
+                text: root.download;
+                font-size: root.u * 0.105;
+                font-weight: 600;
+                font-family: Tokens.font-sans;
+                text-color: root.ink;
+            }
+            Text {
+                x: 0;
+                y: root.u * 0.135;
+                width: parent.width;
+                height: root.label-size * 1.2;
+                text: "UPLOAD";
+                font-family: Tokens.font-mono;
+                font-size: root.label-size;
+                font-weight: 700;
+                letter-spacing: root.label-size * 0.08;
+                color: root.soft;
+            }
+            Marquee {
+                x: 0;
+                y: root.u * 0.135 + root.label-size * 1.3;
+                width: parent.width;
+                height: root.u * 0.09;
+                text: root.upload;
+                font-size: root.u * 0.09;
+                font-weight: 600;
+                font-family: Tokens.font-sans;
+                text-color: root.ink;
+            }
+
+            VitalRow {
+                x: 0;
+                y: root.u * 0.285;
+                width: parent.width;
+                height: (parent.height - root.u * 0.285) / 4;
+                label: "CPU";
+                value: root.cpu;
+                fraction: root.cpu-bar;
+                ink: root.ink;
+                soft: root.soft;
+                track-color: root.track-color;
+                font-size: root.label-size;
+            }
+            VitalRow {
+                x: 0;
+                y: root.u * 0.285 + (parent.height - root.u * 0.285) / 4;
+                width: parent.width;
+                height: (parent.height - root.u * 0.285) / 4;
+                label: "MEMORY";
+                value: root.memory;
+                fraction: root.memory-bar;
+                ink: root.ink;
+                soft: root.soft;
+                track-color: root.track-color;
+                font-size: root.label-size;
+            }
+            VitalRow {
+                x: 0;
+                y: root.u * 0.285 + 2 * (parent.height - root.u * 0.285) / 4;
+                width: parent.width;
+                height: (parent.height - root.u * 0.285) / 4;
+                label: "DISK";
+                value: root.disk;
+                fraction: root.disk-bar;
+                ink: root.ink;
+                soft: root.soft;
+                track-color: root.track-color;
+                font-size: root.label-size;
+            }
+            VitalRow {
+                x: 0;
+                y: root.u * 0.285 + 3 * (parent.height - root.u * 0.285) / 4;
+                width: parent.width;
+                height: (parent.height - root.u * 0.285) / 4;
+                label: "TEMP";
+                value: root.temperature;
+                fraction: root.temperature-bar;
+                ink: root.ink;
+                soft: root.soft;
+                track-color: root.track-color;
+                font-size: root.label-size;
+            }
+        }
+    }
+
+    // Red rule between hero block and right columns.
+    Rectangle {
+        x: root.rule-x;
+        y: root.rule-y;
+        width: root.rule-w;
+        height: root.rule-h;
+        background: root.accent;
+    }
+
+    // Right 2x2 figures.
+    ServerTile {
+        x: root.right-x;
+        y: root.right-y;
+        width: root.tile-w;
+        height: root.tile-h;
+        label: "HELPER";
+        value: root.status;
+        ink: root.ink;
+        soft: root.soft;
+        tile-color: #ffffff57;
+        font-size: root.label-size;
+    }
+    ServerTile {
+        x: root.right-x + root.tile-w + root.tile-gap;
+        y: root.right-y;
+        width: root.tile-w;
+        height: root.tile-h;
+        label: "CONTAINERS";
+        value: root.containers-summary;
+        ink: root.ink;
+        soft: root.soft;
+        tile-color: #ffffff57;
+        font-size: root.label-size;
+    }
+    ServerTile {
+        x: root.right-x;
+        y: root.right-y + root.tile-h + root.tile-gap;
+        width: root.tile-w;
+        height: root.tile-h;
+        label: "DISK";
+        value: root.disk;
+        ink: root.ink;
+        soft: root.soft;
+        tile-color: #ffffff57;
+        font-size: root.label-size;
+    }
+    ServerTile {
+        x: root.right-x + root.tile-w + root.tile-gap;
+        y: root.right-y + root.tile-h + root.tile-gap;
+        width: root.tile-w;
+        height: root.tile-h;
+        label: "HELPER NAME";
+        value: root.helper-name;
+        ink: root.ink;
+        soft: root.soft;
+        tile-color: #ffffff57;
+        font-size: root.label-size;
+    }
+
+    // Docker panel with a placeholder when no helper or Docker module is available.
+    Rectangle {
+        x: root.right-x;
+        y: root.docker-y;
+        width: root.right-w;
+        height: root.docker-h;
+        background: #ffffff42;
+        border-radius: root.label-size * 0.8;
+
+        Text {
+            x: root.label-size * 0.9;
+            y: root.label-size * 0.55;
+            width: parent.width * 0.5;
+            height: root.label-size * 1.2;
+            text: "DOCKER";
+            font-family: Tokens.font-mono;
+            font-size: root.label-size;
+            font-weight: 700;
+            letter-spacing: root.label-size * 0.08;
+            color: root.soft;
+            vertical-alignment: center;
+        }
+        Text {
+            x: parent.width * 0.5;
+            y: root.label-size * 0.55;
+            width: parent.width * 0.5 - root.label-size * 0.9;
+            height: root.label-size * 1.2;
+            text: root.containers-summary;
+            font-family: Tokens.font-sans;
+            font-size: root.label-size * 1.05;
+            font-weight: 600;
+            color: root.ink;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            wrap: no-wrap;
+            overflow: clip;
+        }
+
+        if (root.docker-placeholder != "") : Text {
+            x: root.label-size * 0.9;
+            y: root.label-size * 2.0;
+            width: parent.width - 2 * root.label-size * 0.9;
+            height: parent.height - root.label-size * 2.4;
+            text: root.docker-placeholder;
+            font-family: Tokens.font-sans;
+            font-size: max(Tokens.text-floor(root.u), root.u * 0.038);
+            font-weight: 500;
+            color: root.ink;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            overflow: elide;
+        }
+
+        if (root.docker-placeholder == "") : ScrollView {
+            x: root.label-size * 0.55;
+            y: root.label-size * 2.0;
+            width: parent.width - root.label-size * 1.1;
+            height: parent.height - root.label-size * 2.35;
+            content-width: self.width;
+            content-height: max(1, root.container-rows.length) * root.u * 0.085;
+
+            for row[i] in root.container-rows : Rectangle {
+                x: 0;
+                y: i * root.u * 0.085;
+                width: parent.width;
+                height: root.u * 0.085;
+                background: transparent;
+
+                Rectangle {
+                    x: 0;
+                    y: (parent.height - root.label-size * 0.65) / 2;
+                    width: root.label-size * 0.65;
+                    height: root.label-size * 0.65;
+                    border-radius: self.width / 2;
+                    background: row.bad ? #c3262e : #1e7a3a;
+                }
+                Text {
+                    x: root.label-size * 1.15;
+                    y: 0;
+                    width: parent.width * 0.58;
+                    height: parent.height;
+                    text: row.name;
+                    font-family: Tokens.font-sans;
+                    font-size: max(Tokens.text-floor(root.u), root.u * 0.034);
+                    font-weight: 600;
+                    color: root.ink;
+                    vertical-alignment: center;
+                    wrap: no-wrap;
+                    overflow: clip;
+                }
+                Text {
+                    x: parent.width * 0.58;
+                    y: 0;
+                    width: parent.width * 0.42;
+                    height: parent.height;
+                    text: row.status;
+                    font-family: Tokens.font-mono;
+                    font-size: root.label-size;
+                    font-weight: 600;
+                    color: root.soft;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                    wrap: no-wrap;
+                    overflow: clip;
+                }
+            }
+        }
+    }
+
+    // Footer line.
+    Marquee {
+        x: root.left-x;
+        y: root.height - root.inset-bottom - root.footer-h - root.u * 0.005;
+        width: root.content-w;
+        height: root.footer-h;
+        text: root.footer;
+        font-size: max(Tokens.text-floor(root.u), root.u * 0.032);
+        font-weight: 500;
+        font-family: Tokens.font-mono;
+        text-color: root.soft;
+    }
+}

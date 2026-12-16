@@ -1,4 +1,4 @@
-// Home clock page styled after the PhoneBox Home screen.
+// Home clock page styled after the PhoneBox Home screen, with a portrait arrangement.
 
 import { Tokens } from "tokens.slint";
 import { WeatherIcon } from "components.slint";
@@ -15,11 +15,14 @@ export component HomePage inherits Rectangle {
     in property <string> home-month-year: "DECEMBER २०२६";
     in property <string> home-np-day: "१";
     in property <string> home-np-month-year: "पुष २०८३";
-    in property <string> home-temp: "१८°";
-    in property <string> home-cond: "Haze";
-    in property <string> home-mood: "haze";
-    in property <string> home-detail: "H २१° · L ९°";
+    in property <string> home-place: "Kathmandu";
+    in property <string> home-temp: "–";
+    in property <string> home-cond: "No data";
+    in property <string> home-mood: "";
+    in property <string> home-detail: "";
     in property <string> phase: "day";
+
+    callback open-settings();
 
     background: transparent;
 
@@ -32,118 +35,198 @@ export component HomePage inherits Rectangle {
             : root.phase == "dusk" ? @image-url("bg-home-dusk.png")
             : root.phase == "dawn" ? @image-url("bg-home-dawn.png")
             : @image-url("bg-home-day.png");
-        image-fit: fill;
+        image-fit: cover;
     }
 
+    private property <bool> portrait: root.width < root.height;
     private property <length> content-left: root.inset-left;
     private property <length> content-top: root.inset-top;
 
+    // Clock: PhoneBox proportions in landscape, width-scaled in portrait so it stays inside the screen.
+    private property <length> clock-x: root.content-left
+        + (root.portrait ? Tokens.cqw(root.width, 6.0) : Tokens.time-left(root.width));
+    private property <length> clock-y: root.content-top
+        + (root.portrait ? Tokens.cqw(root.width, 7.0) : Tokens.time-top(root.height));
+    private property <length> clock-size: root.portrait
+        ? Tokens.cqw(root.width, 30.0)
+        : Tokens.clock-size(root.height);
+    private property <length> clock-line: root.portrait
+        ? Tokens.cqw(root.width, 27.5)
+        : Tokens.time-line-height(root.height);
+
     // Two-line clock: HH over MM in Nepali digits, no AM/PM.
     Text {
-        x: root.content-left + Tokens.time-left(root.width);
-        y: root.content-top + Tokens.time-top(root.height);
+        x: root.clock-x;
+        y: root.clock-y;
         text: root.home-hh;
         font-family: Tokens.font-deva;
-        font-size: Tokens.clock-size(root.height);
+        font-size: root.clock-size;
         font-weight: 600;
         color: Tokens.ink-for(root.phase);
     }
     Text {
-        x: root.content-left + Tokens.time-left(root.width);
-        y: root.content-top + Tokens.time-top(root.height) + Tokens.time-line-height(root.height);
+        x: root.clock-x;
+        y: root.clock-y + root.clock-line;
         text: root.home-mm;
         font-family: Tokens.font-deva;
-        font-size: Tokens.clock-size(root.height);
+        font-size: root.clock-size;
         font-weight: 600;
         color: Tokens.ink-for(root.phase);
     }
 
+    private property <length> rule-x: root.content-left
+        + (root.portrait ? Tokens.cqw(root.width, 43.0) : Tokens.rule-left(root.width));
+    private property <length> rule-y: root.content-top
+        + (root.portrait ? Tokens.cqw(root.width, 6.5) : Tokens.rule-top(root.height));
+    private property <length> rule-w: root.portrait
+        ? Tokens.cqw(root.width, 0.55)
+        : Tokens.rule-width(root.height);
+    private property <length> rule-h: root.portrait
+        ? Tokens.cqw(root.width, 62.0)
+        : Tokens.rule-height(root.height);
+
     Rectangle {
-        x: root.content-left + Tokens.rule-left(root.width);
-        y: root.content-top + Tokens.rule-top(root.height);
-        width: Tokens.rule-width(root.height);
-        height: Tokens.rule-height(root.height);
+        x: root.rule-x;
+        y: root.rule-y;
+        width: root.rule-w;
+        height: root.rule-h;
         background: Tokens.red-for(root.phase);
     }
 
     // English weekday and Nepali-digit day / month / year beside the rule.
+    private property <length> side-x: root.content-left
+        + (root.portrait ? Tokens.cqw(root.width, 49.0) : Tokens.side-left(root.width));
+    private property <length> side-top-y: root.content-top
+        + (root.portrait ? Tokens.cqw(root.width, 6.5) : Tokens.side-top(root.height));
+    private property <length> side-bottom-y: root.content-top
+        + (root.portrait
+            ? Tokens.cqw(root.width, 68.0)
+            : Tokens.side-top(root.height) + Tokens.cqh(root.height, 34.0));
+    private property <length> month-y: root.portrait
+        ? root.side-top-y + Tokens.cqw(root.width, 27.5)
+        : root.side-bottom-y - Tokens.cqh(root.height, 5.8);
+    private property <length> date-y: root.portrait
+        ? root.side-top-y + Tokens.cqw(root.width, 5.8)
+        : root.month-y - Tokens.cqh(root.height, 22.6);
+    private property <length> weekday-size: root.portrait
+        ? Tokens.cqw(root.width, 4.6)
+        : Tokens.text-key(root.height);
+    private property <length> date-size: root.portrait
+        ? Tokens.cqw(root.width, 18.0)
+        : Tokens.date-size(root.height);
+    private property <length> month-size: root.portrait
+        ? Tokens.cqw(root.width, 4.2)
+        : Tokens.text-key(root.height);
+
     Text {
-        x: root.content-left + Tokens.side-left(root.width);
-        y: root.content-top + Tokens.side-top(root.height);
+        x: root.side-x;
+        y: root.side-top-y;
         text: root.home-weekday;
         font-family: Tokens.font-mono;
-        font-size: Tokens.text-key(root.height);
+        font-size: root.weekday-size;
         font-weight: 700;
         letter-spacing: Tokens.cqh(root.height, 0.4);
         color: Tokens.ink-for(root.phase);
     }
-    private property <length> side-top-y: root.content-top + Tokens.side-top(root.height);
-    private property <length> side-bottom-y: root.content-top + Tokens.side-top(root.height)
-        + Tokens.cqh(root.height, 34.0);
-    private property <length> month-y: root.side-bottom-y - Tokens.cqh(root.height, 5.8);
-    private property <length> date-y: root.month-y - Tokens.cqh(root.height, 22.6);
     Text {
-        x: root.content-left + Tokens.side-left(root.width);
+        x: root.side-x;
         y: root.date-y;
         text: root.home-day;
         font-family: Tokens.font-deva;
-        font-size: Tokens.date-size(root.height);
+        font-size: root.date-size;
         font-weight: 600;
         color: Tokens.ink-for(root.phase);
     }
     Text {
-        x: root.content-left + Tokens.side-left(root.width);
+        x: root.side-x;
         y: root.month-y;
         text: root.home-month-year;
         font-family: Tokens.font-deva;
-        font-size: Tokens.text-key(root.height);
+        font-size: root.month-size;
         font-weight: 700;
         letter-spacing: Tokens.cqh(root.height, 0.4);
         color: Tokens.ink-for(root.phase);
     }
     // Second date column: today's Bikram Sambat day, month and year in Nepali.
-    private property <length> np-left: root.content-left + Tokens.side-left(root.width)
-        + Tokens.cqw(root.width, 21.8);
+    // In portrait it stacks under the English date instead of sitting to its right.
+    private property <length> np-left: root.content-left
+        + (root.portrait
+            ? Tokens.cqw(root.width, 49.0)
+            : Tokens.side-left(root.width) + Tokens.cqw(root.width, 21.8));
+    private property <length> np-date-y: root.portrait
+        ? root.side-top-y + Tokens.cqw(root.width, 38.0)
+        : root.date-y;
+    private property <length> np-month-y: root.portrait
+        ? root.side-top-y + Tokens.cqw(root.width, 55.5)
+        : root.month-y;
+    private property <length> np-date-size: root.portrait
+        ? Tokens.cqw(root.width, 13.0)
+        : Tokens.date-size(root.height);
     Text {
         x: root.np-left;
-        y: root.date-y;
+        y: root.np-date-y;
         text: root.home-np-day;
         font-family: Tokens.font-deva;
-        font-size: Tokens.date-size(root.height);
+        font-size: root.np-date-size;
         font-weight: 600;
         color: Tokens.ink-for(root.phase);
     }
     Text {
         x: root.np-left;
-        y: root.month-y;
+        y: root.np-month-y;
         text: root.home-np-month-year;
         font-family: Tokens.font-deva;
-        font-size: Tokens.text-key(root.height);
+        font-size: root.month-size;
         font-weight: 700;
         letter-spacing: Tokens.cqh(root.height, 0.4);
         color: Tokens.ink-for(root.phase);
     }
 
     // Place, weather and day range.
-    private property <length> place-x: root.content-left + Tokens.place-left(root.width);
-    private property <length> place-y: root.content-top + Tokens.place-top(root.height);
-    private property <length> head-h: Tokens.cqh(root.height, 10.3);
+    private property <length> place-x: root.content-left
+        + (root.portrait ? Tokens.cqw(root.width, 6.0) : Tokens.place-left(root.width));
+    private property <length> place-y: root.content-top
+        + (root.portrait ? Tokens.cqw(root.width, 82.0) : Tokens.place-top(root.height));
+    private property <length> place-width: root.portrait
+        ? Tokens.cqw(root.width, 88.0)
+        : Tokens.place-width(root.width);
+    private property <length> head-h: root.portrait
+        ? Tokens.cqw(root.width, 13.0)
+        : Tokens.cqh(root.height, 10.3);
+    private property <length> city-size: root.portrait
+        ? Tokens.cqw(root.width, 7.0)
+        : Tokens.city-size(root.height);
+    private property <length> temp-size: root.portrait
+        ? Tokens.cqw(root.width, 6.2)
+        : Tokens.text-title(root.height);
+    private property <length> cond-size: root.portrait
+        ? Tokens.cqw(root.width, 4.5)
+        : Tokens.text-key(root.height);
+    private property <length> icon-size: root.portrait
+        ? Tokens.cqw(root.width, 6.5)
+        : Tokens.weather-icon-size(root.height);
+    private property <length> detail-size: root.portrait
+        ? Tokens.cqw(root.width, 4.0)
+        : Tokens.text-small(root.height);
 
     HorizontalLayout {
         x: root.place-x;
         y: root.place-y;
-        width: Tokens.place-width(root.width);
+        width: root.place-width;
         height: root.head-h;
         spacing: Tokens.head-gap(root.width);
-        alignment: center;
+        alignment: root.portrait ? start : center;
 
         Text {
-            text: "Home";
+            text: root.home-place;
+            width: min(self.preferred-width, root.place-width * 0.5);
             font-family: Tokens.font-sans;
-            font-size: Tokens.city-size(root.height);
+            font-size: root.city-size;
             font-weight: 600;
             color: Tokens.ink-for(root.phase);
             vertical-alignment: center;
+            wrap: no-wrap;
+            overflow: elide;
         }
         HorizontalLayout {
             spacing: Tokens.weather-gap(root.width);
@@ -151,13 +234,13 @@ export component HomePage inherits Rectangle {
 
             WeatherIcon {
                 mood: root.home-mood;
-                icon-size: Tokens.weather-icon-size(root.height);
+                icon-size: root.icon-size;
                 icon-color: Tokens.ink-for(root.phase);
             }
             Text {
                 text: root.home-temp;
                 font-family: Tokens.font-deva;
-                font-size: Tokens.text-title(root.height);
+                font-size: root.temp-size;
                 font-weight: 600;
                 color: Tokens.ink-for(root.phase);
                 vertical-alignment: center;
@@ -165,7 +248,7 @@ export component HomePage inherits Rectangle {
             Text {
                 text: root.home-cond;
                 font-family: Tokens.font-sans;
-                font-size: Tokens.text-key(root.height);
+                font-size: root.cond-size;
                 font-weight: 500;
                 color: Tokens.ink-for(root.phase);
                 vertical-alignment: center;
@@ -176,10 +259,47 @@ export component HomePage inherits Rectangle {
     Text {
         x: root.place-x;
         y: root.place-y + root.head-h;
+        width: root.place-width;
         text: root.home-detail;
         font-family: Tokens.font-deva;
-        font-size: Tokens.text-small(root.height);
+        font-size: root.detail-size;
         font-weight: 500;
         color: Tokens.ink-for(root.phase);
+        wrap: no-wrap;
+        overflow: clip;
+    }
+
+    // Settings/Config entry: quiet pill at the top right, away from the clock and dial.
+    private property <length> settings-w: root.portrait
+        ? Tokens.cqw(root.width, 22.0)
+        : Tokens.cqw(root.width, 11.0);
+    private property <length> settings-h: root.portrait
+        ? Tokens.cqw(root.width, 9.5)
+        : Tokens.cqh(root.height, 8.2);
+    Rectangle {
+        x: root.width - root.inset-right - Tokens.gutter(root.width) - root.settings-w;
+        y: root.inset-top + (root.portrait ? Tokens.cqw(root.width, 19.0) : Tokens.cqh(root.height, 5.0));
+        width: root.settings-w;
+        height: root.settings-h;
+        border-radius: root.settings-h / 2;
+        background: root.phase == "night" ? #ffffff1f : #ffffff4d;
+        border-width: 1px;
+        border-color: Tokens.ink-30-for(root.phase);
+
+        Text {
+            x: 4px;
+            width: parent.width - 8px;
+            height: parent.height;
+            text: "Settings";
+            font-family: Tokens.font-sans;
+            font-size: root.portrait ? Tokens.cqw(root.width, 4.0) : Tokens.cqh(root.height, 3.4);
+            font-weight: 600;
+            color: Tokens.ink-for(root.phase);
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        TouchArea {
+            clicked => { root.open-settings(); }
+        }
     }
 }

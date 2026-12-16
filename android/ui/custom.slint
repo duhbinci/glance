@@ -1,0 +1,803 @@
+// Custom pages screen: native widget rendering plus the on-phone page editor.
+
+import { Tokens } from "tokens.slint";
+import { CustomShape, CustomText, EditorPageRow, EditorWidgetRow } from "custom_types.slint";
+
+global CustomTheme {
+    public pure function tone-color(tone: int, phase: string) -> color {
+        tone == 0 ? Tokens.ink-for(phase)
+        : tone == 1 ? Tokens.soft-for(phase)
+        : tone == 2 ? (phase == "night" ? #ffffff24 : #ffffff3d)
+        : tone == 3 ? (phase == "night" ? #eef2f82e : #1414142e)
+        : tone == 4 ? Tokens.red-for(phase)
+        : tone == 5 ? (phase == "night" ? #4cc46c : #1e7a3a)
+        : tone == 6 ? #f2c230
+        : tone == 7 ? Tokens.on-ink
+        : #00000000
+    }
+
+    public pure function shape-fill(kind: int, tone: int, phase: string) -> color {
+        kind == 0 ? (phase == "night" ? #ffffff1f : #ffffff38)
+        : kind == 1 ? (phase == "night" ? #eef2f82e : #1414142e)
+        : tone-color(tone, phase)
+    }
+
+    public pure function page-bg(phase: string) -> color {
+        phase == "night" ? #14203a
+        : phase == "dusk" ? #eba64e
+        : phase == "dawn" ? #9a88d0
+        : #6fa5df
+    }
+}
+
+component CustomButton inherits Rectangle {
+    in property <string> label;
+    in property <length> text-size: 12px;
+    in property <bool> primary: false;
+    in property <bool> active: false;
+    in property <color> ink-color: #eef2f8;
+    callback clicked();
+
+    background: root.primary ? #c3262e : (root.active ? #3d5f9c : #ffffff2e);
+    border-radius: min(8px, root.height / 2);
+    border-width: 1px;
+    border-color: root.primary ? #ffffff24 : #ffffff1f;
+
+    Text {
+        x: 3px;
+        y: 0;
+        width: parent.width - 6px;
+        height: parent.height;
+        text: root.label;
+        font-family: Tokens.font-sans;
+        font-size: root.text-size;
+        font-weight: 600;
+        color: root.ink-color;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+
+    TouchArea {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        clicked => { root.clicked(); }
+    }
+}
+
+component FieldRow inherits Rectangle {
+    in property <string> caption;
+    in property <string> value;
+    in property <string> field-name;
+    in property <length> text-size: 12px;
+    callback edited(string, string);
+
+    background: #ffffff14;
+    border-radius: 6px;
+
+    Text {
+        x: 8px;
+        y: 0;
+        width: root.width * 0.30 - 8px;
+        height: parent.height;
+        text: root.caption;
+        font-family: Tokens.font-sans;
+        font-size: root.text-size;
+        font-weight: 500;
+        color: #b7c0d0;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+    Rectangle {
+        x: root.width * 0.30;
+        y: 4px;
+        width: root.width * 0.70 - 4px;
+        height: parent.height - 8px;
+        background: #0d111acc;
+        border-radius: 4px;
+
+        TextInput {
+            x: 8px;
+            y: 0;
+            width: parent.width - 16px;
+            height: parent.height;
+            text: root.value;
+            font-family: Tokens.font-mono;
+            font-size: root.text-size;
+            color: #eef2f8;
+            vertical-alignment: center;
+            single-line: true;
+            edited => { root.edited(root.field-name, self.text); }
+        }
+    }
+}
+
+component PageRowView inherits Rectangle {
+    in property <EditorPageRow> entry;
+    in property <length> text-size: 12px;
+    in property <length> control-w: 44px;
+    callback select();
+    callback up();
+    callback down();
+    callback remove();
+
+    background: root.entry.selected ? #35558fcc : #ffffff14;
+    border-radius: 6px;
+
+    Text {
+        x: 10px;
+        y: 0;
+        width: max(0px, root.width - 3 * root.control-w - 36px);
+        height: parent.height;
+        text: root.entry.name;
+        font-family: Tokens.font-sans;
+        font-size: root.text-size;
+        font-weight: 600;
+        color: #eef2f8;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+    CustomButton {
+        x: root.width - 3 * root.control-w - 18px;
+        y: 2px;
+        width: root.control-w;
+        height: root.height - 4px;
+        label: "\u{2191}";
+        text-size: root.text-size;
+        clicked => { root.up(); }
+    }
+    CustomButton {
+        x: root.width - 2 * root.control-w - 12px;
+        y: 2px;
+        width: root.control-w;
+        height: root.height - 4px;
+        label: "\u{2193}";
+        text-size: root.text-size;
+        clicked => { root.down(); }
+    }
+    CustomButton {
+        x: root.width - root.control-w - 6px;
+        y: 2px;
+        width: root.control-w;
+        height: root.height - 4px;
+        label: "\u{00d7}";
+        text-size: root.text-size;
+        clicked => { root.remove(); }
+    }
+    TouchArea {
+        x: 0;
+        y: 0;
+        width: max(0px, root.width - 3 * root.control-w - 24px);
+        height: root.height;
+        clicked => { root.select(); }
+    }
+}
+
+component WidgetRowView inherits Rectangle {
+    in property <EditorWidgetRow> entry;
+    in property <length> text-size: 12px;
+    in property <length> control-w: 44px;
+    callback select();
+    callback up();
+    callback down();
+    callback remove();
+
+    background: root.entry.selected ? #35558fcc : #ffffff14;
+    border-radius: 6px;
+
+    Text {
+        x: 10px;
+        y: 0;
+        width: max(0px, root.width - 3 * root.control-w - 36px);
+        height: parent.height;
+        text: root.entry.summary;
+        font-family: Tokens.font-sans;
+        font-size: root.text-size;
+        font-weight: 500;
+        color: #eef2f8;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+    CustomButton {
+        x: root.width - 3 * root.control-w - 18px;
+        y: 2px;
+        width: root.control-w;
+        height: root.height - 4px;
+        label: "\u{2191}";
+        text-size: root.text-size;
+        clicked => { root.up(); }
+    }
+    CustomButton {
+        x: root.width - 2 * root.control-w - 12px;
+        y: 2px;
+        width: root.control-w;
+        height: root.height - 4px;
+        label: "\u{2193}";
+        text-size: root.text-size;
+        clicked => { root.down(); }
+    }
+    CustomButton {
+        x: root.width - root.control-w - 6px;
+        y: 2px;
+        width: root.control-w;
+        height: root.height - 4px;
+        label: "\u{00d7}";
+        text-size: root.text-size;
+        clicked => { root.remove(); }
+    }
+    TouchArea {
+        x: 0;
+        y: 0;
+        width: max(0px, root.width - 3 * root.control-w - 24px);
+        height: root.height;
+        clicked => { root.select(); }
+    }
+}
+
+export component CustomPageScreen inherits Rectangle {
+    in property <length> inset-left: 0px;
+    in property <length> inset-top: 0px;
+    in property <length> inset-right: 0px;
+    in property <length> inset-bottom: 0px;
+    in property <string> phase: "day";
+    in property <[CustomShape]> shapes;
+    in property <[CustomText]> texts;
+    in property <bool> editing: false;
+    in property <bool> has-pages: false;
+    in property <int> page-count: 0;
+    in property <int> page-index: 0;
+    in property <int> widget-count: 0;
+    in property <bool> has-widget: false;
+    in property <string> page-name: "";
+    in property <string> page-counter: "";
+    in property <string> widget-kind: "text";
+    in property <string> widget-type-label: "Type: text";
+    in property <string> widget-label: "";
+    in property <string> widget-text: "";
+    in property <string> widget-value: "";
+    in property <string> widget-unit: "";
+    in property <string> widget-timezone: "";
+    in property <string> widget-min: "";
+    in property <string> widget-max: "";
+    in property <string> widget-warn: "";
+    in property <string> widget-x: "0";
+    in property <string> widget-y: "0";
+    in property <string> widget-w: "4";
+    in property <string> widget-h: "3";
+    in property <string> import-text: "";
+    in property <string> status: "";
+    in property <[EditorPageRow]> page-rows;
+    in property <[EditorWidgetRow]> widget-rows;
+
+    callback action(string, int, string);
+    callback field(string, string);
+    callback editing-changed(bool);
+
+    background: root.editing ? #10141c : CustomTheme.page-bg(root.phase);
+
+    private property <length> gutter-x: max(12px, min(root.width * 0.045, 36px));
+    private property <length> gutter-y: max(8px, min(root.height * 0.03, 28px));
+    private property <length> safe-x: root.inset-left + root.gutter-x;
+    private property <length> safe-y: root.inset-top + root.gutter-y;
+    private property <length> safe-w: max(0px, root.width - root.inset-right - root.gutter-x - root.safe-x);
+    private property <length> safe-h: max(0px, root.height - root.inset-bottom - root.gutter-y - root.safe-y);
+    private property <bool> portrait: root.height > root.width;
+    private property <length> usable-h: max(1px, root.height - root.inset-top - root.inset-bottom);
+    private property <length> header-h: min(root.portrait ? max(44px, min(root.usable-h * 0.10, 72px)) : max(40px, min(root.usable-h * 0.14, 56px)), root.safe-h * 0.4);
+    private property <length> header-gap: max(4px, min(root.safe-h * 0.015, 10px));
+
+    private property <length> floor: Tokens.text-floor(root.height);
+    private property <length> title-size: max(root.floor, min(Tokens.text-callout(root.height), root.header-h * 0.55));
+    private property <length> button-h: max(42px, min(root.height * 0.13, 54px));
+    private property <length> button-text: max(root.floor, min(Tokens.text-caption(root.height), root.button-h * 0.48));
+    private property <length> header-gap-x: max(6px, min(root.safe-w * 0.012, 12px));
+    private property <length> edit-w: max(72px, min(root.safe-w * 0.12, 140px));
+    private property <length> nav-w: max(44px, min(root.safe-w * 0.07, 64px));
+    private property <length> edit-x: root.safe-x + root.safe-w - root.edit-w;
+    private property <length> next-x: root.edit-x - root.header-gap-x - root.nav-w;
+    private property <length> prev-x: root.next-x - root.header-gap-x - root.nav-w;
+    private property <length> home-x: (root.page-count > 1 ? root.prev-x : root.next-x) - root.header-gap-x - root.edit-w;
+
+    private property <length> row-gap: max(4px, min(root.height * 0.012, 8px));
+    private property <length> field-h: max(44px, root.floor * 1.9);
+    private property <length> row-h: max(root.field-h, root.button-h);
+    private property <length> row-pitch: root.row-h + root.row-gap;
+    private property <length> control-w: max(44px, min(root.safe-w * 0.08, 58px));
+    private property <length> text-input-h: max(root.field-h, root.floor * 1.7);
+    private property <length> col3-w: (root.safe-w - 2 * root.row-gap) / 3;
+    private property <length> col2-w: (root.safe-w - root.row-gap) / 2;
+
+    private property <length> page-rows-h: root.page-count == 0 ? root.row-h : root.page-count * root.row-pitch;
+    private property <length> page-name-y: root.button-h + root.row-gap + root.page-rows-h + root.row-gap;
+    private property <length> widgets-y: root.page-name-y + root.field-h + root.row-gap;
+    private property <length> widget-rows-h: root.widget-count == 0 ? root.row-h : root.widget-count * root.row-pitch;
+    private property <length> add-widget-y: root.widgets-y + root.widget-rows-h + root.row-gap;
+    private property <length> selected-y: root.add-widget-y + 2 * (root.button-h + root.row-gap) + root.row-gap;
+    private property <length> fields-y: root.selected-y + (root.has-widget ? root.button-h + root.row-gap : 0px);
+    private property <length> import-y: root.fields-y + (root.has-widget ? 12 * root.row-pitch : 0px) + root.row-gap;
+    private property <length> import-text-h: max(140px, root.row-h * 3);
+    private property <length> status-y: root.import-y + root.button-h + root.row-gap + root.import-text-h + root.row-gap;
+    private property <length> editor-content-height: root.status-y + root.row-h + root.row-gap;
+
+    // Native custom-page widget shapes.
+    for shape in root.shapes : Rectangle {
+        visible: !root.editing;
+        x: shape.x * 1px;
+        y: shape.y * 1px;
+        width: max(0px, (shape.kind == 2 ? shape.w * shape.progress : shape.w) * 1px);
+        height: max(0px, shape.h * 1px);
+        background: CustomTheme.shape-fill(shape.kind, shape.tone, root.phase);
+        border-radius: shape.radius * 1px;
+    }
+
+    // Native custom-page text lines.
+    for line in root.texts : Text {
+        visible: !root.editing;
+        x: line.x * 1px;
+        y: line.y * 1px;
+        width: max(0px, line.w * 1px);
+        height: max(1px, line.h * 1px);
+        text: line.text;
+        font-family: line.mono ? Tokens.font-mono : Tokens.font-sans;
+        font-size: line.size * 1px;
+        font-weight: line.weight;
+        color: CustomTheme.tone-color(line.tone, root.phase);
+        horizontal-alignment: line.align == 1 ? center : (line.align == 2 ? right : left);
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+
+    // View-mode header.
+    if (!root.editing) : Text {
+        x: root.safe-x;
+        y: root.safe-y;
+        width: max(0px, root.home-x - root.safe-x - root.header-gap-x);
+        height: root.header-h;
+        text: root.has-pages ? root.page-name : "Custom pages";
+        font-family: Tokens.font-sans;
+        font-size: root.title-size;
+        font-weight: 600;
+        color: Tokens.ink-for(root.phase);
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+    if (!root.editing) : CustomButton {
+        x: root.edit-x;
+        y: root.safe-y + (root.header-h - root.button-h) / 2;
+        width: root.edit-w;
+        height: root.button-h;
+        label: root.has-pages ? "Edit" : "New";
+        primary: true;
+        text-size: root.button-text;
+        clicked => {
+            if (root.has-pages) {
+                root.editing-changed(true);
+            } else {
+                root.action("add-page", 0, "");
+            }
+        }
+    }
+    if (!root.editing && root.has-pages && root.page-count > 1) : CustomButton {
+        x: root.prev-x;
+        y: root.safe-y + (root.header-h - root.button-h) / 2;
+        width: root.nav-w;
+        height: root.button-h;
+        label: "\u{2039}";
+        text-size: root.button-text;
+        clicked => { root.action("prev-page", 0, ""); }
+    }
+    if (!root.editing && root.has-pages && root.page-count > 1) : CustomButton {
+        x: root.next-x;
+        y: root.safe-y + (root.header-h - root.button-h) / 2;
+        width: root.nav-w;
+        height: root.button-h;
+        label: "\u{203a}";
+        text-size: root.button-text;
+        clicked => { root.action("next-page", 0, ""); }
+    }
+    if (!root.editing) : CustomButton {
+        x: root.home-x;
+        y: root.safe-y + (root.header-h - root.button-h) / 2;
+        width: root.edit-w;
+        height: root.button-h;
+        label: "Home";
+        text-size: root.button-text;
+        clicked => { root.action("go-home", 0, ""); }
+    }
+    if (!root.editing && !root.has-pages) : Rectangle {
+        x: root.safe-x;
+        y: root.safe-y + root.header-h + root.header-gap;
+        width: root.safe-w;
+        height: max(0px, root.safe-h - root.header-h - root.header-gap);
+        background: transparent;
+        Text {
+            x: 0;
+            y: root.height * 0.18;
+            width: parent.width;
+            height: max(root.floor * 1.5, 24px);
+            text: "No custom pages yet. Tap New to add one.";
+            font-family: Tokens.font-sans;
+            font-size: max(root.floor, min(Tokens.text-key(root.height), root.height * 0.06));
+            font-weight: 500;
+            color: Tokens.ink-for(root.phase);
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            wrap: no-wrap;
+            overflow: clip;
+        }
+    }
+
+    // Editor-mode header and scrollable configuration screen.
+    if (root.editing) : Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        background: #10141c;
+    }
+    if (root.editing) : Text {
+        x: root.safe-x;
+        y: root.safe-y;
+        width: max(0px, root.edit-x - root.safe-x - root.header-gap-x);
+        height: root.header-h;
+        text: "Custom pages";
+        font-family: Tokens.font-sans;
+        font-size: root.title-size;
+        font-weight: 600;
+        color: #eef2f8;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+    if (root.editing) : CustomButton {
+        x: root.edit-x;
+        y: root.safe-y + (root.header-h - root.button-h) / 2;
+        width: root.edit-w;
+        height: root.button-h;
+        label: "Done";
+        primary: true;
+        text-size: root.button-text;
+        clicked => { root.editing-changed(false); }
+    }
+
+    if (root.editing) : Flickable {
+        x: root.safe-x;
+        y: root.safe-y + root.header-h + root.header-gap;
+        width: root.safe-w;
+        height: max(0px, root.safe-h - root.header-h - root.header-gap);
+        content-width: root.safe-w;
+        content-height: root.editor-content-height;
+
+        CustomButton {
+            x: 0;
+            y: 0;
+            width: min(root.safe-w * 0.45, 220px);
+            height: root.button-h;
+            label: "Add page";
+            text-size: root.button-text;
+            clicked => { root.action("add-page", 0, ""); }
+        }
+
+        if (root.page-count == 0) : Text {
+            x: 0;
+            y: root.button-h + root.row-gap;
+            width: root.safe-w;
+            height: root.row-h;
+            text: "No pages. Add one above or import TOML below.";
+            font-family: Tokens.font-sans;
+            font-size: root.floor;
+            color: #b7c0d0;
+            vertical-alignment: center;
+            wrap: no-wrap;
+            overflow: clip;
+        }
+
+        for row in root.page-rows : PageRowView {
+            x: 0;
+            y: root.button-h + root.row-gap + row.index * root.row-pitch;
+            width: root.safe-w;
+            height: root.row-h;
+            entry: row;
+            text-size: root.floor;
+            control-w: root.control-w;
+            select => { root.action("select-page", row.index, ""); }
+            up => { root.action("move-page-up", row.index, ""); }
+            down => { root.action("move-page-down", row.index, ""); }
+            remove => { root.action("delete-page", row.index, ""); }
+        }
+
+        FieldRow {
+            x: 0;
+            y: root.page-name-y;
+            width: root.safe-w;
+            height: root.field-h;
+            caption: "Page name";
+            value: root.page-name;
+            field-name: "page-name";
+            text-size: root.floor;
+            edited(field-name, value) => { root.field(field-name, value); }
+        }
+
+        if (root.widget-count == 0) : Text {
+            x: 0;
+            y: root.widgets-y;
+            width: root.safe-w;
+            height: root.row-h;
+            text: "No widgets. Pick a widget type below.";
+            font-family: Tokens.font-sans;
+            font-size: root.floor;
+            color: #b7c0d0;
+            vertical-alignment: center;
+            wrap: no-wrap;
+            overflow: clip;
+        }
+
+        for row in root.widget-rows : WidgetRowView {
+            x: 0;
+            y: root.widgets-y + row.index * root.row-pitch;
+            width: root.safe-w;
+            height: root.row-h;
+            entry: row;
+            text-size: root.floor;
+            control-w: root.control-w;
+            select => { root.action("select-widget", row.index, ""); }
+            up => { root.action("move-widget-up", row.index, ""); }
+            down => { root.action("move-widget-down", row.index, ""); }
+            remove => { root.action("delete-widget", row.index, ""); }
+        }
+
+        CustomButton {
+            x: 0;
+            y: root.add-widget-y;
+            width: root.col3-w;
+            height: root.button-h;
+            label: "Text";
+            text-size: root.button-text;
+            clicked => { root.action("add-widget", 0, "text"); }
+        }
+        CustomButton {
+            x: root.col3-w + root.row-gap;
+            y: root.add-widget-y;
+            width: root.col3-w;
+            height: root.button-h;
+            label: "Value";
+            text-size: root.button-text;
+            clicked => { root.action("add-widget", 0, "value"); }
+        }
+        CustomButton {
+            x: 2 * (root.col3-w + root.row-gap);
+            y: root.add-widget-y;
+            width: root.col3-w;
+            height: root.button-h;
+            label: "Clock";
+            text-size: root.button-text;
+            clicked => { root.action("add-widget", 0, "clock"); }
+        }
+        CustomButton {
+            x: 0;
+            y: root.add-widget-y + root.button-h + root.row-gap;
+            width: root.col3-w;
+            height: root.button-h;
+            label: "Gauge";
+            text-size: root.button-text;
+            clicked => { root.action("add-widget", 0, "gauge"); }
+        }
+        CustomButton {
+            x: root.col3-w + root.row-gap;
+            y: root.add-widget-y + root.button-h + root.row-gap;
+            width: root.col3-w;
+            height: root.button-h;
+            label: "List";
+            text-size: root.button-text;
+            clicked => { root.action("add-widget", 0, "list"); }
+        }
+
+        if (root.has-widget) : CustomButton {
+            x: 0;
+            y: root.selected-y;
+            width: min(root.safe-w * 0.60, 340px);
+            height: root.button-h;
+            label: root.widget-type-label;
+            text-size: root.button-text;
+            clicked => { root.action("cycle-widget-kind", 0, ""); }
+        }
+
+        if (root.has-widget) : FieldRow {
+            x: 0;
+            y: root.fields-y;
+            width: root.safe-w;
+            height: root.field-h;
+            caption: "Label";
+            value: root.widget-label;
+            field-name: "widget-label";
+            text-size: root.floor;
+            edited(field-name, value) => { root.field(field-name, value); }
+        }
+        if (root.has-widget) : FieldRow {
+            x: 0;
+            y: root.fields-y + root.row-pitch;
+            width: root.safe-w;
+            height: root.field-h;
+            caption: "Text";
+            value: root.widget-text;
+            field-name: "widget-text";
+            text-size: root.floor;
+            edited(field-name, value) => { root.field(field-name, value); }
+        }
+        if (root.has-widget) : FieldRow {
+            x: 0;
+            y: root.fields-y + 2 * root.row-pitch;
+            width: root.safe-w;
+            height: root.field-h;
+            caption: "Value path";
+            value: root.widget-value;
+            field-name: "widget-value";
+            text-size: root.floor;
+            edited(field-name, value) => { root.field(field-name, value); }
+        }
+        if (root.has-widget) : FieldRow {
+            x: 0;
+            y: root.fields-y + 3 * root.row-pitch;
+            width: root.safe-w;
+            height: root.field-h;
+            caption: "Unit";
+            value: root.widget-unit;
+            field-name: "widget-unit";
+            text-size: root.floor;
+            edited(field-name, value) => { root.field(field-name, value); }
+        }
+        if (root.has-widget) : FieldRow {
+            x: 0;
+            y: root.fields-y + 4 * root.row-pitch;
+            width: root.safe-w;
+            height: root.field-h;
+            caption: "Time zone";
+            value: root.widget-timezone;
+            field-name: "widget-timezone";
+            text-size: root.floor;
+            edited(field-name, value) => { root.field(field-name, value); }
+        }
+        if (root.has-widget) : FieldRow {
+            x: 0;
+            y: root.fields-y + 5 * root.row-pitch;
+            width: root.safe-w;
+            height: root.field-h;
+            caption: "Min";
+            value: root.widget-min;
+            field-name: "widget-min";
+            text-size: root.floor;
+            edited(field-name, value) => { root.field(field-name, value); }
+        }
+        if (root.has-widget) : FieldRow {
+            x: 0;
+            y: root.fields-y + 6 * root.row-pitch;
+            width: root.safe-w;
+            height: root.field-h;
+            caption: "Max";
+            value: root.widget-max;
+            field-name: "widget-max";
+            text-size: root.floor;
+            edited(field-name, value) => { root.field(field-name, value); }
+        }
+        if (root.has-widget) : FieldRow {
+            x: 0;
+            y: root.fields-y + 7 * root.row-pitch;
+            width: root.safe-w;
+            height: root.field-h;
+            caption: "Warn above";
+            value: root.widget-warn;
+            field-name: "widget-warn";
+            text-size: root.floor;
+            edited(field-name, value) => { root.field(field-name, value); }
+        }
+        if (root.has-widget) : FieldRow {
+            x: 0;
+            y: root.fields-y + 8 * root.row-pitch;
+            width: root.safe-w;
+            height: root.field-h;
+            caption: "Column X";
+            value: root.widget-x;
+            field-name: "widget-x";
+            text-size: root.floor;
+            edited(field-name, value) => { root.field(field-name, value); }
+        }
+        if (root.has-widget) : FieldRow {
+            x: 0;
+            y: root.fields-y + 9 * root.row-pitch;
+            width: root.safe-w;
+            height: root.field-h;
+            caption: "Row Y";
+            value: root.widget-y;
+            field-name: "widget-y";
+            text-size: root.floor;
+            edited(field-name, value) => { root.field(field-name, value); }
+        }
+        if (root.has-widget) : FieldRow {
+            x: 0;
+            y: root.fields-y + 10 * root.row-pitch;
+            width: root.safe-w;
+            height: root.field-h;
+            caption: "Columns";
+            value: root.widget-w;
+            field-name: "widget-w";
+            text-size: root.floor;
+            edited(field-name, value) => { root.field(field-name, value); }
+        }
+        if (root.has-widget) : FieldRow {
+            x: 0;
+            y: root.fields-y + 11 * root.row-pitch;
+            width: root.safe-w;
+            height: root.field-h;
+            caption: "Rows";
+            value: root.widget-h;
+            field-name: "widget-h";
+            text-size: root.floor;
+            edited(field-name, value) => { root.field(field-name, value); }
+        }
+
+        CustomButton {
+            x: 0;
+            y: root.import-y;
+            width: root.col2-w;
+            height: root.button-h;
+            label: "Export TOML";
+            text-size: root.button-text;
+            clicked => { root.action("export", 0, ""); }
+        }
+        CustomButton {
+            x: root.col2-w + root.row-gap;
+            y: root.import-y;
+            width: root.col2-w;
+            height: root.button-h;
+            label: "Import TOML";
+            primary: true;
+            text-size: root.button-text;
+            clicked => { root.action("import", 0, ""); }
+        }
+        Rectangle {
+            x: 0;
+            y: root.import-y + root.button-h + root.row-gap;
+            width: root.safe-w;
+            height: root.import-text-h;
+            background: #0d111a;
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: #ffffff24;
+
+            TextInput {
+                x: 8px;
+                y: 6px;
+                width: parent.width - 16px;
+                height: parent.height - 12px;
+                text: root.import-text;
+                font-family: Tokens.font-mono;
+                font-size: max(root.floor, min(Tokens.text-note(root.height), 16px));
+                color: #eef2f8;
+                single-line: false;
+                wrap: word-wrap;
+                edited => { root.field("import-text", self.text); }
+            }
+        }
+        Text {
+            x: 0;
+            y: root.status-y;
+            width: root.safe-w;
+            height: root.row-h;
+            text: root.status;
+            font-family: Tokens.font-sans;
+            font-size: root.floor;
+            color: #f2c230;
+            vertical-alignment: center;
+            wrap: no-wrap;
+            overflow: clip;
+        }
+    }
+}

@@ -11,7 +11,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use glance_helper_core::modules::{DockerModule, SystemModule};
+use glance_helper_core::modules::{CustomModule, DockerModule, SystemModule};
 use glance_helper_core::{Helper, HelperConfig};
 use glance_protocol::{Ident, PairingOffer, Permissions};
 use qrcode::QrCode;
@@ -119,27 +119,37 @@ fn parse_args(args: &[String]) -> ParseResult {
     match command.as_str() {
         "run" => match parse_common_config(rest, false) {
             Ok((config, _, _)) => ParseResult::Parsed(ParsedCommand::Run { config }),
-            Err(ParseError::UnexpectedOption(value)) => ParseResult::Error(format!("unknown option: {value}")),
+            Err(ParseError::UnexpectedOption(value)) => {
+                ParseResult::Error(format!("unknown option: {value}"))
+            }
             Err(ParseError::Message(message)) => ParseResult::Error(message),
         },
         "pair" => match parse_pair(rest) {
             Ok(parsed) => ParseResult::Parsed(parsed),
-            Err(ParseError::UnexpectedOption(value)) => ParseResult::Error(format!("unknown option: {value}")),
+            Err(ParseError::UnexpectedOption(value)) => {
+                ParseResult::Error(format!("unknown option: {value}"))
+            }
             Err(ParseError::Message(message)) => ParseResult::Error(message),
         },
         "devices" => match parse_common_config(rest, false) {
             Ok((config, _, _)) => ParseResult::Parsed(ParsedCommand::Devices { config }),
-            Err(ParseError::UnexpectedOption(value)) => ParseResult::Error(format!("unknown option: {value}")),
+            Err(ParseError::UnexpectedOption(value)) => {
+                ParseResult::Error(format!("unknown option: {value}"))
+            }
             Err(ParseError::Message(message)) => ParseResult::Error(message),
         },
         "status" => match parse_common_config(rest, false) {
             Ok((config, _, _)) => ParseResult::Parsed(ParsedCommand::Status { config }),
-            Err(ParseError::UnexpectedOption(value)) => ParseResult::Error(format!("unknown option: {value}")),
+            Err(ParseError::UnexpectedOption(value)) => {
+                ParseResult::Error(format!("unknown option: {value}"))
+            }
             Err(ParseError::Message(message)) => ParseResult::Error(message),
         },
         "revoke" => match parse_revoke(rest) {
             Ok(parsed) => ParseResult::Parsed(parsed),
-            Err(ParseError::UnexpectedOption(value)) => ParseResult::Error(format!("unknown option: {value}")),
+            Err(ParseError::UnexpectedOption(value)) => {
+                ParseResult::Error(format!("unknown option: {value}"))
+            }
             Err(ParseError::Message(message)) => ParseResult::Error(message),
         },
         other => ParseResult::Unknown(other.to_string()),
@@ -205,8 +215,8 @@ fn parse_revoke(args: &[String]) -> Result<ParsedCommand, ParseError> {
     let Some(id_text) = positional else {
         return Err(ParseError::Message("revoke needs a device id".to_string()));
     };
-    let id = Ident::parse(&id_text)
-        .map_err(|_| ParseError::Message("invalid device id".to_string()))?;
+    let id =
+        Ident::parse(&id_text).map_err(|_| ParseError::Message("invalid device id".to_string()))?;
     Ok(ParsedCommand::Revoke { config, id })
 }
 
@@ -336,6 +346,10 @@ fn build_modules(config: &Config) -> Result<Vec<Box<dyn glance_helper_core::Modu
         let module = DockerModule::new(docker).map_err(str::to_string)?;
         modules.push(Box::new(module));
     }
+    if let Some(custom) = config.custom.clone() {
+        let module = CustomModule::new(custom).map_err(str::to_string)?;
+        modules.push(Box::new(module));
+    }
     Ok(modules)
 }
 
@@ -408,7 +422,6 @@ async fn run_helper(config_path: PathBuf) -> Result<u8, String> {
     Ok(0)
 }
 
-
 async fn connect_control(data_dir: &Path) -> Result<UnixStream, String> {
     let socket = socket_path(data_dir);
     match tokio::time::timeout(CONTROL_IO_LIMIT, UnixStream::connect(&socket)).await {
@@ -417,10 +430,7 @@ async fn connect_control(data_dir: &Path) -> Result<UnixStream, String> {
     }
 }
 
-async fn write_control_request(
-    stream: &mut UnixStream,
-    request: &Value,
-) -> Result<(), String> {
+async fn write_control_request(stream: &mut UnixStream, request: &Value) -> Result<(), String> {
     let mut bytes = request.to_string().into_bytes();
     bytes.push(b'\n');
     match tokio::time::timeout(CONTROL_IO_LIMIT, stream.write_all(&bytes)).await {
@@ -429,9 +439,7 @@ async fn write_control_request(
     }
 }
 
-async fn read_control_response(
-    reader: &mut BufReader<UnixStream>,
-) -> Result<Value, String> {
+async fn read_control_response(reader: &mut BufReader<UnixStream>) -> Result<Value, String> {
     let mut line = String::new();
     match tokio::time::timeout(CONTROL_IO_LIMIT, reader.read_line(&mut line)).await {
         Ok(Ok(0)) => Err("helper closed the control connection".to_string()),
@@ -467,8 +475,8 @@ async fn pair_command(
         .get("uri")
         .and_then(Value::as_str)
         .ok_or_else(|| "helper sent no pairing code".to_string())?;
-    let offer = PairingOffer::parse(uri)
-        .map_err(|_| "helper sent an invalid pairing code".to_string())?;
+    let offer =
+        PairingOffer::parse(uri).map_err(|_| "helper sent an invalid pairing code".to_string())?;
 
     if !text_only {
         println!("Scan this code with Glance:");
@@ -570,11 +578,7 @@ async fn devices_command(config_path: &Path) -> Result<u8, String> {
 async fn revoke_command(config_path: &Path, id: &Ident) -> Result<u8, String> {
     let config = load_config(config_path)?;
     let mut stream = connect_control(&config.data_dir).await?;
-    write_control_request(
-        &mut stream,
-        &json!({"cmd": "revoke", "id": id.as_str()}),
-    )
-    .await?;
+    write_control_request(&mut stream, &json!({"cmd": "revoke", "id": id.as_str()})).await?;
     let mut reader = BufReader::new(stream);
     let response = read_control_response(&mut reader).await?;
     if response.get("ok").and_then(Value::as_bool) != Some(true) {
@@ -629,8 +633,8 @@ async fn status_command(config_path: &Path) -> Result<u8, String> {
 }
 
 fn print_qr(uri: &str) -> Result<(), String> {
-    let code = QrCode::new(uri.as_bytes())
-        .map_err(|_| "could not encode pairing QR code".to_string())?;
+    let code =
+        QrCode::new(uri.as_bytes()).map_err(|_| "could not encode pairing QR code".to_string())?;
     let width = code.width();
     let colors = code.to_colors();
     let quiet = 4usize;
@@ -888,21 +892,22 @@ mod integration_tests {
                 .stderr(Stdio::null())
                 .output()
                 .unwrap();
-            assert!(output.status.success(), "could not build glance-helper binary");
+            assert!(
+                output.status.success(),
+                "could not build glance-helper binary"
+            );
             let stdout = String::from_utf8_lossy(&output.stdout);
             for line in stdout.lines() {
-                if let Ok(value) = serde_json::from_str::<Value>(line) {
-                    if value.get("reason").and_then(Value::as_str) == Some("compiler-artifact")
-                        && value
-                            .get("target")
-                            .and_then(|target| target.get("name"))
-                            .and_then(Value::as_str)
-                            == Some("glance-helper")
-                    {
-                        if let Some(executable) = value.get("executable").and_then(Value::as_str) {
-                            return PathBuf::from(executable);
-                        }
-                    }
+                if let Ok(value) = serde_json::from_str::<Value>(line)
+                    && value.get("reason").and_then(Value::as_str) == Some("compiler-artifact")
+                    && value
+                        .get("target")
+                        .and_then(|target| target.get("name"))
+                        .and_then(Value::as_str)
+                        == Some("glance-helper")
+                    && let Some(executable) = value.get("executable").and_then(Value::as_str)
+                {
+                    return PathBuf::from(executable);
                 }
             }
             panic!("could not find built glance-helper binary");
@@ -915,10 +920,7 @@ mod integration_tests {
         listener.local_addr().unwrap().port()
     }
 
-    async fn send_control(
-        socket: &Path,
-        request: &Value,
-    ) -> (BufReader<UnixStream>, Value) {
+    async fn send_control(socket: &Path, request: &Value) -> (BufReader<UnixStream>, Value) {
         let mut stream = UnixStream::connect(socket).await.unwrap();
         let mut bytes = request.to_string().into_bytes();
         bytes.push(b'\n');
@@ -985,22 +987,15 @@ mod integration_tests {
         assert_eq!(first["ok"], json!(true));
         let uri = first["uri"].as_str().unwrap();
         let offer = glance_protocol::PairingOffer::parse(uri).unwrap();
-        let paired = pair_typed(
-            &addr,
-            &offer.code.display(),
-            "Test phone",
-        )
-        .await
-        .unwrap();
+        let paired = pair_typed(&addr, &offer.code.display(), "Test phone")
+            .await
+            .unwrap();
         assert!(paired.permissions.view);
         let mut line = String::new();
-        tokio::time::timeout(
-            StdDuration::from_secs(2),
-            pair_reader.read_line(&mut line),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+        tokio::time::timeout(StdDuration::from_secs(2), pair_reader.read_line(&mut line))
+            .await
+            .unwrap()
+            .unwrap();
         let outcome: Value = serde_json::from_str(line.trim()).unwrap();
         assert_eq!(outcome["status"], json!("paired"));
         assert_eq!(outcome["name"], json!("Test phone"));
@@ -1012,11 +1007,9 @@ mod integration_tests {
         let id = list[0]["id"].as_str().unwrap().to_string();
         assert!(list[0].get("credentialHash").is_none());
 
-        let (_r, revoked) =
-            send_control(&socket, &json!({"cmd": "revoke", "id": id})).await;
+        let (_r, revoked) = send_control(&socket, &json!({"cmd": "revoke", "id": id})).await;
         assert_eq!(revoked["ok"], json!(true));
-        let (_r, missing) =
-            send_control(&socket, &json!({"cmd": "revoke", "id": id})).await;
+        let (_r, missing) = send_control(&socket, &json!({"cmd": "revoke", "id": id})).await;
         assert_eq!(missing["ok"], json!(false));
 
         // Oversized request is refused.
@@ -1103,7 +1096,10 @@ mod integration_tests {
 
         let start = StdInstant::now();
         while !wait_for_status(&config_path) {
-            assert!(start.elapsed() < StdDuration::from_secs(5), "helper did not start");
+            assert!(
+                start.elapsed() < StdDuration::from_secs(5),
+                "helper did not start"
+            );
             tokio::time::sleep(StdDuration::from_millis(30)).await;
         }
 
@@ -1234,7 +1230,10 @@ mod integration_tests {
             if let Some(status) = run_child.try_wait().unwrap() {
                 break status;
             }
-            assert!(stop.elapsed() < StdDuration::from_secs(5), "helper did not stop in time");
+            assert!(
+                stop.elapsed() < StdDuration::from_secs(5),
+                "helper did not stop in time"
+            );
             tokio::time::sleep(StdDuration::from_millis(30)).await;
         };
         assert!(status.success());

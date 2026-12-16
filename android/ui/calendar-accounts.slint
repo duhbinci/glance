@@ -1,0 +1,656 @@
+// Calendar accounts screen: Microsoft, iCloud/CalDAV and ICS account management.
+
+import { Tokens } from "tokens.slint";
+import { LineEdit, ScrollView } from "std-widgets.slint";
+
+export struct AccountRowData {
+    id: string,
+    label: string,
+    provider: string,
+    status: string,
+    needs-sign-in: bool,
+    enabled: bool,
+}
+
+export struct CalendarRowData {
+    account-id: string,
+    calendar-id: string,
+    name: string,
+    color: color,
+    hidden: bool,
+    include-on-home: bool,
+}
+
+component AccountsButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: true;
+    in property <bool> primary: false;
+    callback clicked();
+
+    background: !root.active
+        ? #27303a
+        : (root.primary ? #c3262e : #2d3946);
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: root.active ? #ffffff22 : #ffffff12;
+
+    Text {
+        x: 4px;
+        width: parent.width - 8px;
+        height: parent.height;
+        text: root.label;
+        font-family: Tokens.font-sans;
+        font-size: 12px;
+        font-weight: 600;
+        color: root.active ? #eef2f8 : #7d8794;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+    TouchArea {
+        clicked => {
+            if (root.active) {
+                root.clicked();
+            }
+        }
+    }
+}
+
+export component CalendarAccountsPage inherits Rectangle {
+    in property <length> inset-left: 0px;
+    in property <length> inset-top: 0px;
+    in property <length> inset-right: 0px;
+    in property <length> inset-bottom: 0px;
+
+    in property <[AccountRowData]> accounts: [];
+    in property <[CalendarRowData]> calendars: [];
+    in property <string> selected-account: "";
+    in property <string> status-message: "";
+    in property <string> empty-hint: "Add Microsoft, iCloud/CalDAV or an ICS link.";
+    in property <bool> busy: false;
+    in property <bool> sign-in-pending: false;
+    in property <string> sign-in-url: "";
+    in property <string> microsoft-client-id: "";
+    in-out property <string> add-mode: "microsoft";
+    in-out property <string> add-label;
+    in-out property <string> add-tenant: "common";
+    in-out property <string> add-server: "https://caldav.icloud.com/";
+    in-out property <string> add-username;
+    in-out property <string> add-password;
+    in-out property <string> add-url;
+    in-out property <string> redirect-url;
+    in-out property <string> client-id-input: "";
+
+    callback close-requested();
+    callback select-account(string);
+    callback remove-account(string);
+    callback begin-sign-in(string);
+    callback complete-sign-in(string);
+    callback add-microsoft(string, string);
+    callback add-caldav(string, string, string, string);
+    callback add-ics(string, string);
+    callback save-microsoft-client-id(string);
+    callback toggle-hidden(string, string);
+    callback toggle-home(string, string);
+    callback cycle-color(string, string);
+    callback add-phone-account(string);
+    callback sync-now();
+    callback set-add-mode(string);
+    callback dismiss-status();
+
+    background: #101418;
+    private property <color> ink: #eef2f8;
+    private property <color> soft: #aab4c0;
+    private property <color> accent: #ff5a62;
+    private property <length> gutter: Tokens.gutter(root.width);
+    private property <length> left-x: root.inset-left + root.gutter;
+    private property <length> left-w: (root.width - root.inset-left - root.inset-right - 2 * root.gutter) * 0.44;
+    private property <length> right-x: root.left-x + root.left-w + 16px;
+    private property <length> right-w: root.width - root.inset-right - root.gutter - root.right-x;
+    private property <length> top-y: root.inset-top + 56px;
+    private property <length> body-h: root.height - root.top-y - root.inset-bottom - 12px;
+
+    // Header: where to sign in, plus Android's own phone-account screen entries.
+    private property <length> back-x: root.width - root.inset-right - root.gutter - 86px;
+    Text {
+        x: root.left-x;
+        y: root.inset-top + 4px;
+        width: root.left-w;
+        height: 22px;
+        text: "CALENDAR ACCOUNTS";
+        font-family: Tokens.font-mono;
+        font-size: 18px;
+        font-weight: 700;
+        letter-spacing: 1px;
+        color: root.ink;
+        vertical-alignment: center;
+    }
+    Text {
+        x: root.left-x;
+        y: root.inset-top + 25px;
+        width: root.left-w * 0.95;
+        height: 24px;
+        text: "Where to sign in: Add Google account uses Android's own account screen; Microsoft, iCloud/CalDAV and ICS sign in on the right.";
+        font-family: Tokens.font-sans;
+        font-size: 9px;
+        color: root.soft;
+        wrap: word-wrap;
+        max-lines: 2;
+        overflow: clip;
+    }
+    AccountsButton {
+        x: root.back-x - 6px - 136px - 6px - 150px;
+        y: root.inset-top + 8px;
+        width: 150px;
+        height: 34px;
+        label: "Add Google account";
+        primary: true;
+        clicked => { root.add-phone-account("google"); }
+    }
+    AccountsButton {
+        x: root.back-x - 6px - 136px;
+        y: root.inset-top + 8px;
+        width: 136px;
+        height: 34px;
+        label: "Add phone account";
+        clicked => { root.add-phone-account("phone"); }
+    }
+    AccountsButton {
+        x: root.back-x;
+        y: root.inset-top + 6px;
+        width: 86px;
+        height: 38px;
+        label: "Back";
+        clicked => { root.close-requested(); }
+    }
+    Rectangle {
+        x: root.left-x;
+        y: root.inset-top + 50px;
+        width: root.width - root.left-x - root.inset-right - root.gutter;
+        height: 1px;
+        background: #ffffff1f;
+    }
+
+    // Left column: accounts and calendars for the selected account.
+    Text {
+        x: root.left-x;
+        y: root.top-y;
+        height: 16px;
+        text: "ACCOUNTS";
+        font-family: Tokens.font-mono;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 1px;
+        color: root.soft;
+    }
+    Rectangle {
+        x: root.left-x;
+        y: root.top-y + 18px;
+        width: root.left-w;
+        height: root.body-h * 0.50;
+        border-radius: 8px;
+        background: #ffffff0a;
+        border-width: 1px;
+        border-color: #ffffff14;
+        clip: true;
+
+        if root.accounts.length == 0 : Text {
+            x: 10px;
+            y: 8px;
+            width: parent.width - 20px;
+            text: root.empty-hint;
+            font-family: Tokens.font-sans;
+            font-size: 12px;
+            color: root.soft;
+            wrap: word-wrap;
+        }
+
+        ScrollView {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            content-width: self.width;
+            content-height: root.accounts.length * 52px;
+
+            for account[index] in root.accounts : Rectangle {
+                x: 0;
+                y: index * 52px;
+                width: root.left-w - 2px;
+                height: 50px;
+                background: account.id == root.selected-account ? #ffffff18 : transparent;
+                border-radius: 6px;
+
+                Text {
+                    x: 10px;
+                    y: 4px;
+                    width: parent.width - 110px;
+                    height: 20px;
+                    text: account.label;
+                    font-family: Tokens.font-sans;
+                    font-size: 13px;
+                    font-weight: 600;
+                    color: root.ink;
+                    vertical-alignment: center;
+                    wrap: no-wrap;
+                    overflow: clip;
+                }
+                Text {
+                    x: 10px;
+                    y: 24px;
+                    width: parent.width - 110px;
+                    height: 20px;
+                    text: account.provider + " · " + account.status;
+                    font-family: Tokens.font-sans;
+                    font-size: 10px;
+                    color: root.soft;
+                    vertical-alignment: center;
+                    wrap: no-wrap;
+                    overflow: clip;
+                }
+                AccountsButton {
+                    x: parent.width - 94px;
+                    y: 7px;
+                    width: 88px;
+                    height: 36px;
+                    label: account.needs-sign-in ? "Sign in" : "Remove";
+                    primary: account.needs-sign-in;
+                    clicked => {
+                        if (account.needs-sign-in) {
+                            root.begin-sign-in(account.id);
+                        } else {
+                            root.remove-account(account.id);
+                        }
+                    }
+                }
+                TouchArea {
+                    x: 0;
+                    y: 0;
+                    width: parent.width - 96px;
+                    height: parent.height;
+                    clicked => { root.select-account(account.id); }
+                }
+            }
+        }
+    }
+
+    Text {
+        x: root.left-x;
+        y: root.top-y + 24px + root.body-h * 0.50;
+        height: 16px;
+        text: "CALENDARS";
+        font-family: Tokens.font-mono;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 1px;
+        color: root.soft;
+    }
+    Rectangle {
+        x: root.left-x;
+        y: root.top-y + 42px + root.body-h * 0.50;
+        width: root.left-w;
+        height: root.body-h * 0.50 - 42px;
+        border-radius: 8px;
+        background: #ffffff0a;
+        border-width: 1px;
+        border-color: #ffffff14;
+        clip: true;
+
+        if root.calendars.length == 0 : Text {
+            x: 10px;
+            y: 8px;
+            width: parent.width - 20px;
+            text: "Select an account to manage its calendars.";
+            font-family: Tokens.font-sans;
+            font-size: 12px;
+            color: root.soft;
+            wrap: word-wrap;
+        }
+
+        ScrollView {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            content-width: self.width;
+            content-height: root.calendars.length * 44px;
+
+            for calendar[index] in root.calendars : Rectangle {
+                x: 0;
+                y: index * 44px;
+                width: root.left-w - 2px;
+                height: 42px;
+
+                Rectangle {
+                    x: 8px;
+                    y: 13px;
+                    width: 12px;
+                    height: 12px;
+                    border-radius: 6px;
+                    background: calendar.color;
+                }
+                Text {
+                    x: 24px;
+                    y: 4px;
+                    width: parent.width - 206px;
+                    height: 34px;
+                    text: calendar.name;
+                    font-family: Tokens.font-sans;
+                    font-size: 12px;
+                    font-weight: 500;
+                    color: calendar.hidden ? #7d8794 : root.ink;
+                    vertical-alignment: center;
+                    wrap: no-wrap;
+                    overflow: clip;
+                }
+                AccountsButton {
+                    x: parent.width - 180px;
+                    y: 4px;
+                    width: 56px;
+                    height: 34px;
+                    label: calendar.hidden ? "Show" : "Hide";
+                    clicked => { root.toggle-hidden(calendar.account-id, calendar.calendar-id); }
+                }
+                AccountsButton {
+                    x: parent.width - 122px;
+                    y: 4px;
+                    width: 60px;
+                    height: 34px;
+                    label: calendar.include-on-home ? "Home on" : "Home off";
+                    primary: calendar.include-on-home;
+                    clicked => { root.toggle-home(calendar.account-id, calendar.calendar-id); }
+                }
+                AccountsButton {
+                    x: parent.width - 60px;
+                    y: 4px;
+                    width: 56px;
+                    height: 34px;
+                    label: "Colour";
+                    clicked => { root.cycle-color(calendar.account-id, calendar.calendar-id); }
+                }
+            }
+        }
+    }
+
+    // Right column: add account form.
+    Text {
+        x: root.right-x;
+        y: root.top-y;
+        height: 16px;
+        text: "DIRECT SIGN-IN";
+        font-family: Tokens.font-mono;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 1px;
+        color: root.soft;
+    }
+    AccountsButton {
+        x: root.right-x;
+        y: root.top-y + 16px;
+        width: root.right-w * 0.31;
+        height: 34px;
+        label: "Microsoft";
+        primary: root.add-mode == "microsoft";
+        clicked => { root.set-add-mode("microsoft"); }
+    }
+    AccountsButton {
+        x: root.right-x + root.right-w * 0.345;
+        y: root.top-y + 16px;
+        width: root.right-w * 0.31;
+        height: 34px;
+        label: "iCloud / CalDAV";
+        primary: root.add-mode == "caldav";
+        clicked => { root.set-add-mode("caldav"); }
+    }
+    AccountsButton {
+        x: root.right-x + root.right-w * 0.69;
+        y: root.top-y + 16px;
+        width: root.right-w * 0.31;
+        height: 34px;
+        label: "ICS link";
+        primary: root.add-mode == "ics";
+        clicked => { root.set-add-mode("ics"); }
+    }
+
+    // Label field is shared by all three providers.
+    LineEdit {
+        x: root.right-x;
+        y: root.top-y + 54px;
+        width: root.right-w;
+        height: 30px;
+        text <=> root.add-label;
+        placeholder-text: "Account name (for example Work)";
+    }
+
+    if root.add-mode == "microsoft" : Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        background: transparent;
+        LineEdit {
+            x: root.right-x;
+            y: root.top-y + 88px;
+            width: root.right-w;
+            height: 30px;
+            text <=> root.add-tenant;
+            placeholder-text: "Tenant (common or company domain)";
+        }
+        Text {
+            x: root.right-x;
+            y: root.top-y + 122px;
+            width: root.right-w;
+            height: 28px;
+            text: root.sign-in-pending ? "Sign-in is waiting for the browser redirect." : "Uses browser PKCE; read-only Graph calendar access.";
+            font-family: Tokens.font-sans;
+            font-size: 11px;
+            color: root.soft;
+            wrap: word-wrap;
+        }
+        AccountsButton {
+            x: root.right-x;
+            y: root.top-y + 152px;
+            width: root.right-w * 0.48;
+            height: 38px;
+            label: "Add and sign in";
+            primary: true;
+            active: !root.busy;
+            clicked => { root.add-microsoft(root.add-label, root.add-tenant); }
+        }
+        AccountsButton {
+            x: root.right-x + root.right-w * 0.52;
+            y: root.top-y + 152px;
+            width: root.right-w * 0.48;
+            height: 38px;
+            label: "Sync now";
+            active: !root.busy;
+            clicked => { root.sync-now(); }
+        }
+        LineEdit {
+            x: root.right-x;
+            y: root.top-y + 198px;
+            width: root.right-w;
+            height: 30px;
+            text <=> root.redirect-url;
+            placeholder-text: "Paste redirect URL if browser did not return";
+        }
+        AccountsButton {
+            x: root.right-x;
+            y: root.top-y + 232px;
+            width: root.right-w * 0.48;
+            height: 34px;
+            label: "Complete sign-in";
+            active: root.sign-in-pending && !root.busy;
+            clicked => { root.complete-sign-in(root.redirect-url); }
+        }
+        AccountsButton {
+            x: root.right-x + root.right-w * 0.52;
+            y: root.top-y + 232px;
+            width: root.right-w * 0.48;
+            height: 34px;
+            label: "Open sign-in URL";
+            active: root.sign-in-pending && !root.busy;
+            clicked => { root.begin-sign-in(root.selected-account); }
+        }
+    }
+
+    if root.add-mode == "caldav" : Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        background: transparent;
+        LineEdit {
+            x: root.right-x;
+            y: root.top-y + 88px;
+            width: root.right-w;
+            height: 30px;
+            text <=> root.add-server;
+            placeholder-text: "CalDAV server URL";
+        }
+        LineEdit {
+            x: root.right-x;
+            y: root.top-y + 122px;
+            width: root.right-w;
+            height: 30px;
+            text <=> root.add-username;
+            placeholder-text: "Apple ID or username";
+        }
+        LineEdit {
+            x: root.right-x;
+            y: root.top-y + 156px;
+            width: root.right-w;
+            height: 30px;
+            text <=> root.add-password;
+            input-type: InputType.password;
+            placeholder-text: "App-specific password";
+        }
+        Text {
+            x: root.right-x;
+            y: root.top-y + 190px;
+            width: root.right-w;
+            height: 28px;
+            text: "iCloud needs an app-specific password from appleid.apple.com.";
+            font-family: Tokens.font-sans;
+            font-size: 10px;
+            color: root.soft;
+            wrap: word-wrap;
+        }
+        AccountsButton {
+            x: root.right-x;
+            y: root.top-y + 222px;
+            width: root.right-w * 0.48;
+            height: 38px;
+            label: "Add CalDAV";
+            primary: true;
+            active: !root.busy;
+            clicked => { root.add-caldav(root.add-label, root.add-server, root.add-username, root.add-password); }
+        }
+        AccountsButton {
+            x: root.right-x + root.right-w * 0.52;
+            y: root.top-y + 222px;
+            width: root.right-w * 0.48;
+            height: 38px;
+            label: "Sync now";
+            active: !root.busy;
+            clicked => { root.sync-now(); }
+        }
+    }
+
+    if root.add-mode == "ics" : Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        background: transparent;
+        LineEdit {
+            x: root.right-x;
+            y: root.top-y + 88px;
+            width: root.right-w;
+            height: 30px;
+            text <=> root.add-url;
+            placeholder-text: "https://…/calendar.ics";
+        }
+        Text {
+            x: root.right-x;
+            y: root.top-y + 122px;
+            width: root.right-w;
+            height: 44px;
+            text: "Use an ICS link when a company blocks Microsoft Graph. Repeats are expanded on the phone.";
+            font-family: Tokens.font-sans;
+            font-size: 11px;
+            color: root.soft;
+            wrap: word-wrap;
+        }
+        AccountsButton {
+            x: root.right-x;
+            y: root.top-y + 174px;
+            width: root.right-w * 0.48;
+            height: 38px;
+            label: "Add ICS link";
+            primary: true;
+            active: !root.busy;
+            clicked => { root.add-ics(root.add-label, root.add-url); }
+        }
+        AccountsButton {
+            x: root.right-x + root.right-w * 0.52;
+            y: root.top-y + 174px;
+            width: root.right-w * 0.48;
+            height: 38px;
+            label: "Sync now";
+            active: !root.busy;
+            clicked => { root.sync-now(); }
+        }
+    }
+
+    // Microsoft app id override and status line sit at the bottom right.
+    LineEdit {
+        x: root.right-x;
+        y: root.inset-top + root.height - root.inset-bottom - 78px;
+        width: root.right-w - 88px;
+        height: 30px;
+        text <=> root.client-id-input;
+        placeholder-text: "Microsoft app id (company override)";
+    }
+    AccountsButton {
+        x: root.right-x + root.right-w - 82px;
+        y: root.inset-top + root.height - root.inset-bottom - 78px;
+        width: 82px;
+        height: 30px;
+        label: "Save id";
+        clicked => { root.save-microsoft-client-id(root.client-id-input); }
+    }
+    Rectangle {
+        x: root.right-x;
+        y: root.inset-top + root.height - root.inset-bottom - 42px;
+        width: root.right-w;
+        height: 36px;
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            background: #ffffff0a;
+            border-radius: 6px;
+        }
+        Text {
+            x: 8px;
+            width: parent.width - 42px;
+            height: parent.height;
+            text: root.status-message;
+            font-family: Tokens.font-sans;
+            font-size: 11px;
+            color: root.ink;
+            vertical-alignment: center;
+            wrap: no-wrap;
+            overflow: elide;
+        }
+        AccountsButton {
+            x: parent.width - 32px;
+            y: 3px;
+            width: 30px;
+            height: 30px;
+            label: "x";
+            clicked => { root.dismiss-status(); }
+        }
+    }
+}

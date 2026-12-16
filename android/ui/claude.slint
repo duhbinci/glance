@@ -1,0 +1,535 @@
+// Claude usage page: one column per Claude profile/account, styled after the PhoneBox Claude screen.
+
+import { Tokens } from "tokens.slint";
+import { Marquee } from "components.slint";
+import { ClaudeAccountView } from "work-types.slint";
+import { HostPill, WorkPalette } from "work-components.slint";
+
+component PercentValue inherits Rectangle {
+    in property <string> text;
+    in property <string> phase: "day";
+    in property <length> value-size: Tokens.cqh(800px, 22.2);
+    in property <length> unit-size: Tokens.cqh(800px, 7.2);
+    in property <length> box-width: 0px;
+    in property <length> box-height: 0px;
+
+    private property <length> gap: root.unit-size * 0.08;
+
+    width: root.box-width > 0px ? root.box-width
+        : value.preferred-width + root.gap + unit.preferred-width;
+    height: root.box-height > 0px ? root.box-height
+        : max(value.preferred-height, unit.preferred-height);
+    background: transparent;
+
+    value := Text {
+        x: 0;
+        y: 0;
+        width: self.preferred-width;
+        height: root.height;
+        text: root.text;
+        font-family: Tokens.font-sans;
+        font-size: root.value-size;
+        font-weight: 600;
+        color: Tokens.ink-for(root.phase);
+        horizontal-alignment: left;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+
+    unit := Text {
+        x: value.preferred-width + root.gap;
+        y: root.height - self.preferred-height;
+        text: "%";
+        font-family: Tokens.font-sans;
+        font-size: root.unit-size;
+        font-weight: 600;
+        color: Tokens.ink-for(root.phase);
+        wrap: no-wrap;
+        overflow: clip;
+    }
+}
+
+component UsageBar inherits Rectangle {
+    in property <float> value: 0;
+    in property <string> phase: "day";
+    in property <length> bar-height: Tokens.cqh(800px, 2.2);
+
+    height: root.bar-height;
+    border-radius: self.height / 2;
+    background: WorkPalette.track(root.phase);
+    clip: true;
+
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width * max(0.0, min(1.0, root.value));
+        height: 100%;
+        border-radius: self.height / 2;
+        background: Tokens.red-for(root.phase);
+    }
+}
+
+component UsageLabel inherits Text {
+    in property <string> phase: "day";
+    in property <length> label-size: Tokens.cqh(800px, 3.2);
+
+    font-family: Tokens.font-mono;
+    font-size: root.label-size;
+    font-weight: 700;
+    letter-spacing: root.label-size * 0.08;
+    color: Tokens.soft-for(root.phase);
+    wrap: no-wrap;
+    overflow: clip;
+}
+
+component ClaudeLimitSingle inherits Rectangle {
+    in property <string> label;
+    in property <string> pct;
+    in property <float> bar: 0;
+    in property <string> reset;
+    in property <string> phase: "day";
+    in property <length> base: 800px;
+    in property <length> page-w: 800px;
+    in property <length> limit-height: 80px;
+
+    height: root.limit-height;
+
+    private property <length> value-size: Tokens.cqh(root.base, 22.2);
+    private property <length> unit-size: Tokens.text-title(root.base);
+    private property <length> when-size: Tokens.cqh(root.base, 6.1);
+    private property <length> label-size: Tokens.text-label(root.base);
+    private property <length> bar-height: Tokens.cqh(root.base, 2.2);
+    private property <length> label-line: root.label-size * 1.25;
+    private property <length> when-line: root.when-size * 1.25;
+    private property <length> when-gap-top: Tokens.cqh(root.base, 1.0);
+    private property <length> right-x: Tokens.cqw(root.page-w, 26.25) + Tokens.cqw(root.page-w, 2.5);
+
+    PercentValue {
+        x: 0;
+        y: 0;
+        box-width: Tokens.cqw(root.page-w, 26.25);
+        box-height: root.height;
+        text: root.pct;
+        value-size: root.value-size;
+        unit-size: root.unit-size;
+        phase: root.phase;
+    }
+
+    UsageLabel {
+        x: root.right-x;
+        y: 0;
+        width: max(0px, root.width - root.right-x);
+        height: root.label-line;
+        text: root.label;
+        label-size: root.label-size;
+        phase: root.phase;
+    }
+
+    Marquee {
+        x: root.right-x;
+        y: root.label-line + root.when-gap-top;
+        width: max(1px, root.width - root.right-x);
+        height: root.when-line;
+        text: root.reset;
+        font-size: root.when-size;
+        font-weight: 500;
+        font-family: Tokens.font-sans;
+        text-color: Tokens.ink-for(root.phase);
+        active: true;
+    }
+
+    UsageBar {
+        x: root.right-x;
+        y: root.height - root.bar-height;
+        width: max(0px, root.width - root.right-x);
+        value: root.bar;
+        phase: root.phase;
+        bar-height: root.bar-height;
+    }
+}
+
+component ClaudeLimitCompact inherits Rectangle {
+    in property <string> label;
+    in property <string> pct;
+    in property <float> bar: 0;
+    in property <string> reset;
+    in property <string> phase: "day";
+    in property <length> base: 800px;
+    in property <length> page-w: 800px;
+    in property <int> count: 2;
+    in property <length> limit-height: 70px;
+
+    height: root.limit-height;
+
+    private property <length> value-size: root.count == 2 ? Tokens.cqh(root.base, 17.0) : Tokens.cqh(root.base, 15.0);
+    private property <length> unit-size: root.count == 2 ? Tokens.text-title(root.base) : Tokens.text-lead(root.base);
+    private property <length> when-size: root.count == 2 ? Tokens.text-body(root.base) : Tokens.text-note(root.base);
+    private property <length> label-size: Tokens.text-label(root.base);
+    private property <length> bar-height: Tokens.cqh(root.base, 2.2);
+    private property <length> bar-margin: Tokens.cqh(root.base, 1.8);
+    private property <length> top-height: root.height - root.bar-margin - root.bar-height;
+    private property <length> column-gap: Tokens.cqw(root.page-w, root.count == 3 ? 1.2 : 1.6);
+
+    HorizontalLayout {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.top-height;
+        spacing: root.column-gap;
+
+        PercentValue {
+            box-height: root.top-height;
+            text: root.pct;
+            value-size: root.value-size;
+            unit-size: root.unit-size;
+            phase: root.phase;
+            vertical-stretch: 0;
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 0;
+
+            Text {
+                height: self.preferred-height;
+                text: root.label;
+                font-family: Tokens.font-mono;
+                font-size: root.label-size;
+                font-weight: 700;
+                letter-spacing: root.label-size * 0.08;
+                color: Tokens.soft-for(root.phase);
+                wrap: no-wrap;
+                overflow: clip;
+            }
+
+            Marquee {
+                width: 100%;
+                height: root.when-size * 1.25;
+                text: root.reset;
+                font-size: root.when-size;
+                font-weight: 500;
+                font-family: Tokens.font-sans;
+                text-color: Tokens.ink-for(root.phase);
+                active: true;
+            }
+        }
+    }
+
+    UsageBar {
+        x: 0;
+        y: root.top-height + root.bar-margin;
+        width: root.width;
+        value: root.bar;
+        phase: root.phase;
+        bar-height: root.bar-height;
+    }
+}
+
+component ClaudeSingleColumn inherits Rectangle {
+    in property <ClaudeAccountView> account;
+    in property <string> phase: "day";
+    in property <length> base: 800px;
+    in property <length> page-w: 800px;
+    in property <length> column-height: 200px;
+    in property <length> limit-height: 80px;
+
+    height: root.column-height;
+
+    private property <length> gap: Tokens.cqh(root.base, 5.6);
+
+    ClaudeLimitSingle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.limit-height;
+        label: "5-HOUR";
+        pct: root.account.five_pct;
+        bar: root.account.five_bar;
+        reset: root.account.five_reset;
+        phase: root.phase;
+        base: root.base;
+        page-w: root.page-w;
+        limit-height: root.limit-height;
+    }
+
+    ClaudeLimitSingle {
+        x: 0;
+        y: root.limit-height + root.gap;
+        width: root.width;
+        height: root.limit-height;
+        label: "WEEKLY";
+        pct: root.account.weekly_pct;
+        bar: root.account.weekly_bar;
+        reset: root.account.weekly_reset;
+        phase: root.phase;
+        base: root.base;
+        page-w: root.page-w;
+        limit-height: root.limit-height;
+    }
+}
+
+component ClaudeCompactColumn inherits Rectangle {
+    in property <ClaudeAccountView> account;
+    in property <string> phase: "day";
+    in property <length> base: 800px;
+    in property <length> page-w: 800px;
+    in property <int> count: 2;
+    in property <length> column-height: 160px;
+    in property <length> limit-height: 70px;
+
+    height: root.column-height;
+
+    private property <length> name-size: Tokens.text-key(root.base);
+    private property <length> age-size: Tokens.text-note(root.base);
+    private property <length> header-line: root.name-size * 1.25;
+    private property <length> col-gap: Tokens.cqh(root.base, 3.4);
+    private property <length> limit-top: root.header-line + root.col-gap;
+
+    HorizontalLayout {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.header-line;
+        spacing: Tokens.cqw(root.page-w, 1.2);
+
+        Text {
+            height: self.preferred-height;
+            text: root.account.label;
+            font-family: Tokens.font-sans;
+            font-size: root.name-size;
+            font-weight: 600;
+            color: Tokens.ink-for(root.phase);
+            wrap: no-wrap;
+            overflow: clip;
+            vertical-alignment: center;
+        }
+
+        Marquee {
+            horizontal-stretch: 1;
+            height: root.header-line;
+            text: root.account.age;
+            font-size: root.age-size;
+            font-weight: 500;
+            font-family: Tokens.font-sans;
+            text-color: Tokens.soft-for(root.phase);
+            right-aligned: true;
+            active: true;
+        }
+    }
+
+    ClaudeLimitCompact {
+        x: 0;
+        y: root.limit-top;
+        width: root.width;
+        height: root.limit-height;
+        label: "5-HOUR";
+        pct: root.account.five_pct;
+        bar: root.account.five_bar;
+        reset: root.account.five_reset;
+        phase: root.phase;
+        base: root.base;
+        page-w: root.page-w;
+        count: root.count;
+        limit-height: root.limit-height;
+    }
+
+    ClaudeLimitCompact {
+        x: 0;
+        y: root.limit-top + root.limit-height + root.col-gap;
+        width: root.width;
+        height: root.limit-height;
+        label: "WEEKLY";
+        pct: root.account.weekly_pct;
+        bar: root.account.weekly_bar;
+        reset: root.account.weekly_reset;
+        phase: root.phase;
+        base: root.base;
+        page-w: root.page-w;
+        count: root.count;
+        limit-height: root.limit-height;
+    }
+}
+
+export component ClaudePage inherits Rectangle {
+    in property <length> inset-left: 0px;
+    in property <length> inset-top: 0px;
+    in property <length> inset-right: 0px;
+    in property <length> inset-bottom: 0px;
+    in property <[ClaudeAccountView]> accounts;
+    in property <string> empty-text: "Open Claude Code on a computer to see its usage";
+    in property <string> phase: "day";
+
+    private property <bool> portrait: root.width < root.height;
+    private property <length> base: root.portrait ? root.width : root.height;
+    private property <length> content-left: root.inset-left;
+    private property <length> content-top: root.inset-top;
+    private property <length> content-width: max(0px, root.width - root.inset-left - root.inset-right
+        - Tokens.gutter(root.width) * 2);
+    private property <int> count: root.accounts.length;
+
+    private property <length> single-limit-height: Tokens.cqh(root.base, 22.2);
+    private property <length> single-gap: Tokens.cqh(root.base, 5.6);
+    private property <length> single-column-height: root.single-limit-height * 2 + root.single-gap;
+
+    private property <length> compact-value-size: root.count == 2
+        ? Tokens.cqh(root.base, 17.0) : Tokens.cqh(root.base, 15.0);
+    private property <length> compact-limit-height: root.compact-value-size * 1.05
+        + Tokens.cqh(root.base, 1.8) + Tokens.cqh(root.base, 2.2);
+    private property <length> compact-column-height: Tokens.text-key(root.base) * 1.25
+        + Tokens.cqh(root.base, 3.4) * 2 + root.compact-limit-height * 2;
+
+    private property <length> pad-left: root.content-left + Tokens.gutter(root.width);
+    private property <length> pad-top: root.content-top + Tokens.cqh(root.base, 5.0);
+    private property <length> title-size: Tokens.text-title(root.base);
+    private property <length> head-height: root.title-size * 1.25;
+    private property <length> accounts-top: root.pad-top + root.head-height + Tokens.cqh(root.base, 7.0);
+    private property <length> stack-gap: Tokens.cqh(root.base, 4.5);
+    private property <length> stack-height: root.count <= 1
+        ? root.single-column-height
+        : root.count == 2
+            ? root.compact-column-height * 2 + root.stack-gap
+            : root.compact-column-height * 3 + root.stack-gap * 2;
+    private property <length> landscape-columns-top: root.content-top + Tokens.cqh(root.height, 19.4);
+    private property <length> column-gap: Tokens.cqw(root.width, 3.0);
+    private property <length> column-width: root.count <= 1
+        ? root.content-width
+        : root.count == 2
+            ? (root.content-width - root.column-gap) / 2
+            : (root.content-width - root.column-gap - root.column-gap) / 3;
+
+    background: Tokens.sky-1;
+
+    Image {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        source: root.phase == "night" ? @image-url("bg-claude-night.png")
+            : root.phase == "dusk" ? @image-url("bg-claude-dusk.png")
+            : root.phase == "dawn" ? @image-url("bg-claude-dawn.png")
+            : @image-url("bg-claude-day.png");
+        image-fit: cover;
+    }
+
+    HorizontalLayout {
+        x: root.pad-left;
+        y: root.pad-top;
+        width: root.content-width;
+        height: root.head-height;
+        spacing: Tokens.cqw(root.width, 1.2);
+
+        Text {
+            text: "Claude";
+            font-family: Tokens.font-sans;
+            font-size: root.title-size;
+            font-weight: 600;
+            color: Tokens.ink-for(root.phase);
+            vertical-alignment: center;
+            wrap: no-wrap;
+            overflow: clip;
+        }
+
+        HostPill {
+            visible: root.count == 1;
+            text: root.count == 1 ? root.accounts[0].label : "";
+            phase: root.phase;
+            base: root.base;
+            text-size: Tokens.text-label(root.base);
+            vertical-stretch: 0;
+        }
+
+        Marquee {
+            horizontal-stretch: 1;
+            height: root.head-height;
+            text: root.count == 1 ? root.accounts[0].age : "";
+            font-size: Tokens.text-caption(root.base);
+            font-weight: 500;
+            font-family: Tokens.font-sans;
+            text-color: Tokens.ink-for(root.phase);
+            active: true;
+        }
+    }
+
+    if (root.count == 0) : Text {
+        x: root.pad-left;
+        y: root.portrait ? root.accounts-top : root.landscape-columns-top;
+        width: root.content-width;
+        height: Tokens.cqh(root.base, 50.0);
+        text: root.empty-text;
+        font-family: Tokens.font-sans;
+        font-size: Tokens.cqh(root.base, 6.1);
+        font-weight: 500;
+        color: Tokens.soft-for(root.phase);
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        wrap: word-wrap;
+    }
+
+    if (root.portrait && root.count == 1) : ClaudeSingleColumn {
+        x: root.pad-left;
+        y: root.accounts-top;
+        width: root.content-width;
+        height: root.single-column-height;
+        account: root.accounts[0];
+        phase: root.phase;
+        base: root.base;
+        page-w: root.width;
+        column-height: root.single-column-height;
+        limit-height: root.single-limit-height;
+    }
+
+    if (root.portrait && root.count > 1) : VerticalLayout {
+        x: root.pad-left;
+        y: root.accounts-top;
+        width: root.content-width;
+        height: root.stack-height;
+        spacing: root.stack-gap;
+
+        for account in root.accounts : ClaudeCompactColumn {
+            width: root.content-width;
+            height: root.compact-column-height;
+            account: account;
+            phase: root.phase;
+            base: root.base;
+            page-w: root.width;
+            count: root.count;
+            column-height: root.compact-column-height;
+            limit-height: root.compact-limit-height;
+        }
+    }
+
+    if (!root.portrait && root.count == 1) : ClaudeSingleColumn {
+        x: root.pad-left;
+        y: root.landscape-columns-top;
+        width: root.content-width;
+        height: root.single-column-height;
+        account: root.accounts[0];
+        phase: root.phase;
+        base: root.base;
+        page-w: root.width;
+        column-height: root.single-column-height;
+        limit-height: root.single-limit-height;
+    }
+
+    if (!root.portrait && root.count > 1) : HorizontalLayout {
+        x: root.pad-left;
+        y: root.landscape-columns-top;
+        width: root.content-width;
+        height: root.compact-column-height;
+        spacing: root.column-gap;
+
+        for account in root.accounts : ClaudeCompactColumn {
+            horizontal-stretch: 1;
+            width: root.column-width;
+            height: root.compact-column-height;
+            account: account;
+            phase: root.phase;
+            base: root.base;
+            page-w: root.width;
+            count: root.count;
+            column-height: root.compact-column-height;
+            limit-height: root.compact-limit-height;
+        }
+    }
+}

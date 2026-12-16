@@ -1,0 +1,329 @@
+// System page styled after the PhoneBox System screen, with a responsive portrait layout.
+
+import { Tokens } from "tokens.slint";
+import { Marquee } from "components.slint";
+
+component MetricValue inherits Rectangle {
+    in property <string> value: "-";
+    in property <string> unit: "%";
+    in property <length> value-size: 44px;
+    in property <length> unit-size: 26px;
+    in property <color> value-color: #141414;
+
+    background: transparent;
+
+    value_text := Text {
+        x: 0;
+        y: 0;
+        height: root.height;
+        text: root.value;
+        font-family: Tokens.font-sans;
+        font-size: root.value-size;
+        font-weight: 600;
+        letter-spacing: -root.value-size * 0.04;
+        color: root.value-color;
+        vertical-alignment: bottom;
+        wrap: no-wrap;
+    }
+    Text {
+        x: value_text.preferred-width;
+        y: 0;
+        height: root.height;
+        text: root.unit;
+        font-family: Tokens.font-sans;
+        font-size: root.unit-size;
+        font-weight: 600;
+        color: root.value-color;
+        vertical-alignment: bottom;
+        wrap: no-wrap;
+    }
+}
+
+component LoadReadout inherits Rectangle {
+    in property <length> scale: 360px;
+    in property <color> ink: #141414;
+    in property <color> soft: #141414b8;
+    in property <string> label;
+    in property <string> value;
+    in property <string> unit;
+    in property <string> sub;
+
+    background: transparent;
+
+    Text {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: root.scale * 0.040;
+        text: root.label;
+        font-family: Tokens.font-mono;
+        font-size: root.scale * 0.032;
+        font-weight: 700;
+        letter-spacing: root.scale * 0.00256;
+        color: root.soft;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+    MetricValue {
+        x: 0;
+        y: root.scale * 0.040;
+        width: 100%;
+        height: root.scale * 0.236;
+        value: root.value;
+        unit: root.unit;
+        value-size: root.scale * 0.236;
+        unit-size: root.scale * 0.072;
+        value-color: root.ink;
+    }
+    Marquee {
+        x: 0;
+        y: root.scale * 0.276;
+        width: root.width;
+        height: root.scale * 0.049;
+        text: root.sub;
+        font-size: root.scale * 0.039;
+        font-weight: 500;
+        text-color: root.ink;
+    }
+}
+
+component SystemTile inherits Rectangle {
+    in property <length> scale: 360px;
+    in property <color> ink: #141414;
+    in property <color> soft: #141414b8;
+    in property <string> label;
+    in property <string> value;
+    in property <string> unit;
+    in property <string> sub;
+
+    background: transparent;
+
+    Text {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: root.scale * 0.040;
+        text: root.label;
+        font-family: Tokens.font-mono;
+        font-size: root.scale * 0.032;
+        font-weight: 700;
+        letter-spacing: root.scale * 0.00256;
+        color: root.soft;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+    MetricValue {
+        x: 0;
+        y: root.scale * 0.050;
+        width: 100%;
+        height: root.scale * 0.122;
+        value: root.value;
+        unit: root.unit;
+        value-size: root.scale * 0.122;
+        unit-size: root.scale * 0.047;
+        value-color: root.ink;
+    }
+    Marquee {
+        x: 0;
+        y: root.scale * 0.178;
+        width: root.width;
+        height: root.scale * 0.049;
+        text: root.sub;
+        font-size: root.scale * 0.039;
+        font-weight: 500;
+        text-color: root.ink;
+    }
+}
+
+export component SystemPage inherits Rectangle {
+    in property <length> inset-left: 0px;
+    in property <length> inset-top: 0px;
+    in property <length> inset-right: 0px;
+    in property <length> inset-bottom: 0px;
+    in property <string> phase: "day";
+
+    in property <string> cpu-value: "23";
+    in property <string> cpu-unit: "%";
+    in property <string> cpu-sub: "Demo CPU · 48°C";
+    in property <string> gpu-value: "14";
+    in property <string> gpu-unit: "%";
+    in property <string> gpu-sub: "Demo graphics · 41°C";
+    in property <string> memory-value: "9.8";
+    in property <string> memory-unit: "GB";
+    in property <string> memory-sub: "of 32 GB";
+    in property <string> vram-value: "2.4";
+    in property <string> vram-unit: "GB";
+    in property <string> vram-sub: "of 8 GB";
+    in property <string> disk-value: "62";
+    in property <string> disk-unit: "%";
+    in property <string> disk-sub: "of 1.8 TB";
+    in property <string> download-value: "12.4";
+    in property <string> download-unit: "MB/s";
+    in property <string> download-sub: "";
+    in property <string> upload-value: "1.8";
+    in property <string> upload-unit: "MB/s";
+    in property <string> upload-sub: "";
+
+    background: transparent;
+
+    private property <bool> portrait: root.width < root.height;
+    private property <length> u: min(root.width, root.height);
+    private property <length> gutter: Tokens.gutter(root.width);
+    private property <length> avail-w: root.width - root.inset-left - root.inset-right;
+    private property <length> content-w: root.avail-w - 2 * root.gutter;
+    private property <color> ink: Tokens.ink-for(root.phase);
+    private property <color> soft: Tokens.soft-for(root.phase);
+    private property <color> rule-color: Tokens.red-for(root.phase);
+
+    private property <length> load-x: root.inset-left + root.gutter;
+    private property <length> load-y: root.inset-top + (root.portrait ? root.height * 0.05 : root.height * 0.06);
+    private property <length> hero-gap: root.u * 0.04;
+    private property <length> hero-w: (root.content-w - root.hero-gap) / 2;
+    private property <length> load-w: root.portrait ? root.hero-w : root.width * 0.27;
+    private property <length> cpu-y: root.load-y;
+    private property <length> gpu-x: root.portrait ? root.load-x + root.hero-w + root.hero-gap : root.load-x;
+    private property <length> gpu-y: root.portrait ? root.load-y : root.load-y + root.u * 0.36475;
+
+    private property <length> rule-x: root.portrait ? root.load-x : root.inset-left + root.width * 0.3375;
+    private property <length> rule-y: root.portrait
+        ? root.load-y + root.u * 0.32475 + root.u * 0.05
+        : root.inset-top + root.height * 0.078;
+    private property <length> rule-w: root.portrait ? root.content-w : root.u * 0.0028;
+    private property <length> rule-h: root.portrait ? root.u * 0.0028 : root.height * 0.667;
+
+    private property <length> col-gap: root.portrait ? root.u * 0.04 : root.width * 0.025;
+    private property <length> row-gap: root.portrait ? root.u * 0.06 : root.height * 0.078;
+    private property <length> grid-x: root.portrait ? root.load-x : root.inset-left + root.width * 0.369;
+    private property <length> grid-y: root.portrait
+        ? root.rule-y + root.u * 0.05
+        : root.inset-top + root.height * 0.078;
+    private property <length> grid-w: root.portrait ? root.content-w : root.width * 0.586;
+    private property <length> tile-h: root.u * 0.227;
+    private property <length> r1-w: root.portrait
+        ? (root.grid-w - root.col-gap) / 2
+        : (root.grid-w - 2 * root.col-gap) / 3;
+    private property <length> r2-w: root.portrait
+        ? (root.grid-w - root.col-gap) / 2
+        : (root.grid-w - root.col-gap) / 2;
+    private property <length> row1-y: root.grid-y;
+    private property <length> row2-y: root.grid-y + root.tile-h + root.row-gap;
+    private property <length> row3-y: root.grid-y + 2 * (root.tile-h + root.row-gap);
+
+    Image {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        source: root.phase == "night" ? @image-url("bg-system-night.png")
+            : root.phase == "dusk" ? @image-url("bg-system-dusk.png")
+            : root.phase == "dawn" ? @image-url("bg-system-dawn.png")
+            : @image-url("bg-system-day.png");
+        image-fit: fill;
+    }
+
+    // CPU and GPU loads.
+    LoadReadout {
+        x: root.load-x;
+        y: root.cpu-y;
+        width: root.load-w;
+        height: root.u * 0.325;
+        scale: root.u;
+        ink: root.ink;
+        soft: root.soft;
+        label: "CPU";
+        value: root.cpu-value;
+        unit: root.cpu-unit;
+        sub: root.cpu-sub;
+    }
+    LoadReadout {
+        x: root.gpu-x;
+        y: root.gpu-y;
+        width: root.load-w;
+        height: root.u * 0.325;
+        scale: root.u;
+        ink: root.ink;
+        soft: root.soft;
+        label: "GPU";
+        value: root.gpu-value;
+        unit: root.gpu-unit;
+        sub: root.gpu-sub;
+    }
+
+    // Divider: vertical in landscape, horizontal in portrait.
+    Rectangle {
+        x: root.rule-x;
+        y: root.rule-y;
+        width: root.rule-w;
+        height: root.rule-h;
+        background: root.rule-color;
+    }
+
+    // Memory, video memory and disk on the first row; download and upload below.
+    SystemTile {
+        x: root.grid-x;
+        y: root.row1-y;
+        width: root.r1-w;
+        height: root.tile-h;
+        scale: root.u;
+        ink: root.ink;
+        soft: root.soft;
+        label: "MEMORY";
+        value: root.memory-value;
+        unit: root.memory-unit;
+        sub: root.memory-sub;
+    }
+    SystemTile {
+        x: root.grid-x + root.r1-w + root.col-gap;
+        y: root.row1-y;
+        width: root.r1-w;
+        height: root.tile-h;
+        scale: root.u;
+        ink: root.ink;
+        soft: root.soft;
+        label: "VIDEO MEMORY";
+        value: root.vram-value;
+        unit: root.vram-unit;
+        sub: root.vram-sub;
+    }
+    SystemTile {
+        x: root.portrait ? root.grid-x : root.grid-x + 2 * (root.r1-w + root.col-gap);
+        y: root.portrait ? root.row2-y : root.row1-y;
+        width: root.r1-w;
+        height: root.tile-h;
+        scale: root.u;
+        ink: root.ink;
+        soft: root.soft;
+        label: "DISK";
+        value: root.disk-value;
+        unit: root.disk-unit;
+        sub: root.disk-sub;
+    }
+    SystemTile {
+        x: root.portrait ? root.grid-x + root.r1-w + root.col-gap : root.grid-x;
+        y: root.row2-y;
+        width: root.r2-w;
+        height: root.tile-h;
+        scale: root.u;
+        ink: root.ink;
+        soft: root.soft;
+        label: "DOWNLOAD";
+        value: root.download-value;
+        unit: root.download-unit;
+        sub: root.download-sub;
+    }
+    SystemTile {
+        x: root.portrait ? root.grid-x : root.grid-x + root.r2-w + root.col-gap;
+        y: root.portrait ? root.row3-y : root.row2-y;
+        width: root.r2-w;
+        height: root.tile-h;
+        scale: root.u;
+        ink: root.ink;
+        soft: root.soft;
+        label: "UPLOAD";
+        value: root.upload-value;
+        unit: root.upload-unit;
+        sub: root.upload-sub;
+    }
+}

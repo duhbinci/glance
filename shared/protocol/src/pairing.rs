@@ -563,7 +563,10 @@ mod tests {
 
     #[test]
     fn code_limits_and_bad_letters() {
-        assert_eq!(PairingCode::parse("0000-0000-000").unwrap_err(), PairingError::InvalidCode);
+        assert_eq!(
+            PairingCode::parse("0000-0000-000").unwrap_err(),
+            PairingError::InvalidCode
+        );
         assert_eq!(
             PairingCode::parse("0000-0000-00000").unwrap_err(),
             PairingError::InvalidCode
@@ -662,29 +665,48 @@ mod tests {
             PairingOffer::parse(&"x".repeat(1025)).unwrap_err(),
             PairingError::UriTooLong
         );
-        assert_eq!(PairingOffer::parse("https://example").unwrap_err(), PairingError::InvalidScheme);
         assert_eq!(
-            PairingOffer::parse(&format!("glance://pair?v=2&id=h1&n=N&a=192.0.2.1:1&fp={fp}&c={code}")).unwrap_err(),
+            PairingOffer::parse("https://example").unwrap_err(),
+            PairingError::InvalidScheme
+        );
+        assert_eq!(
+            PairingOffer::parse(&format!(
+                "glance://pair?v=2&id=h1&n=N&a=192.0.2.1:1&fp={fp}&c={code}"
+            ))
+            .unwrap_err(),
             PairingError::UnsupportedVersion
         );
         assert_eq!(
-            PairingOffer::parse(&format!("glance://pair?v=1&n=N&a=192.0.2.1:1&fp={fp}&c={code}")).unwrap_err(),
+            PairingOffer::parse(&format!(
+                "glance://pair?v=1&n=N&a=192.0.2.1:1&fp={fp}&c={code}"
+            ))
+            .unwrap_err(),
             PairingError::MissingParameter("id")
         );
         assert_eq!(
-            PairingOffer::parse(&format!("glance://pair?v=1&id=h1&id=h2&n=N&a=192.0.2.1:1&fp={fp}&c={code}")).unwrap_err(),
+            PairingOffer::parse(&format!(
+                "glance://pair?v=1&id=h1&id=h2&n=N&a=192.0.2.1:1&fp={fp}&c={code}"
+            ))
+            .unwrap_err(),
             PairingError::RepeatedParameter("id")
         );
         assert_eq!(
-            PairingOffer::parse(&format!("glance://pair?v=1&id=h1&n=N&fp={fp}&c={code}")).unwrap_err(),
+            PairingOffer::parse(&format!("glance://pair?v=1&id=h1&n=N&fp={fp}&c={code}"))
+                .unwrap_err(),
             PairingError::MissingParameter("a")
         );
         assert_eq!(
-            PairingOffer::parse(&format!("glance://pair?v=1&id=h1&n=N&a=192.0.2.1:1&c={code}")).unwrap_err(),
+            PairingOffer::parse(&format!(
+                "glance://pair?v=1&id=h1&n=N&a=192.0.2.1:1&c={code}"
+            ))
+            .unwrap_err(),
             PairingError::MissingParameter("fp")
         );
         assert_eq!(
-            PairingOffer::parse(&format!("glance://pair?v=1&id=h1&n=N&a=192.0.2.1:1&fp={fp}")).unwrap_err(),
+            PairingOffer::parse(&format!(
+                "glance://pair?v=1&id=h1&n=N&a=192.0.2.1:1&fp={fp}"
+            ))
+            .unwrap_err(),
             PairingError::MissingParameter("c")
         );
         assert_eq!(
@@ -696,7 +718,8 @@ mod tests {
             PairingError::InvalidAddress
         );
         assert_eq!(
-            PairingOffer::parse(&uri.replace("h0123456789abcdef", "H0123456789abcdef")).unwrap_err(),
+            PairingOffer::parse(&uri.replace("h0123456789abcdef", "H0123456789abcdef"))
+                .unwrap_err(),
             PairingError::InvalidId
         );
         assert_eq!(
@@ -719,15 +742,40 @@ mod tests {
             PairingOffer::parse("glance://pair?id").unwrap_err(),
             PairingError::InvalidParameter
         );
+        let mut eight = offer.clone();
+        eight.addresses = (1..=8).map(|i| format!("192.0.2.{i}:47800")).collect();
+        let eight_uri = eight.to_uri().unwrap();
+        assert_eq!(PairingOffer::parse(&eight_uri).unwrap().addresses.len(), 8);
         let mut too_many = offer.clone();
         too_many.addresses = vec!["192.0.2.1:1".to_string(); 9];
-        assert_eq!(too_many.to_uri().unwrap_err(), PairingError::InvalidAddressCount);
+        assert_eq!(
+            too_many.to_uri().unwrap_err(),
+            PairingError::InvalidAddressCount
+        );
         let mut bad_address = offer.clone();
         bad_address.addresses = vec!["192.0.2.1".to_string()];
-        assert_eq!(bad_address.to_uri().unwrap_err(), PairingError::InvalidAddress);
+        assert_eq!(
+            bad_address.to_uri().unwrap_err(),
+            PairingError::InvalidAddress
+        );
         let mut bad_name = offer;
         bad_name.name = "   ".to_string();
         assert_eq!(bad_name.to_uri().unwrap_err(), PairingError::InvalidName);
+    }
+
+    #[test]
+    fn proof_parse_rejects_bad_text_without_echo() {
+        assert_eq!(
+            "short".parse::<Proof>().unwrap_err(),
+            PairingError::InvalidProof
+        );
+        let bad = "not-a-valid-proof-that-is-far-too-long-000000";
+        let err = bad.parse::<Proof>().unwrap_err();
+        assert_eq!(err, PairingError::InvalidProof);
+        assert!(!format!("{err} {err:?}").contains(bad));
+        let text = encode_b64(&[9u8; 32]);
+        let proof: Proof = text.parse().unwrap();
+        assert!(proof.matches(&Proof::from_bytes([9u8; 32])));
     }
 
     #[test]

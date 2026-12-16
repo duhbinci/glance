@@ -1,0 +1,301 @@
+// Permissions page: runtime permission status with retry buttons and a shortcut to Android settings.
+
+import { Tokens } from "tokens.slint";
+
+component PermissionActionButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: true;
+    in property <bool> primary: false;
+    callback clicked();
+
+    background: !root.active
+        ? #27303a
+        : (root.primary ? #c3262e : #2d3946);
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: root.active ? #ffffff22 : #ffffff12;
+
+    Text {
+        x: 4px;
+        width: parent.width - 8px;
+        height: parent.height;
+        text: root.label;
+        font-family: Tokens.font-sans;
+        font-size: 13px;
+        font-weight: 600;
+        color: root.active ? #eef2f8 : #7d8794;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+
+    TouchArea {
+        clicked => {
+            if (root.active) {
+                root.clicked();
+            }
+        }
+    }
+}
+
+component PermissionCard inherits Rectangle {
+    in property <string> title;
+    in property <string> detail;
+    in property <string> status-text;
+    in property <bool> granted: false;
+    in property <bool> busy: false;
+    in property <string> action-label: "Allow";
+    in property <string> action-key: "location";
+    callback request(string);
+
+    background: #18222d;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: root.granted ? #2f8f5b66 : #ffffff14;
+
+    Text {
+        x: 12px;
+        y: 8px;
+        width: parent.width - 112px;
+        height: 22px;
+        text: root.title;
+        font-family: Tokens.font-sans;
+        font-size: 15px;
+        font-weight: 600;
+        color: #eef2f8;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+    Text {
+        x: 12px;
+        y: 30px;
+        width: parent.width - 112px;
+        height: 18px;
+        text: root.detail;
+        font-family: Tokens.font-sans;
+        font-size: 12px;
+        font-weight: 500;
+        color: #aab4c0;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: elide;
+    }
+    Text {
+        x: 12px;
+        y: 52px;
+        width: parent.width - 112px;
+        height: 18px;
+        text: root.status-text;
+        font-family: Tokens.font-mono;
+        font-size: 11px;
+        font-weight: 700;
+        color: root.granted ? #68d391 : #ff8b92;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+
+    PermissionActionButton {
+        x: parent.width - 92px;
+        y: (parent.height - 44px) / 2;
+        width: 80px;
+        height: 44px;
+        label: root.granted ? "Granted" : root.action-label;
+        active: !root.granted && !root.busy;
+        primary: !root.granted;
+        clicked => { root.request(root.action-key); }
+    }
+}
+
+export component PermissionsPage inherits Rectangle {
+    in property <length> inset-left: 0px;
+    in property <length> inset-top: 0px;
+    in property <length> inset-right: 0px;
+    in property <length> inset-bottom: 0px;
+
+    in property <string> location-status: "Not asked";
+    in property <bool> location-granted: false;
+    in property <string> calendar-status: "Not asked";
+    in property <bool> calendar-granted: false;
+    in property <string> camera-status: "Not asked";
+    in property <bool> camera-granted: false;
+    in property <string> notifications-status: "Not asked";
+    in property <bool> notifications-granted: false;
+    in property <string> storage-status: "System picker (SAF)";
+    in property <string> message: "";
+    in property <bool> busy: false;
+
+    callback request-location();
+    callback request-calendar();
+    callback request-camera();
+    callback request-notifications();
+    callback open-settings();
+    callback close-requested();
+
+    background: #101418;
+
+    private property <bool> portrait: Tokens.is-portrait(root.width, root.height);
+    private property <length> unit: root.portrait ? root.width : root.height;
+    private property <length> gutter: root.portrait ? 20px : Tokens.gutter(root.width);
+    private property <length> left-x: root.inset-left + root.gutter;
+    private property <length> content-w: root.width - root.left-x - root.inset-right - root.gutter;
+    private property <length> gap: root.portrait ? 10px : 14px;
+    private property <length> col-w: root.portrait ? root.content-w : (root.content-w - root.gap) / 2;
+    private property <length> row-h: root.portrait ? 86px : 84px;
+    private property <length> content-top: root.inset-top + 62px;
+    private property <length> right-x: root.left-x + root.col-w + root.gap;
+    private property <length> row-2-y: root.content-top + root.row-h + 10px;
+    private property <length> row-3-y: root.row-2-y + root.row-h + 10px;
+    private property <length> row-4-y: root.row-3-y + root.row-h + 10px;
+    private property <length> storage-y: root.portrait
+        ? root.row-4-y + root.row-h + 10px
+        : root.row-2-y + root.row-h + 10px;
+
+    // Header.
+    Text {
+        x: root.left-x;
+        y: root.inset-top + 12px;
+        height: 40px;
+        text: "PERMISSIONS";
+        font-family: Tokens.font-mono;
+        font-size: Tokens.text-key(root.unit);
+        font-weight: 700;
+        letter-spacing: Tokens.cqh(root.unit, 0.4);
+        color: #eef2f8;
+        vertical-alignment: center;
+    }
+    PermissionActionButton {
+        x: root.width - root.inset-right - root.gutter - 100px;
+        y: root.inset-top + 8px;
+        width: 100px;
+        height: 44px;
+        label: "Back";
+        clicked => { root.close-requested(); }
+    }
+    Rectangle {
+        x: root.left-x;
+        y: root.inset-top + 56px;
+        width: root.content-w;
+        height: 1px;
+        background: #ffffff1f;
+    }
+
+    PermissionCard {
+        x: root.left-x;
+        y: root.content-top;
+        width: root.col-w;
+        height: root.row-h;
+        title: "Location";
+        detail: "GPS weather and current place";
+        status-text: root.location-status;
+        granted: root.location-granted;
+        busy: root.busy;
+        action-key: "location";
+        action-label: root.location-status == "Denied" ? "Retry" : "Allow";
+        request(key) => {
+            if (key == "location") { root.request-location(); }
+        }
+    }
+
+    PermissionCard {
+        x: root.left-x;
+        y: root.row-2-y;
+        width: root.col-w;
+        height: root.row-h;
+        title: "Calendar";
+        detail: "Read phone events and accounts";
+        status-text: root.calendar-status;
+        granted: root.calendar-granted;
+        busy: root.busy;
+        action-key: "calendar";
+        action-label: root.calendar-status == "Denied" ? "Retry" : "Allow";
+        request(key) => {
+            if (key == "calendar") { root.request-calendar(); }
+        }
+    }
+
+    PermissionCard {
+        x: root.portrait ? root.left-x : root.right-x;
+        y: root.portrait ? root.row-3-y : root.content-top;
+        width: root.col-w;
+        height: root.row-h;
+        title: "Camera";
+        detail: "Scan helper pairing QR codes";
+        status-text: root.camera-status;
+        granted: root.camera-granted;
+        busy: root.busy;
+        action-key: "camera";
+        action-label: root.camera-status == "Denied" ? "Retry" : "Allow";
+        request(key) => {
+            if (key == "camera") { root.request-camera(); }
+        }
+    }
+
+    PermissionCard {
+        x: root.portrait ? root.left-x : root.right-x;
+        y: root.portrait ? root.row-4-y : root.row-2-y;
+        width: root.col-w;
+        height: root.row-h;
+        title: "Notifications";
+        detail: "Alerts on Android 13 and newer";
+        status-text: root.notifications-status;
+        granted: root.notifications-granted;
+        busy: root.busy;
+        action-key: "notifications";
+        action-label: root.notifications-status == "Denied" ? "Retry" : "Allow";
+        request(key) => {
+            if (key == "notifications") { root.request-notifications(); }
+        }
+    }
+
+    Rectangle {
+        x: root.left-x;
+        y: root.storage-y;
+        width: root.content-w;
+        height: 34px;
+        border-radius: 8px;
+        background: #ffffff0a;
+        border-width: 1px;
+        border-color: #ffffff14;
+        Text {
+            x: 12px;
+            width: parent.width - 24px;
+            height: parent.height;
+            text: "Files · " + root.storage-status + " · import/export uses Android's system file picker";
+            font-family: Tokens.font-sans;
+            font-size: 12px;
+            font-weight: 500;
+            color: #aab4c0;
+            vertical-alignment: center;
+            wrap: no-wrap;
+            overflow: elide;
+        }
+    }
+
+    Text {
+        x: root.left-x;
+        y: root.portrait ? root.storage-y + 46px : root.inset-top + 286px;
+        width: root.content-w - 230px;
+        height: 36px;
+        text: root.message;
+        font-family: Tokens.font-sans;
+        font-size: 12px;
+        font-weight: 500;
+        color: #c9d2dc;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: elide;
+    }
+
+    PermissionActionButton {
+        x: root.width - root.inset-right - root.gutter - 108px;
+        y: root.height - root.inset-bottom - 54px;
+        width: 108px;
+        height: 44px;
+        label: "App settings";
+        active: !root.busy;
+        clicked => { root.open-settings(); }
+    }
+}

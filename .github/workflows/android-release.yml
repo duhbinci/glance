@@ -1,25 +1,41 @@
-name: Android release
+name: Android CI and release
 
 on:
   push:
-    tags:
-      - "v*"
+    branches: [main]
+    tags: ["v*"]
+    paths:
+      - "android/**"
+      - "shared/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/android-release.yml"
+  pull_request:
+    paths:
+      - "android/**"
+      - "shared/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/android-release.yml"
   workflow_dispatch:
 
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  android:
+  build:
     runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
-
-      - name: Set readable APK output names
-        run: |
-          version="${GITHUB_REF_NAME#v}"
-          echo "APK_ARM32=glance-${version}-android-arm32.apk" >> "$GITHUB_ENV"
-          echo "APK_ARM64=glance-${version}-android-arm64.apk" >> "$GITHUB_ENV"
+        with:
+          persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -32,6 +48,7 @@ jobs:
 
       - name: Install Android SDK
         run: |
+          set -euo pipefail
           SDK="$HOME/android-sdk"
           mkdir -p "$SDK/cmdline-tools"
           curl -fsSL -o /tmp/cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
@@ -44,11 +61,13 @@ jobs:
           echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_ROOT=$SDK/ndk/30.0.16248370" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$SDK/ndk/30.0.16248370" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK=$SDK/ndk/30.0.16248370" >> "$GITHUB_ENV"
           echo "$SDK/platform-tools" >> "$GITHUB_PATH"
           echo "$SDK/build-tools/36.0.0" >> "$GITHUB_PATH"
 
       - name: Install Kotlin compiler
         run: |
+          set -euo pipefail
           curl -fsSL -o /tmp/kotlin-compiler.zip https://github.com/JetBrains/kotlin/releases/download/v2.5.0/kotlin-compiler-2.5.0.zip
           unzip -q /tmp/kotlin-compiler.zip -d "$HOME/glance-tools"
           echo "KOTLIN_HOME=$HOME/glance-tools/kotlinc" >> "$GITHUB_ENV"
@@ -56,74 +75,235 @@ jobs:
       - name: Install cargo-apk2
         run: cargo install cargo-apk2 --locked
 
-      - name: Decode release keystore
+      - name: Prepare signing key
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
-          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/glance.keystore"
-
-      - name: Prepare Skia source for 32-bit ARM
-        run: |
-          curl -fsSL -o /tmp/skia.tar.gz https://codeload.github.com/rust-skia/skia/tar.gz/m157.2
-          mkdir -p "$HOME/skia-src"
-          tar -xzf /tmp/skia.tar.gz -C "$HOME/skia-src" --strip-components=1
-          python3 "$HOME/skia-src/bin/fetch-gn"
-          (
-            cd "$HOME/skia-src"
-            GIT_SYNC_DEPS_PATH="$HOME/skia-src/DEPS" GIT_SYNC_DEPS_SKIP_EMSDK=1 python3 tools/git-sync-deps
-          )
-          if ! command -v ninja >/dev/null; then
-            curl -fsSL -o /tmp/ninja.zip https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-linux.zip
-            mkdir -p "$HOME/glance-tools/bin"
-            unzip -q /tmp/ninja.zip -d "$HOME/glance-tools/bin"
-            echo "$HOME/glance-tools/bin" >> "$GITHUB_PATH"
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            if [[ -z "$KEYSTORE_BASE64" || -z "$KEYSTORE_PASSWORD" ]]; then
+              echo "Release keystore secrets are missing" >&2
+              exit 1
+            fi
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/glance.keystore"
+            echo "CARGO_APK_RELEASE_KEYSTORE=$RUNNER_TEMP/glance.keystore" >> "$GITHUB_ENV"
+            echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          else
+            keytool -genkeypair -keystore "$RUNNER_TEMP/glance-ci.keystore" -alias glance \
+              -keyalg RSA -keysize 2048 -validity 1 -storepass android -keypass android \
+              -dname "CN=Glance CI" -noprompt
+            echo "CARGO_APK_RELEASE_KEYSTORE=$RUNNER_TEMP/glance-ci.keystore" >> "$GITHUB_ENV"
+            echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=android" >> "$GITHUB_ENV"
           fi
+
+      - name: Cache Skia source and build tools
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/skia-src
+            ~/glance-tools/bin
+          key: skia-m157.2-ninja-1.12.1-v1
+
+      - name: Prepare Skia source for ARM builds
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/glance-tools/bin"
+          if [[ ! -f "$HOME/skia-src/.glance-prepared" ]]; then
+            rm -rf "$HOME/skia-src"
+            mkdir -p "$HOME/skia-src"
+            curl -fsSL -o /tmp/skia.tar.gz https://codeload.github.com/rust-skia/skia/tar.gz/m157.2
+            tar -xzf /tmp/skia.tar.gz -C "$HOME/skia-src" --strip-components=1
+            python3 "$HOME/skia-src/bin/fetch-gn"
+            (
+              cd "$HOME/skia-src"
+              GIT_SYNC_DEPS_PATH="$HOME/skia-src/DEPS" GIT_SYNC_DEPS_SKIP_EMSDK=1 python3 tools/git-sync-deps
+            )
+            touch "$HOME/skia-src/.glance-prepared"
+          fi
+          if [[ ! -x "$HOME/glance-tools/bin/ninja" ]]; then
+            curl -fsSL -o /tmp/ninja.zip https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-linux.zip
+            unzip -q /tmp/ninja.zip -d "$HOME/glance-tools/bin"
+          fi
+          echo "$HOME/glance-tools/bin" >> "$GITHUB_PATH"
+          echo "SKIA_SOURCE_DIR=$HOME/skia-src" >> "$GITHUB_ENV"
+          echo "FORCE_SKIA_BUILD=1" >> "$GITHUB_ENV"
 
       - name: Build armeabi-v7a release APK
         working-directory: android
-        env:
-          ANDROID_NDK: ${{ env.ANDROID_SDK_ROOT }}/ndk/30.0.16248370
-          FORCE_SKIA_BUILD: "1"
-          CARGO_APK_RELEASE_KEYSTORE: ${{ runner.temp }}/glance.keystore
-          CARGO_APK_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
-          export SKIA_SOURCE_DIR="$HOME/skia-src"
+          set -euo pipefail
           cargo apk2 build --release --target armv7-linux-androideabi --lib
-          cp "$GITHUB_WORKSPACE/target/release/apk/glance.apk" "$RUNNER_TEMP/$APK_ARM32"
+          cp "$GITHUB_WORKSPACE/target/release/apk/glance.apk" "$RUNNER_TEMP/glance-armeabi-v7a.apk"
 
       - name: Build arm64-v8a release APK
         working-directory: android
-        env:
-          ANDROID_NDK_ROOT: ${{ env.ANDROID_SDK_ROOT }}/ndk/30.0.16248370
-          ANDROID_NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/30.0.16248370
-          CARGO_APK_RELEASE_KEYSTORE: ${{ runner.temp }}/glance.keystore
-          CARGO_APK_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
-          cargo apk2 build --release --lib
-          cp "$GITHUB_WORKSPACE/target/release/apk/glance.apk" "$RUNNER_TEMP/$APK_ARM64"
+          set -euo pipefail
+          cargo apk2 build --release --target aarch64-linux-android --lib
+          cp "$GITHUB_WORKSPACE/target/release/apk/glance.apk" "$RUNNER_TEMP/glance-arm64-v8a.apk"
 
       - name: Check APKs
         run: |
-          for apk in "$RUNNER_TEMP/$APK_ARM32" "$RUNNER_TEMP/$APK_ARM64"; do
+          set -euo pipefail
+          AAPT2="$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt2"
+          APKSIGNER="$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner"
+          for spec in "armeabi-v7a:glance-armeabi-v7a.apk" "arm64-v8a:glance-arm64-v8a.apk"; do
+            abi="${spec%%:*}"
+            apk="$RUNNER_TEMP/${spec#*:}"
             ls -lh "$apk"
-            "$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt2" dump badging "$apk" | grep -E 'package:|native-code:|minSdk|targetSdk'
-            "$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner" verify --verbose "$apk"
+            badging="$RUNNER_TEMP/badging-$abi.txt"
+            "$AAPT2" dump badging "$apk" > "$badging"
+            grep -Fq "package: name='dev.duhbinci.glance'" "$badging"
+            grep -Fq "sdkVersion:'24'" "$badging"
+            grep -Fq "targetSdkVersion:'36'" "$badging"
+            grep -Fq "native-code: '$abi'" "$badging"
+            for permission in \
+              android.permission.INTERNET \
+              android.permission.REQUEST_INSTALL_PACKAGES \
+              android.permission.ACCESS_NETWORK_STATE \
+              android.permission.ACCESS_COARSE_LOCATION \
+              android.permission.ACCESS_FINE_LOCATION \
+              android.permission.READ_CALENDAR \
+              android.permission.CAMERA \
+              android.permission.POST_NOTIFICATIONS \
+              android.permission.READ_EXTERNAL_STORAGE; do
+              grep -Fq "uses-permission: name='$permission'" "$badging"
+            done
+            abis="$(unzip -Z1 "$apk" | sed -n 's#^lib/\([^/]*\)/.*#\1#p' | sort -u | tr '\n' ' ')"
+            if [[ "$abis" != "$abi " ]]; then
+              echo "unexpected ABIs in $apk: $abis" >&2
+              exit 1
+            fi
+            manifest="$RUNNER_TEMP/manifest-$abi.txt"
+            "$AAPT2" dump xmltree --file AndroidManifest.xml "$apk" > "$manifest"
+            if grep -Ei 'screenOrientation.*(landscape|portrait|sensor)' "$manifest"; then
+              echo "forced orientation found in $apk" >&2
+              exit 1
+            fi
+            grep -Fq 'android.hardware.camera' "$manifest"
+            grep -Fq 'android.hardware.camera.autofocus' "$manifest"
+            grep -Fq 'usesCleartextTraffic' "$manifest"
+            "$APKSIGNER" verify --verbose "$apk"
+            sha256sum "$apk"
           done
-          sha256sum "$RUNNER_TEMP/$APK_ARM32" "$RUNNER_TEMP/$APK_ARM64"
 
-      - name: Upload artifacts
+      - name: Verify release APKs and generate update manifest
+        run: |
+          set -euo pipefail
+          AAPT2="$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt2"
+          APKSIGNER="$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner"
+          VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
+          if [[ "$GITHUB_REF" == refs/tags/v* && "${GITHUB_REF_NAME#v}" != "$VERSION" ]]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match workspace version ${VERSION}" >&2
+            exit 1
+          fi
+          REQUIRED_PERMISSIONS=(
+            --permission android.permission.INTERNET
+            --permission android.permission.REQUEST_INSTALL_PACKAGES
+            --permission android.permission.ACCESS_NETWORK_STATE
+            --permission android.permission.ACCESS_COARSE_LOCATION
+            --permission android.permission.READ_CALENDAR
+            --permission android.permission.CAMERA
+            --permission android.permission.POST_NOTIFICATIONS
+          )
+          for spec in "armeabi-v7a:glance-armeabi-v7a.apk" "arm64-v8a:glance-arm64-v8a.apk"; do
+            abi="${spec%%:*}"
+            apk="$RUNNER_TEMP/${spec#*:}"
+            python3 scripts/verify_android_apk.py \
+              --apk "$apk" --aapt2 "$AAPT2" --apksigner "$APKSIGNER" \
+              --abi "$abi" --version "$VERSION" --min-sdk 24 --target-sdk 36 \
+              "${REQUIRED_PERMISSIONS[@]}" > "$RUNNER_TEMP/apk-$abi.json"
+            cat "$RUNNER_TEMP/apk-$abi.json"
+          done
+          SIGNER_ARM32="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["signer_sha256"])' "$RUNNER_TEMP/apk-armeabi-v7a.json")"
+          SIGNER_ARM64="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["signer_sha256"])' "$RUNNER_TEMP/apk-arm64-v8a.json")"
+          if [[ "$SIGNER_ARM32" != "$SIGNER_ARM64" ]]; then
+            echo "ABI APKs are signed with different certificates" >&2
+            exit 1
+          fi
+          TAG="$GITHUB_REF_NAME"
+          if [[ "$GITHUB_REF" != refs/tags/v* ]]; then
+            TAG="v${VERSION}"
+          fi
+          export VERSION TAG
+          python3 - <<'PY'
+          import datetime
+          import json
+          import os
+          import pathlib
+
+          runner = pathlib.Path(os.environ["RUNNER_TEMP"])
+          version = os.environ["VERSION"]
+          tag = os.environ["TAG"]
+          repository = os.environ["GITHUB_REPOSITORY"]
+          artifacts = []
+          for abi in ("arm64-v8a", "armeabi-v7a"):
+              info = json.loads((runner / f"apk-{abi}.json").read_text())
+              artifacts.append({
+                  "abi": abi,
+                  "url": f"https://github.com/{repository}/releases/download/{tag}/glance-{abi}.apk",
+                  "sha256": info["sha256"],
+                  "size": info["size"],
+                  "signer_sha256": info["signer_sha256"],
+              })
+          manifest = {
+              "schema": 1,
+              "version": version,
+              "notes": f"Glance {version}",
+              "published_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "artifacts": artifacts,
+          }
+          (runner / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+          lines = []
+          for abi in ("arm64-v8a", "armeabi-v7a"):
+              info = json.loads((runner / f"apk-{abi}.json").read_text())
+              lines.append(f"{info['sha256']}  glance-{abi}.apk")
+          (runner / "SHA256SUMS").write_text("\n".join(lines) + "\n")
+          PY
+
+      - name: Upload APKs and manifest
         uses: actions/upload-artifact@v4
         with:
           name: glance-android-apks
           path: |
-            ${{ runner.temp }}/${{ env.APK_ARM32 }}
-            ${{ runner.temp }}/${{ env.APK_ARM64 }}
+            ${{ runner.temp }}/glance-armeabi-v7a.apk
+            ${{ runner.temp }}/glance-arm64-v8a.apk
+            ${{ runner.temp }}/manifest.json
+            ${{ runner.temp }}/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: glance-android-apks
+          path: dist
+
+      - name: Check release files
+        run: |
+          set -euo pipefail
+          cd dist
+          for expected in glance-armeabi-v7a.apk glance-arm64-v8a.apk manifest.json SHA256SUMS; do
+            test -s "$expected"
+            ls -lh "$expected"
+          done
+          sha256sum --check SHA256SUMS
 
       - name: Publish GitHub release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            ${{ runner.temp }}/${{ env.APK_ARM32 }}
-            ${{ runner.temp }}/${{ env.APK_ARM64 }}
+            dist/glance-armeabi-v7a.apk
+            dist/glance-arm64-v8a.apk
+            dist/manifest.json
+            dist/SHA256SUMS
+          fail_on_unmatched_files: true
           generate_release_notes: true

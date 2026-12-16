@@ -19,10 +19,16 @@ use crate::runtime::{self, RuntimeError};
 pub const SNAPSHOT_WIDTH: u32 = 1600;
 /// Snapshot output height in physical pixels.
 pub const SNAPSHOT_HEIGHT: u32 = 720;
+/// Portrait snapshot output width in physical pixels.
+pub const PORTRAIT_WIDTH: u32 = 720;
+/// Portrait snapshot output height in physical pixels.
+pub const PORTRAIT_HEIGHT: u32 = 1600;
 /// Target phone scale factor: 1600x720 physical is 800x360 logical.
 pub const SNAPSHOT_SCALE_FACTOR: f32 = 2.0;
 const LOGICAL_WIDTH: f32 = 800.0;
 const LOGICAL_HEIGHT: f32 = 360.0;
+const PORTRAIT_LOGICAL_WIDTH: f32 = 360.0;
+const PORTRAIT_LOGICAL_HEIGHT: f32 = 800.0;
 
 /// Errors while writing a snapshot.
 #[derive(Debug)]
@@ -34,7 +40,12 @@ pub enum SnapshotError {
     /// No window was created for the component.
     WindowUnavailable,
     /// The window size did not match the target phone.
-    UnexpectedSize { width: u32, height: u32 },
+    UnexpectedSize {
+        width: u32,
+        height: u32,
+        expected_width: u32,
+        expected_height: u32,
+    },
     /// The renderer did not draw the first frame.
     NothingRendered,
     /// The PNG file could not be written.
@@ -53,9 +64,14 @@ impl fmt::Display for SnapshotError {
             }
             Self::Platform(error) => write!(formatter, "Slint error: {error}"),
             Self::WindowUnavailable => write!(formatter, "snapshot window was not created"),
-            Self::UnexpectedSize { width, height } => write!(
+            Self::UnexpectedSize {
+                width,
+                height,
+                expected_width,
+                expected_height,
+            } => write!(
                 formatter,
-                "snapshot window is {width}x{height}, expected {SNAPSHOT_WIDTH}x{SNAPSHOT_HEIGHT}"
+                "snapshot window is {width}x{height}, expected {expected_width}x{expected_height}"
             ),
             Self::NothingRendered => write!(formatter, "renderer did not draw the snapshot"),
             Self::Io(error) => write!(formatter, "cannot write PNG: {error}"),
@@ -89,8 +105,23 @@ impl Platform for SnapshotPlatform {
     }
 }
 
-/// Renders the page off-screen at 1600x720 physical pixels and writes a PNG.
+/// Renders the page off-screen at 1600x720 or 720x1600 physical pixels and writes a PNG.
 pub fn render_to_png(path: &Path, options: &Options) -> Result<(), SnapshotError> {
+    let (logical_width, logical_height, width, height) = if options.portrait {
+        (
+            PORTRAIT_LOGICAL_WIDTH,
+            PORTRAIT_LOGICAL_HEIGHT,
+            PORTRAIT_WIDTH,
+            PORTRAIT_HEIGHT,
+        )
+    } else {
+        (
+            LOGICAL_WIDTH,
+            LOGICAL_HEIGHT,
+            SNAPSHOT_WIDTH,
+            SNAPSHOT_HEIGHT,
+        )
+    };
     let window_slot: Rc<RefCell<Option<Rc<MinimalSoftwareWindow>>>> = Rc::new(RefCell::new(None));
     slint::platform::set_platform(Box::new(SnapshotPlatform {
         window: window_slot.clone(),
@@ -110,21 +141,23 @@ pub fn render_to_png(path: &Path, options: &Options) -> Result<(), SnapshotError
             scale_factor: SNAPSHOT_SCALE_FACTOR,
         })
         .map_err(SnapshotError::Platform)?;
-    api_window.set_size(LogicalSize::new(LOGICAL_WIDTH, LOGICAL_HEIGHT));
+    api_window.set_size(LogicalSize::new(logical_width, logical_height));
     let size = api_window.size();
-    if size.width != SNAPSHOT_WIDTH || size.height != SNAPSHOT_HEIGHT {
+    if size.width != width || size.height != height {
         return Err(SnapshotError::UnexpectedSize {
             width: size.width,
             height: size.height,
+            expected_width: width,
+            expected_height: height,
         });
     }
 
     let runtime = runtime::attach(&component, options).map_err(SnapshotError::Runtime)?;
 
     api_window.request_redraw();
-    let mut buffer = SharedPixelBuffer::<Rgb8Pixel>::new(SNAPSHOT_WIDTH, SNAPSHOT_HEIGHT);
+    let mut buffer = SharedPixelBuffer::<Rgb8Pixel>::new(width, height);
     let drew = window.draw_if_needed(|renderer| {
-        renderer.render(buffer.make_mut_slice(), SNAPSHOT_WIDTH as usize);
+        renderer.render(buffer.make_mut_slice(), width as usize);
     });
     if !drew {
         return Err(SnapshotError::NothingRendered);
@@ -132,7 +165,7 @@ pub fn render_to_png(path: &Path, options: &Options) -> Result<(), SnapshotError
 
     let file = File::create(path).map_err(SnapshotError::Io)?;
     let writer = BufWriter::new(file);
-    let mut encoder = png::Encoder::new(writer, SNAPSHOT_WIDTH, SNAPSHOT_HEIGHT);
+    let mut encoder = png::Encoder::new(writer, width, height);
     encoder.set_color(png::ColorType::Rgb);
     encoder.set_depth(png::BitDepth::Eight);
     let mut png_writer = encoder.write_header().map_err(SnapshotError::Png)?;
@@ -242,5 +275,59 @@ mod tests {
         drag(api_window, (200.0, 300.0), (300.0, 300.0));
         assert_eq!(component.get_page_index(), 0);
         assert_eq!(component.get_highlighted_dot(), 0);
+    }
+
+    #[test]
+    fn portrait_layout_fits_and_responds_to_resize() {
+        let window_slot: Rc<RefCell<Option<Rc<MinimalSoftwareWindow>>>> =
+            Rc::new(RefCell::new(None));
+        slint::platform::set_platform(Box::new(SnapshotPlatform {
+            window: window_slot.clone(),
+        }))
+        .unwrap();
+        let component = GlanceApp::new().unwrap();
+        let window = window_slot
+            .borrow()
+            .as_ref()
+            .cloned()
+            .ok_or(SnapshotError::WindowUnavailable)
+            .unwrap();
+        let api_window: &slint::Window = &window;
+        api_window
+            .dispatch_event_with_result(WindowEvent::ScaleFactorChanged {
+                scale_factor: SNAPSHOT_SCALE_FACTOR,
+            })
+            .unwrap();
+        api_window.set_size(LogicalSize::new(LOGICAL_WIDTH, LOGICAL_HEIGHT));
+        let options = Options {
+            page: Page::World,
+            at: Some("2026-12-16T12:09:00Z".parse().unwrap()),
+            ..Options::default()
+        };
+        let _runtime = crate::runtime::attach(&component, &options).unwrap();
+
+        let landscape_cx = component.get_layout_dial_cx();
+        assert!(landscape_cx > 600.0);
+
+        api_window.set_size(LogicalSize::new(
+            PORTRAIT_LOGICAL_WIDTH,
+            PORTRAIT_LOGICAL_HEIGHT,
+        ));
+        api_window.request_redraw();
+        let mut buffer = SharedPixelBuffer::<Rgb8Pixel>::new(PORTRAIT_WIDTH, PORTRAIT_HEIGHT);
+        window.draw_if_needed(|renderer| {
+            renderer.render(buffer.make_mut_slice(), PORTRAIT_WIDTH as usize);
+        });
+
+        let cx = component.get_layout_dial_cx();
+        let cy = component.get_layout_dial_cy();
+        let hit = component.get_layout_dial_hit();
+        assert!((cx - 180.0).abs() < 1.0, "dial centre x was {cx}");
+        assert!(
+            cy - hit > 200.0 && cy + hit < 800.0,
+            "dial did not fit vertically"
+        );
+        assert!(hit * 2.0 < 360.0, "dial was wider than the portrait screen");
+        assert!(component.get_layout_swipe_commit() > 40.0);
     }
 }

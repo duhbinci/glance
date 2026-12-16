@@ -1,0 +1,39 @@
+// Data shapes for custom pages, the custom-page editor and its native widgets.
+
+export struct CustomShape {
+    kind: int,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    tone: int,
+    radius: float,
+    progress: float,
+}
+
+export struct CustomText {
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    text: string,
+    size: float,
+    weight: int,
+    tone: int,
+    align: int,
+    mono: bool,
+}
+
+export struct EditorPageRow {
+    name: string,
+    selected: bool,
+    index: int,
+}
+
+export struct EditorWidgetRow {
+    kind: string,
+    label: string,
+    summary: string,
+    selected: bool,
+    index: int,
+}

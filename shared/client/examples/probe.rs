@@ -12,13 +12,21 @@ async fn main() -> Result<(), ClientError> {
         .and_then(|value| value.parse::<usize>().ok())
         .unwrap_or(1);
     let mut line = String::new();
-    io::stdin()
-        .lock()
+    let mut stdin = io::stdin().lock();
+    stdin
         .read_line(&mut line)
         .map_err(|_| ClientError::Unreachable)?;
-    let uri = line.trim();
-    let offer = PairingOffer::parse(uri).map_err(|_| ClientError::Protocol)?;
-    let paired = pair(&offer, "Test probe").await?;
+    let first = line.trim();
+    let paired = match PairingOffer::parse(first) {
+        Ok(offer) => pair(&offer, "Test probe").await?,
+        Err(_) => {
+            let mut code = String::new();
+            stdin
+                .read_line(&mut code)
+                .map_err(|_| ClientError::Unreachable)?;
+            glance_client::pair_typed(first, code.trim(), "Test probe").await?
+        }
+    };
     let mut connection = connect(&paired).await?;
     let topics: Vec<Topic> = connection
         .welcome

@@ -9,24 +9,22 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures_util::{FutureExt, SinkExt, StreamExt};
 use glance_protocol::{
-    ClientMessage, Ident, MAX_CLIENT_BYTES, Permissions, RefusedReason, Secret, ServerMessage,
-    Topic, decode_client, encode_clock, encode_server, negotiate,
-    COMMAND_LIFETIME_MS, DEADLINE_SLACK_MS,
+    COMMAND_LIFETIME_MS, ClientMessage, DEADLINE_SLACK_MS, Ident, MAX_CLIENT_BYTES, Permissions,
+    RefusedReason, Secret, ServerMessage, Topic, decode_client, encode_clock, encode_server,
+    negotiate,
 };
 use thiserror::Error;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
-use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
-use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::{WebSocketStream, accept_async_with_config};
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+use tokio_tungstenite::{WebSocketStream, accept_async_with_config};
 
 use crate::module::{Hub, HubError, Module, ModuleContext};
-use crate::pairing::{
-    PairFailure, PairingHandle, PairingManager, PairingOpenError,
-};
+use crate::pairing::{PairFailure, PairingHandle, PairingManager, PairingOpenError};
 use crate::state::{HelperIdentity, MAX_PHONES, StateError, Store, StoredPhone};
 
 /// Default number of signed-in connections.
@@ -65,7 +63,11 @@ pub struct HelperConfig {
 
 impl HelperConfig {
     /// Creates a config with default connection limits.
-    pub fn new(data_dir: impl Into<PathBuf>, name: impl Into<String>, listen: Vec<SocketAddr>) -> Self {
+    pub fn new(
+        data_dir: impl Into<PathBuf>,
+        name: impl Into<String>,
+        listen: Vec<SocketAddr>,
+    ) -> Self {
         Self {
             data_dir: data_dir.into(),
             name: name.into(),
@@ -220,27 +222,23 @@ impl Registry {
             .filter(|(_, entry)| matches!(entry.state, ConnState::Pending { .. }))
             .map(|(id, _)| *id)
             .collect();
-        if pending_ids.len() >= max_pending {
-            if let Some(oldest) = pending_ids.first().copied() {
-                if let Some(entry) = state.entries.remove(&oldest) {
-                    entry.close_tx.send_replace(true);
-                }
-            }
+        if pending_ids.len() >= max_pending
+            && let Some(oldest) = pending_ids.first().copied()
+            && let Some(entry) = state.entries.remove(&oldest)
+        {
+            entry.close_tx.send_replace(true);
         }
         let peer_ids: Vec<u64> = state
             .entries
             .iter()
-            .filter(|(_, entry)| {
-                matches!(entry.state, ConnState::Pending { peer: p } if p == peer)
-            })
+            .filter(|(_, entry)| matches!(entry.state, ConnState::Pending { peer: p } if p == peer))
             .map(|(id, _)| *id)
             .collect();
-        if peer_ids.len() >= max_per_peer {
-            if let Some(oldest) = peer_ids.first().copied() {
-                if let Some(entry) = state.entries.remove(&oldest) {
-                    entry.close_tx.send_replace(true);
-                }
-            }
+        if peer_ids.len() >= max_per_peer
+            && let Some(oldest) = peer_ids.first().copied()
+            && let Some(entry) = state.entries.remove(&oldest)
+        {
+            entry.close_tx.send_replace(true);
         }
         let id = state.next_id;
         state.next_id = state.next_id.wrapping_add(1);
@@ -406,10 +404,12 @@ impl Helper {
         let mut listeners = Vec::new();
         let mut local_addrs = Vec::new();
         for addr in &config.listen {
-            let listener = TcpListener::bind(addr).await.map_err(|source| HelperError::Bind {
-                addr: addr.to_string(),
-                source,
-            })?;
+            let listener = TcpListener::bind(addr)
+                .await
+                .map_err(|source| HelperError::Bind {
+                    addr: addr.to_string(),
+                    source,
+                })?;
             let local = listener.local_addr().map_err(|source| HelperError::Bind {
                 addr: addr.to_string(),
                 source,
@@ -441,9 +441,20 @@ impl Helper {
             run_server(server_inner, listeners, hub, runtimes).await;
         });
 
+        let port = local_addrs.first().map(|addr| addr.port()).unwrap_or(0);
+        let announcement =
+            match crate::discovery::Announcement::start(helper_id.as_str(), &config.name, port) {
+                Ok(announcement) => Some(announcement),
+                Err(error) => {
+                    tracing::warn!(error = %error, "mDNS helper announcement unavailable");
+                    None
+                }
+            };
+
         Ok(HelperHandle {
             inner,
             server: Mutex::new(Some(server)),
+            announcement: Mutex::new(announcement),
             local_addrs,
         })
     }
@@ -453,6 +464,7 @@ impl Helper {
 pub struct HelperHandle {
     inner: Arc<Inner>,
     server: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    announcement: Mutex<Option<crate::discovery::Announcement>>,
     local_addrs: Vec<SocketAddr>,
 }
 
@@ -548,6 +560,13 @@ impl HelperHandle {
         };
         if let Some(handle) = handle {
             let _ = handle.await;
+        }
+        let announcement = match self.announcement.lock() {
+            Ok(mut guard) => guard.take(),
+            Err(poisoned) => poisoned.into_inner().take(),
+        };
+        if let Some(announcement) = announcement {
+            announcement.shutdown();
         }
     }
 }
@@ -751,13 +770,9 @@ type WsServerStream = WebSocketStream<TlsStream<TcpStream>>;
 
 async fn run_connection(stream: TcpStream, peer: SocketAddr, inner: Arc<Inner>, conn_id: u64) {
     let initial = async {
-        let tls = inner
-            .tls_acceptor
-            .accept(stream)
-            .await
-            .map_err(|error| {
-                tracing::debug!(peer = %peer.ip(), error = %error, "TLS accept failed");
-            })?;
+        let tls = inner.tls_acceptor.accept(stream).await.map_err(|error| {
+            tracing::debug!(peer = %peer.ip(), error = %error, "TLS accept failed");
+        })?;
         let ws_config = WebSocketConfig::default()
             .max_message_size(Some(MAX_CLIENT_BYTES))
             .max_frame_size(Some(MAX_CLIENT_BYTES));
@@ -821,10 +836,12 @@ async fn handle_first_message(
             handle_hello(
                 ws,
                 peer,
-                min_protocol,
-                max_protocol,
-                credential,
-                topics,
+                HelloRequest {
+                    min_protocol,
+                    max_protocol,
+                    credential,
+                    topics,
+                },
                 inner,
                 conn_id,
             )
@@ -876,12 +893,10 @@ async fn handle_pair(
     let permissions = claim.permissions;
     let helper_proof = claim.helper_proof.clone();
 
-    let stored = match inner.store.add_phone(
-        &phone_name,
-        hash,
-        permissions,
-        unix_now(),
-    ) {
+    let stored = match inner
+        .store
+        .add_phone(&phone_name, hash, permissions, unix_now())
+    {
         Ok(phone) => phone,
         Err(error) => {
             claim.abort();
@@ -903,16 +918,26 @@ async fn handle_pair(
     Ok(())
 }
 
-async fn handle_hello(
-    ws: &mut WsServerStream,
-    peer: SocketAddr,
+struct HelloRequest {
     min_protocol: u16,
     max_protocol: u16,
     credential: Secret,
     topics: Vec<Topic>,
+}
+
+async fn handle_hello(
+    ws: &mut WsServerStream,
+    peer: SocketAddr,
+    request: HelloRequest,
     inner: &Arc<Inner>,
     conn_id: u64,
 ) -> Result<(), ()> {
+    let HelloRequest {
+        min_protocol,
+        max_protocol,
+        credential,
+        topics,
+    } = request;
     let protocol = match negotiate(min_protocol, max_protocol) {
         Ok(protocol) => protocol,
         Err(_) => {
@@ -943,7 +968,10 @@ async fn handle_hello(
                 return Ok(());
             }
         };
-        if !inner.registry.promote(conn_id, &phone.id, inner.config.max_signed_in) {
+        if !inner
+            .registry
+            .promote(conn_id, &phone.id, inner.config.max_signed_in)
+        {
             tracing::warn!(peer = %peer.ip(), phone = %phone.id, reason = "busy", "sign-in refused");
             drop(auth_guard);
             send_refused(ws, RefusedReason::Busy).await?;
@@ -987,12 +1015,10 @@ async fn run_signed_in(
             id,
         });
         subscriptions = clean;
-        let updates = inner.hub.pending_updates(
-            &subscriptions,
-            &mut sent_versions,
-            true,
-            Instant::now(),
-        );
+        let updates =
+            inner
+                .hub
+                .pending_updates(&subscriptions, &mut sent_versions, true, Instant::now());
         send_updates(ws, updates).await?;
     }
 
@@ -1118,8 +1144,7 @@ async fn handle_command(
             }
             Some(_) if deadline_ms <= now_ms => Some("command expired".to_string()),
             Some(_)
-                if deadline_ms
-                    > now_ms.saturating_add(COMMAND_LIFETIME_MS + DEADLINE_SLACK_MS) =>
+                if deadline_ms > now_ms.saturating_add(COMMAND_LIFETIME_MS + DEADLINE_SLACK_MS) =>
             {
                 Some("deadline too far ahead".to_string())
             }
@@ -1133,8 +1158,8 @@ async fn handle_command(
                 command_tasks.spawn(async move {
                     let module = target.module;
                     let action = action_id;
-                    let future = std::panic::AssertUnwindSafe(module.handle_action(&action))
-                        .catch_unwind();
+                    let future =
+                        std::panic::AssertUnwindSafe(module.handle_action(&action)).catch_unwind();
                     let outcome = match tokio::time::timeout(COMMAND_TIMEOUT, future).await {
                         Ok(Ok(result)) => result,
                         Ok(Err(_panic)) => Err("action failed".to_string()),
@@ -1149,7 +1174,14 @@ async fn handle_command(
         }
     };
     if let Some(error) = error {
-        send_server(ws, &ServerMessage::Result { id, error: Some(error) }).await?;
+        send_server(
+            ws,
+            &ServerMessage::Result {
+                id,
+                error: Some(error),
+            },
+        )
+        .await?;
     }
     Ok(())
 }
@@ -1228,9 +1260,9 @@ fn ring_provider() -> Arc<rustls::crypto::CryptoProvider> {
 fn build_tls_config(identity: &HelperIdentity) -> Result<rustls::ServerConfig, HelperError> {
     let provider = ring_provider();
     let cert = rustls::pki_types::CertificateDer::from(identity.cert_der.clone());
-    let key = rustls::pki_types::PrivateKeyDer::Pkcs8(
-        rustls::pki_types::PrivatePkcs8KeyDer::from(identity.key_der.clone()),
-    );
+    let key = rustls::pki_types::PrivateKeyDer::Pkcs8(rustls::pki_types::PrivatePkcs8KeyDer::from(
+        identity.key_der.clone(),
+    ));
     let config = rustls::ServerConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(HelperError::Tls)?

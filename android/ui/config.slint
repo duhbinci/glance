@@ -1,0 +1,617 @@
+// Settings/Config page: Home place and current location, live weather, clock format,
+// digits, theme, saved places and permission summary.
+
+import { Tokens } from "tokens.slint";
+import { SettingsPlace } from "settings-types.slint";
+
+component ConfigButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: true;
+    in property <bool> primary: false;
+    in property <length> text-size: 13px;
+    callback clicked();
+
+    background: !root.active
+        ? #27303a
+        : (root.primary ? #c3262e : #2d3946);
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: root.active ? #ffffff22 : #ffffff12;
+
+    Text {
+        x: 4px;
+        width: parent.width - 8px;
+        height: parent.height;
+        text: root.label;
+        font-family: Tokens.font-sans;
+        font-size: root.text-size;
+        font-weight: 600;
+        color: root.active ? #eef2f8 : #7d8794;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+
+    TouchArea {
+        clicked => {
+            if (root.active) {
+                root.clicked();
+            }
+        }
+    }
+}
+
+component ConfigCard inherits Rectangle {
+    background: #18222d;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: #ffffff14;
+}
+
+export component SettingsConfigPanel inherits Rectangle {
+    in property <length> inset-left: 0px;
+    in property <length> inset-top: 0px;
+    in property <length> inset-right: 0px;
+    in property <length> inset-bottom: 0px;
+
+    in property <string> home-name: "Kathmandu";
+    in property <string> home-detail: "";
+    in property <string> location-mode: "fixed";
+    in property <string> location-status: "Not asked";
+    in property <string> location-granted: "false";
+    in property <string> permission-summary: "Permissions: not checked";
+    in property <string> weather-status: "No weather yet";
+    in property <string> location-message: "";
+    in property <string> search-status: "";
+    in property <bool> twelve-hour: true;
+    in property <bool> nepali-digits: true;
+    in property <string> theme: "Auto";
+    in property <bool> busy: false;
+    in property <[SettingsPlace]> places: [];
+    in property <[SettingsPlace]> results: [];
+    in-out property <string> search-query: "";
+
+    callback close-requested();
+    callback toggle-clock();
+    callback toggle-nepali();
+    callback cycle-theme();
+    callback use-current();
+    callback use-fixed();
+    callback refresh-weather();
+    callback place-home(int);
+    callback place-up(int);
+    callback place-down(int);
+    callback place-delete(int);
+    callback search(string);
+    callback add-result(int);
+    callback open-permissions();
+    callback open-about();
+
+    background: #101418;
+
+    private property <bool> portrait: Tokens.is-portrait(root.width, root.height);
+    private property <length> gutter: root.portrait ? 20px : Tokens.gutter(root.width);
+    private property <length> left-x: root.inset-left + root.gutter;
+    private property <length> content-w: root.width - root.left-x - root.inset-right - root.gutter;
+    private property <length> gap: root.portrait ? 8px : 12px;
+    private property <length> col-w: root.portrait ? root.content-w : (root.content-w - root.gap) / 2;
+    private property <length> content-top: root.inset-top + 62px;
+    private property <length> home-h: root.portrait ? 104px : 94px;
+    private property <length> weather-h: root.portrait ? 66px : 58px;
+    private property <length> display-h: root.portrait ? 112px : 98px;
+    private property <length> weather-y: root.content-top + root.home-h + root.gap;
+    private property <length> display-y: root.weather-y + root.weather-h + root.gap;
+    private property <length> right-x: root.portrait ? root.left-x : root.left-x + root.col-w + root.gap;
+    private property <length> right-y: root.portrait ? root.display-y + root.display-h + root.gap : root.content-top;
+    private property <length> right-h: root.height - root.right-y - root.inset-bottom - 12px;
+    private property <length> list-y: root.right-y + 28px;
+    private property <length> add-row-h: 32px;
+    private property <length> search-status-h: 16px;
+    private property <length> list-h: max(36px, root.right-h - 28px - root.add-row-h - root.search-status-h - 16px);
+    private property <length> row-h: 30px;
+    private property <length> row-text: root.portrait ? 12px : 11px;
+
+    // Header.
+    Text {
+        x: root.left-x;
+        y: root.inset-top + 8px;
+        height: 24px;
+        text: "SETTINGS";
+        font-family: Tokens.font-mono;
+        font-size: root.portrait ? 18px : 20px;
+        font-weight: 700;
+        letter-spacing: 1px;
+        color: #eef2f8;
+        vertical-alignment: center;
+    }
+    Text {
+        x: root.left-x;
+        y: root.inset-top + 32px;
+        width: root.content-w - 240px;
+        height: 16px;
+        text: root.permission-summary;
+        font-family: Tokens.font-sans;
+        font-size: 11px;
+        font-weight: 500;
+        color: #aab4c0;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: elide;
+    }
+    private property <length> back-w: root.portrait ? 58px : 68px;
+    private property <length> perm-w: root.portrait ? 82px : 96px;
+    private property <length> about-w: root.portrait ? 54px : 60px;
+    private property <length> buttons-right: root.width - root.inset-right - root.gutter;
+    ConfigButton {
+        x: root.buttons-right - root.perm-w - 6px - root.about-w;
+        y: root.inset-top + 8px;
+        width: root.about-w;
+        height: 40px;
+        label: "About";
+        clicked => { root.open-about(); }
+    }
+    ConfigButton {
+        x: root.buttons-right - root.back-w - 6px - root.perm-w;
+        y: root.inset-top + 8px;
+        width: root.perm-w;
+        height: 40px;
+        label: "Permissions";
+        clicked => { root.open-permissions(); }
+    }
+    ConfigButton {
+        x: root.buttons-right - root.back-w;
+        y: root.inset-top + 8px;
+        width: root.back-w;
+        height: 40px;
+        label: "Back";
+        primary: true;
+        clicked => { root.close-requested(); }
+    }
+    Rectangle {
+        x: root.left-x;
+        y: root.inset-top + 54px;
+        width: root.content-w;
+        height: 1px;
+        background: #ffffff1f;
+    }
+
+    // Home place + current location.
+    ConfigCard {
+        x: root.left-x;
+        y: root.content-top;
+        width: root.col-w;
+        height: root.home-h;
+
+        Text {
+            x: 10px;
+            y: 6px;
+            width: parent.width - 20px;
+            height: 14px;
+            text: "HOME LOCATION";
+            font-family: Tokens.font-mono;
+            font-size: 10px;
+            font-weight: 700;
+            letter-spacing: 1px;
+            color: #aab4c0;
+            vertical-alignment: center;
+        }
+        Text {
+            x: 10px;
+            y: 20px;
+            width: parent.width - 20px;
+            height: 20px;
+            text: root.home-name;
+            font-family: Tokens.font-sans;
+            font-size: 15px;
+            font-weight: 600;
+            color: #eef2f8;
+            vertical-alignment: center;
+            wrap: no-wrap;
+            overflow: elide;
+        }
+        Text {
+            x: 10px;
+            y: 38px;
+            width: parent.width - 20px;
+            height: 14px;
+            text: root.home-detail;
+            font-family: Tokens.font-sans;
+            font-size: 11px;
+            font-weight: 500;
+            color: #aab4c0;
+            vertical-alignment: center;
+            wrap: no-wrap;
+            overflow: elide;
+        }
+        ConfigButton {
+            x: 10px;
+            y: 56px;
+            width: min(parent.width - 118px, 166px);
+            height: 30px;
+            label: root.busy ? "Locating…" : "Use current location";
+            primary: true;
+            active: !root.busy;
+            text-size: 12px;
+            clicked => { root.use-current(); }
+        }
+        ConfigButton {
+            x: parent.width - 102px;
+            y: 56px;
+            width: 92px;
+            height: 30px;
+            label: "Fixed place";
+            active: root.location-mode != "fixed";
+            text-size: 12px;
+            clicked => { root.use-fixed(); }
+        }
+        Text {
+            x: 10px;
+            y: root.home-h - 22px;
+            width: parent.width - 20px;
+            height: 16px;
+            text: root.location-message != ""
+                ? root.location-message
+                : "Location permission: " + root.location-status + " · " + root.location-mode;
+            font-family: Tokens.font-sans;
+            font-size: 10px;
+            font-weight: 500;
+            color: root.location-status == "Granted" ? #68d391 : #c9d2dc;
+            vertical-alignment: center;
+            wrap: no-wrap;
+            overflow: elide;
+        }
+    }
+
+    // Live Open-Meteo weather status.
+    ConfigCard {
+        x: root.left-x;
+        y: root.weather-y;
+        width: root.col-w;
+        height: root.weather-h;
+
+        Text {
+            x: 10px;
+            y: 6px;
+            width: parent.width - 20px;
+            height: 14px;
+            text: "WEATHER";
+            font-family: Tokens.font-mono;
+            font-size: 10px;
+            font-weight: 700;
+            letter-spacing: 1px;
+            color: #aab4c0;
+            vertical-alignment: center;
+        }
+        Text {
+            x: 10px;
+            y: 21px;
+            width: parent.width - 100px;
+            height: root.weather-h - 27px;
+            text: root.weather-status;
+            font-family: Tokens.font-sans;
+            font-size: 11px;
+            font-weight: 500;
+            color: #c9d2dc;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            overflow: elide;
+        }
+        ConfigButton {
+            x: parent.width - 86px;
+            y: (parent.height - 30px) / 2;
+            width: 76px;
+            height: 30px;
+            label: "Refresh";
+            active: !root.busy;
+            text-size: 12px;
+            clicked => { root.refresh-weather(); }
+        }
+    }
+
+    // Clock, digits and theme.
+    ConfigCard {
+        x: root.left-x;
+        y: root.display-y;
+        width: root.col-w;
+        height: root.display-h;
+
+        Text {
+            x: 10px;
+            y: 6px;
+            width: parent.width - 20px;
+            height: 14px;
+            text: "CLOCK & THEME";
+            font-family: Tokens.font-mono;
+            font-size: 10px;
+            font-weight: 700;
+            letter-spacing: 1px;
+            color: #aab4c0;
+            vertical-alignment: center;
+        }
+        Text {
+            x: 10px;
+            y: 24px;
+            width: parent.width - 130px;
+            height: 26px;
+            text: "Clock";
+            font-family: Tokens.font-sans;
+            font-size: 12px;
+            font-weight: 500;
+            color: #eef2f8;
+            vertical-alignment: center;
+        }
+        ConfigButton {
+            x: parent.width - 118px;
+            y: 23px;
+            width: 108px;
+            height: 28px;
+            label: root.twelve-hour ? "12-hour" : "24-hour";
+            text-size: 12px;
+            clicked => { root.toggle-clock(); }
+        }
+        Text {
+            x: 10px;
+            y: 54px;
+            width: parent.width - 130px;
+            height: 26px;
+            text: "Digits";
+            font-family: Tokens.font-sans;
+            font-size: 12px;
+            font-weight: 500;
+            color: #eef2f8;
+            vertical-alignment: center;
+        }
+        ConfigButton {
+            x: parent.width - 118px;
+            y: 53px;
+            width: 108px;
+            height: 28px;
+            label: root.nepali-digits ? "Nepali" : "Latin";
+            text-size: 12px;
+            clicked => { root.toggle-nepali(); }
+        }
+        Text {
+            x: 10px;
+            y: 84px;
+            width: parent.width - 130px;
+            height: 26px;
+            text: "Theme";
+            font-family: Tokens.font-sans;
+            font-size: 12px;
+            font-weight: 500;
+            color: #eef2f8;
+            vertical-alignment: center;
+        }
+        ConfigButton {
+            x: parent.width - 118px;
+            y: 83px;
+            width: 108px;
+            height: 28px;
+            label: root.theme;
+            text-size: 12px;
+            clicked => { root.cycle-theme(); }
+        }
+    }
+
+    // Saved places, search and add.
+    ConfigCard {
+        x: root.right-x;
+        y: root.right-y;
+        width: root.col-w;
+        height: root.right-h;
+
+        Text {
+            x: 10px;
+            y: 6px;
+            width: parent.width - 20px;
+            height: 16px;
+            text: root.results.length > 0 ? "SEARCH RESULTS" : "SAVED PLACES";
+            font-family: Tokens.font-mono;
+            font-size: 10px;
+            font-weight: 700;
+            letter-spacing: 1px;
+            color: #aab4c0;
+            vertical-alignment: center;
+        }
+
+        Flickable {
+            x: 0;
+            y: 26px;
+            width: parent.width;
+            height: root.list-h;
+            content-width: self.width;
+            content-height: max(self.height,
+                (root.results.length > 255 ? 255 : root.results.length) * root.row-h);
+            interactive: true;
+
+            if (root.results.length > 0) : Rectangle {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: (root.results.length > 255 ? 255 : root.results.length) * root.row-h;
+                background: transparent;
+
+                for place[idx] in root.results : Rectangle {
+                    x: 0;
+                    y: idx * root.row-h;
+                    width: parent.width;
+                    height: root.row-h;
+                    background: transparent;
+
+                    Text {
+                        x: 10px;
+                        y: 1px;
+                        width: parent.width - 72px;
+                        height: 16px;
+                        text: place.name;
+                        font-family: Tokens.font-sans;
+                        font-size: 12px;
+                        font-weight: 600;
+                        color: #eef2f8;
+                        vertical-alignment: center;
+                        wrap: no-wrap;
+                        overflow: elide;
+                    }
+                    Text {
+                        x: 10px;
+                        y: 15px;
+                        width: parent.width - 72px;
+                        height: 13px;
+                        text: place.detail;
+                        font-family: Tokens.font-sans;
+                        font-size: 10px;
+                        font-weight: 500;
+                        color: #aab4c0;
+                        vertical-alignment: center;
+                        wrap: no-wrap;
+                        overflow: elide;
+                    }
+                    ConfigButton {
+                        x: parent.width - 58px;
+                        y: 3px;
+                        width: 48px;
+                        height: 24px;
+                        label: "Add";
+                        primary: true;
+                        text-size: 11px;
+                        clicked => { root.add-result(idx); }
+                    }
+                }
+            }
+
+            if (root.results.length == 0) : Rectangle {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: max(root.list-h, root.places.length * root.row-h);
+                background: transparent;
+
+                if (root.places.length == 0) : Text {
+                    x: 10px;
+                    y: 4px;
+                    width: parent.width - 20px;
+                    height: 22px;
+                    text: "No saved places. Search below to add one.";
+                    font-family: Tokens.font-sans;
+                    font-size: 11px;
+                    color: #aab4c0;
+                    vertical-alignment: center;
+                }
+
+                for place[idx] in root.places : Rectangle {
+                    x: 0;
+                    y: idx * root.row-h;
+                    width: parent.width;
+                    height: root.row-h;
+                    background: place.is-home ? #ffffff0e : transparent;
+                    border-radius: 4px;
+
+                    Text {
+                        x: 10px;
+                        y: 0;
+                        width: parent.width - 154px;
+                        height: root.row-h;
+                        text: place.name;
+                        font-family: Tokens.font-sans;
+                        font-size: root.row-text;
+                        font-weight: place.is-home ? 700 : 600;
+                        color: place.is-home ? #ffca85 : #eef2f8;
+                        vertical-alignment: center;
+                        wrap: no-wrap;
+                        overflow: elide;
+                    }
+                    ConfigButton {
+                        x: parent.width - 144px;
+                        y: 3px;
+                        width: 42px;
+                        height: 24px;
+                        label: place.is-home ? "Home" : "Set";
+                        primary: place.is-home;
+                        active: true;
+                        text-size: 10px;
+                        clicked => { root.place-home(idx); }
+                    }
+                    ConfigButton {
+                        x: parent.width - 100px;
+                        y: 3px;
+                        width: 22px;
+                        height: 24px;
+                        label: "↑";
+                        text-size: 11px;
+                        clicked => { root.place-up(idx); }
+                    }
+                    ConfigButton {
+                        x: parent.width - 76px;
+                        y: 3px;
+                        width: 22px;
+                        height: 24px;
+                        label: "↓";
+                        text-size: 11px;
+                        clicked => { root.place-down(idx); }
+                    }
+                    ConfigButton {
+                        x: parent.width - 52px;
+                        y: 3px;
+                        width: 24px;
+                        height: 24px;
+                        label: "×";
+                        text-size: 12px;
+                        clicked => { root.place-delete(idx); }
+                    }
+                }
+            }
+        }
+
+        // Search row.
+        Rectangle {
+            x: 10px;
+            y: parent.height - root.add-row-h - root.search-status-h - 8px;
+            width: parent.width - 20px;
+            height: root.add-row-h;
+            border-radius: 7px;
+            background: #0e151d;
+            border-width: 1px;
+            border-color: #ffffff1f;
+
+            TextInput {
+                x: 8px;
+                y: 0;
+                width: parent.width - 82px;
+                height: parent.height;
+                text <=> root.search-query;
+                font-family: Tokens.font-sans;
+                font-size: 12px;
+                color: #eef2f8;
+                vertical-alignment: center;
+                single-line: true;
+                accepted => { root.search(root.search-query); }
+            }
+        }
+        ConfigButton {
+            x: parent.width - 78px;
+            y: parent.height - root.add-row-h - root.search-status-h - 8px;
+            width: 68px;
+            height: root.add-row-h;
+            label: "Search";
+            active: !root.busy;
+            primary: true;
+            text-size: 12px;
+            clicked => { root.search(root.search-query); }
+        }
+        Text {
+            x: 10px;
+            y: parent.height - root.search-status-h - 6px;
+            width: parent.width - 20px;
+            height: root.search-status-h;
+            text: root.search-status;
+            font-family: Tokens.font-sans;
+            font-size: 10px;
+            font-weight: 500;
+            color: #aab4c0;
+            vertical-alignment: center;
+            wrap: no-wrap;
+            overflow: elide;
+        }
+    }
+}

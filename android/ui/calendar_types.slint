@@ -1,0 +1,30 @@
+// Shared Slint data shapes for the Calendar page and account screens.
+
+export struct AgendaRow {
+    day_offset: int,
+    day_label: string,
+    time: string,
+    title: string,
+    subtitle: string,
+    live: bool,
+    color: color,
+    uid: string
+}
+
+export struct AccountRow {
+    id: string,
+    provider: string,
+    label: string,
+    detail: string,
+    state: string,
+    state_label: string
+}
+
+export struct CalendarSettingRow {
+    id: string,
+    account_label: string,
+    name: string,
+    color: color,
+    hidden: bool,
+    show_next: bool
+}

@@ -101,8 +101,8 @@ mod tests {
         assert_eq!(
             secret.hash(),
             [
-                75, 176, 111, 142, 78, 58, 119, 21, 210, 1, 213, 115, 208, 170, 66, 55,
-                98, 229, 93, 171, 214, 26, 44, 2, 39, 143, 165, 108, 198, 210, 148, 224
+                75, 176, 111, 142, 78, 58, 119, 21, 210, 1, 213, 115, 208, 170, 66, 55, 98, 229,
+                93, 171, 214, 26, 44, 2, 39, 143, 165, 108, 198, 210, 148, 224
             ]
         );
     }
@@ -125,7 +125,9 @@ mod tests {
     #[test]
     fn serde_rejects_bad_length_without_input() {
         let text = "\"not-a-secret-AbCdEf\"";
-        let err = serde_json::from_str::<Secret>(text).unwrap_err().to_string();
+        let err = serde_json::from_str::<Secret>(text)
+            .unwrap_err()
+            .to_string();
         assert!(!err.contains("not-a-secret"));
     }
 }

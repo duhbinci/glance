@@ -214,9 +214,8 @@ impl Store {
             (false, false) => {}
         }
 
-        let generated =
-            rcgen::generate_simple_self_signed(vec!["helper.example".to_string()])
-                .map_err(|_| StateError::Certificate)?;
+        let generated = rcgen::generate_simple_self_signed(vec!["helper.example".to_string()])
+            .map_err(|_| StateError::Certificate)?;
         let cert_der = generated.cert.der().to_vec();
         let key_der = generated.signing_key.serialize_der();
         write_atomic(&cert_path, &cert_der)?;
@@ -229,12 +228,16 @@ impl Store {
         let path_text = path.display().to_string();
         let text = match fs::read_to_string(&path) {
             Ok(text) => text,
-            Err(source) => return Err(StateError::Io { path: path_text, source }),
+            Err(source) => {
+                return Err(StateError::Io {
+                    path: path_text,
+                    source,
+                });
+            }
         };
-        let state: StateFile =
-            serde_json::from_str(&text).map_err(|_| StateError::Damaged {
-                path: path_text.clone(),
-            })?;
+        let state: StateFile = serde_json::from_str(&text).map_err(|_| StateError::Damaged {
+            path: path_text.clone(),
+        })?;
         if state.format != STATE_FORMAT {
             return Err(StateError::UnsupportedFormat {
                 path: path_text,
@@ -245,8 +248,7 @@ impl Store {
             return Err(StateError::Damaged { path: path_text });
         }
         for phone in &state.phones {
-            if !is_valid_phone_name(&phone.name)
-                || decode_hex_32(&phone.credential_hash).is_none()
+            if !is_valid_phone_name(&phone.name) || decode_hex_32(&phone.credential_hash).is_none()
             {
                 return Err(StateError::Damaged { path: path_text });
             }
@@ -269,7 +271,10 @@ impl Store {
     }
 
     /// Finds a phone by the SHA-256 hash of its credential.
-    pub fn find_by_hash(&self, credential_hash: &[u8; 32]) -> Result<Option<StoredPhone>, StateError> {
+    pub fn find_by_hash(
+        &self,
+        credential_hash: &[u8; 32],
+    ) -> Result<Option<StoredPhone>, StateError> {
         let hex = encode_hex_32(credential_hash);
         let _guard = self.lock()?;
         let state = self.read_state_locked()?;
@@ -518,7 +523,8 @@ mod tests {
         let mut random = [0u8; 8];
         getrandom::fill(&mut random).unwrap();
         let name: String = random.iter().map(|b| format!("{b:02x}")).collect();
-        let dir = std::env::temp_dir().join(format!("glance-state-test-{}-{name}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("glance-state-test-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         dir
     }
@@ -541,9 +547,15 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            assert_eq!(fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+            assert_eq!(
+                fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
             for path in [&cert_path, &key_path, &state_path] {
-                assert_eq!(fs::metadata(path).unwrap().permissions().mode() & 0o777, 0o600);
+                assert_eq!(
+                    fs::metadata(path).unwrap().permissions().mode() & 0o777,
+                    0o600
+                );
             }
         }
         let phone = store
@@ -610,7 +622,11 @@ mod tests {
         let (store, _) = Store::open(&dir).unwrap();
         for i in 0..32u8 {
             let hash = [i.wrapping_add(10); 32];
-            assert!(store.add_phone("Test phone", hash, Permissions::default(), u64::from(i)).is_ok());
+            assert!(
+                store
+                    .add_phone("Test phone", hash, Permissions::default(), u64::from(i))
+                    .is_ok()
+            );
         }
         let past = store.add_phone("Test phone", [99u8; 32], Permissions::default(), 100);
         assert!(matches!(past, Err(StateError::TooManyPhones)));
@@ -633,7 +649,11 @@ mod tests {
         }
         assert_eq!(fs::read(&state_path).unwrap(), damaged);
 
-        fs::write(&state_path, original.replace("\"format\": 1", "\"format\": 2")).unwrap();
+        fs::write(
+            &state_path,
+            original.replace("\"format\": 1", "\"format\": 2"),
+        )
+        .unwrap();
         let newer = fs::read(&state_path).unwrap();
         match Store::open(&dir) {
             Err(StateError::UnsupportedFormat { format, path }) => {

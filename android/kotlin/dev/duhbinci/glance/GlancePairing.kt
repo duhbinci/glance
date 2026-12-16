@@ -1,0 +1,307 @@
+package dev.duhbinci.glance
+
+import android.Manifest
+import android.app.Activity
+import android.app.Dialog
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.hardware.Camera
+import android.net.ConnectivityManager
+import android.net.Network
+import android.os.SystemClock
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.view.Gravity
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.TextView
+import java.io.File
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/**
+ * Android platform services for Glance pairing: app data folder, Android Keystore
+ * secret encryption, camera QR frames and network change notifications.
+ */
+object GlancePairing {
+    private const val KEY_ALIAS = "glance.pairing.secrets"
+    private const val TRANSFORMATION = "AES/GCM/NoPadding"
+    private const val FRAME_INTERVAL_MS = 200L
+
+    private var activity: Activity? = null
+    private var scannerDialog: Dialog? = null
+    private var scannerCamera: Camera? = null
+    private var networkRegistered = false
+    private var lastFrameAt = 0L
+
+    @JvmStatic
+    fun attach(activity: Activity) {
+        this.activity = activity
+        registerNetworkCallback(activity.applicationContext)
+    }
+
+    @JvmStatic
+    fun detach(activity: Activity) {
+        if (this.activity === activity) {
+            closeScanner()
+            this.activity = null
+        }
+    }
+
+    @JvmStatic
+    fun dataDir(): String = activity?.filesDir?.absolutePath ?: ""
+
+    @JvmStatic
+    fun secretSave(path: String, value: String): Boolean {
+        return try {
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+            val iv = cipher.iv
+            val ciphertext = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+            val file = File(path)
+            file.parentFile?.mkdirs()
+            file.outputStream().use { out ->
+                out.write(iv.size)
+                out.write(iv)
+                out.write(ciphertext)
+            }
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    @JvmStatic
+    fun secretLoad(path: String): String? {
+        val file = File(path)
+        if (!file.exists()) {
+            return null
+        }
+        return try {
+            val bytes = file.readBytes()
+            if (bytes.size < 2) {
+                return null
+            }
+            val ivLength = bytes[0].toInt() and 0xff
+            if (ivLength <= 0 || bytes.size < 1 + ivLength) {
+                return null
+            }
+            val iv = bytes.copyOfRange(1, 1 + ivLength)
+            val ciphertext = bytes.copyOfRange(1 + ivLength, bytes.size)
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
+            String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun getOrCreateKey(): SecretKey {
+        val keyStore = KeyStore.getInstance("AndroidKeyStore")
+        keyStore.load(null)
+        val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
+        if (existing != null) {
+            return existing
+        }
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        val spec = KeyGenParameterSpec.Builder(
+            KEY_ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setRandomizedEncryptionRequired(true)
+            .build()
+        generator.init(spec)
+        return generator.generateKey()
+    }
+
+    @JvmStatic
+    fun startScanner(): Boolean {
+        val act = activity ?: return false
+        if (act.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            return false
+        }
+        act.runOnUiThread { showScanner(act) }
+        return true
+    }
+
+    @JvmStatic
+    fun stopScanner() {
+        activity?.runOnUiThread { closeScanner() } ?: closeScanner()
+    }
+
+    private fun showScanner(act: Activity) {
+        if (scannerDialog?.isShowing == true) {
+            return
+        }
+        val root = FrameLayout(act).apply {
+            setBackgroundColor(Color.BLACK)
+        }
+        val surface = SurfaceView(act)
+        root.addView(
+            surface,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        val density = act.resources.displayMetrics.density
+        val hint = TextView(act).apply {
+            text = "Point at the helper's pairing QR code"
+            setTextColor(Color.WHITE)
+            textSize = 20f
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.argb(150, 0, 0, 0))
+            setPadding(0, (16 * density).toInt(), 0, (16 * density).toInt())
+        }
+        root.addView(
+            hint,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+            ),
+        )
+        val dialog = Dialog(act, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        dialog.setContentView(root)
+        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        dialog.setOnDismissListener {
+            closeScanner()
+        }
+        scannerDialog = dialog
+        surface.holder.addCallback(
+            object : SurfaceHolder.Callback {
+                override fun surfaceCreated(holder: SurfaceHolder) {
+                    openCamera(act, holder)
+                }
+
+                override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
+
+                override fun surfaceDestroyed(holder: SurfaceHolder) {
+                    releaseCamera()
+                }
+            },
+        )
+        dialog.show()
+    }
+
+    private fun openCamera(act: Activity, holder: SurfaceHolder) {
+        try {
+            val camera = Camera.open() ?: return
+            camera.setPreviewDisplay(holder)
+            val parameters = camera.parameters
+            val sizes = parameters.supportedPreviewSizes
+            val chosen = sizes
+                .filter { it.width * it.height <= 1280 * 720 }
+                .maxByOrNull { it.width * it.height }
+                ?: sizes.firstOrNull()
+            val previewWidth = chosen?.width ?: 640
+            val previewHeight = chosen?.height ?: 480
+            parameters.setPreviewSize(previewWidth, previewHeight)
+            camera.parameters = parameters
+            val info = Camera.CameraInfo()
+            try {
+                Camera.getCameraInfo(0, info)
+                camera.setDisplayOrientation(info.orientation)
+            } catch (_: Throwable) {
+            }
+            val bufferSize = previewWidth * previewHeight * 3 / 2
+            camera.addCallbackBuffer(ByteArray(bufferSize))
+            camera.setPreviewCallbackWithBuffer { data, cam ->
+                if (data != null) {
+                    var closed = false
+                    try {
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastFrameAt >= FRAME_INTERVAL_MS) {
+                            lastFrameAt = now
+                            val lumaSize = previewWidth * previewHeight
+                            val luma = ByteArray(lumaSize)
+                            System.arraycopy(data, 0, luma, 0, minOf(lumaSize, data.size))
+                            if (nativeQrFrame(luma, previewWidth, previewHeight)) {
+                                closed = true
+                                act.runOnUiThread { closeScanner() }
+                            }
+                        }
+                    } catch (_: Throwable) {
+                    }
+                    if (!closed) {
+                        try {
+                            cam.addCallbackBuffer(data)
+                        } catch (_: Throwable) {
+                        }
+                    }
+                }
+            }
+            scannerCamera = camera
+            camera.startPreview()
+        } catch (_: Throwable) {
+            releaseCamera()
+        }
+    }
+
+    private fun releaseCamera() {
+        val camera = scannerCamera
+        scannerCamera = null
+        if (camera != null) {
+            try {
+                camera.setPreviewCallbackWithBuffer(null)
+                camera.stopPreview()
+            } catch (_: Throwable) {
+            }
+            try {
+                camera.release()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun closeScanner() {
+        val dialog = scannerDialog
+        scannerDialog = null
+        releaseCamera()
+        if (dialog != null) {
+            try {
+                if (dialog.isShowing) {
+                    dialog.dismiss()
+                }
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun registerNetworkCallback(context: Context) {
+        if (networkRegistered) {
+            return
+        }
+        try {
+            val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return
+            manager.registerDefaultNetworkCallback(
+                object : ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: Network) {
+                        try {
+                            nativeNetworkChanged()
+                        } catch (_: Throwable) {
+                        }
+                    }
+                },
+            )
+            networkRegistered = true
+        } catch (_: Throwable) {
+        }
+    }
+
+    @JvmStatic
+    private external fun nativeQrFrame(data: ByteArray, width: Int, height: Int): Boolean
+
+    @JvmStatic
+    private external fun nativeNetworkChanged()
+}

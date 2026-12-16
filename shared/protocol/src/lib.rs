@@ -8,11 +8,11 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 pub use message::{
-    Action, CLIENT_HELLO_TOPICS, COMMAND_LIFETIME_MS, ClockEstimate, ClientMessage,
+    Action, CLIENT_HELLO_TOPICS, COMMAND_LIFETIME_MS, ClientMessage, ClockEstimate,
     DEADLINE_SLACK_MS, DecodeError, HelperInfo, Ident, IdentError, MAX_CLIENT_BYTES,
-    MAX_SERVER_BYTES, MIN_PROTOCOL_VERSION, Module, PROTOCOL_VERSION, Permissions,
-    RefusedReason, ServerMessage, Topic, TopicError, VersionError, decode_client, decode_clock,
-    decode_server, encode_client, encode_clock, encode_server, negotiate,
+    MAX_SERVER_BYTES, MIN_PROTOCOL_VERSION, Module, PROTOCOL_VERSION, Permissions, RefusedReason,
+    ServerMessage, Topic, TopicError, VersionError, decode_client, decode_clock, decode_server,
+    encode_client, encode_clock, encode_server, negotiate,
 };
 pub use pairing::{PairingCode, PairingError, PairingOffer, Proof};
 pub use secret::{Secret, SecretError};

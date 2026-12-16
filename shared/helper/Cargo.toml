@@ -23,6 +23,7 @@ tokio-rustls.workspace = true
 tokio-tungstenite.workspace = true
 tracing.workspace = true
 zeroize.workspace = true
+mdns-sd = { version = "0.23.0", default-features = false }
 rustix = { workspace = true, optional = true }
 hyper = { workspace = true, optional = true }
 hyper-util = { workspace = true, optional = true }

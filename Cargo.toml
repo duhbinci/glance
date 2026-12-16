@@ -2,6 +2,8 @@
 resolver = "3"
 members = [
     "shared/core",
+    "shared/weather",
+    "shared/calendar",
     "shared/protocol",
     "shared/helper",
     "shared/client",
@@ -16,6 +18,8 @@ license = "MIT"
 
 [workspace.dependencies]
 glance-core = { path = "shared/core" }
+glance-calendar = { path = "shared/calendar" }
+glance-weather = { path = "shared/weather" }
 glance-protocol = { path = "shared/protocol" }
 glance-helper-core = { path = "shared/helper" }
 glance-client = { path = "shared/client" }
@@ -47,7 +51,6 @@ http-body-util = "0.1.5"
 toml = "1.2.3"
 tracing-subscriber = { version = "0.3.20", default-features = false, features = ["fmt", "ansi"] }
 qrcode = { version = "0.14.1", default-features = false }
-libc = "0.2.191"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

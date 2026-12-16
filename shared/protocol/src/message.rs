@@ -40,7 +40,12 @@ pub enum VersionError {
 
 /// Negotiates the highest protocol version supported by both sides.
 pub fn negotiate(theirs_min: u16, theirs_max: u16) -> Result<u16, VersionError> {
-    negotiate_ranges(MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, theirs_min, theirs_max)
+    negotiate_ranges(
+        MIN_PROTOCOL_VERSION,
+        PROTOCOL_VERSION,
+        theirs_min,
+        theirs_max,
+    )
 }
 
 fn negotiate_ranges(
@@ -321,6 +326,7 @@ pub enum ServerMessage {
         /// Modules the helper offers.
         modules: Vec<Module>,
         /// Permissions for this phone.
+        #[serde(default)]
         permissions: Permissions,
     },
     /// Successful pairing with a new credential.
@@ -332,6 +338,7 @@ pub enum ServerMessage {
         /// Helper identity.
         helper: HelperInfo,
         /// Permissions granted to this phone.
+        #[serde(default)]
         permissions: Permissions,
     },
     /// One topic update with its age and lifetime.
@@ -421,8 +428,7 @@ pub fn decode_client(text: &str) -> Result<ClientMessage, DecodeError> {
     if text.len() > MAX_CLIENT_BYTES {
         return Err(DecodeError::TooLarge);
     }
-    let message: ClientMessage =
-        serde_json::from_str(text).map_err(|_| DecodeError::Malformed)?;
+    let message: ClientMessage = serde_json::from_str(text).map_err(|_| DecodeError::Malformed)?;
     validate_client(&message)?;
     Ok(message)
 }
@@ -432,8 +438,7 @@ pub fn decode_server(text: &str) -> Result<ServerMessage, DecodeError> {
     if text.len() > MAX_SERVER_BYTES {
         return Err(DecodeError::TooLarge);
     }
-    let message: ServerMessage =
-        serde_json::from_str(text).map_err(|_| DecodeError::Malformed)?;
+    let message: ServerMessage = serde_json::from_str(text).map_err(|_| DecodeError::Malformed)?;
     validate_server(&message)?;
     Ok(message)
 }
@@ -539,8 +544,8 @@ fn validate_label(label: &str) -> Result<(), DecodeError> {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+    use crate::encode_b64;
     use crate::pairing::PairingCode;
-    use crate::{decode_b64_32, encode_b64};
 
     fn secret() -> Secret {
         Secret::from_bytes([0u8; 32])
@@ -658,10 +663,7 @@ mod tests {
             "{\"type\":\"update\",\"topic\":\"system\",\"value\":{\"host\":\"helper.example\"},\"ageMs\":120,\"ttlMs\":10000}"
         );
 
-        let success = ServerMessage::Result {
-            id: 7,
-            error: None,
-        };
+        let success = ServerMessage::Result { id: 7, error: None };
         assert_eq!(
             encode_server(&success).unwrap(),
             "{\"type\":\"result\",\"id\":7}"
@@ -699,9 +701,7 @@ mod tests {
                 device_name: "Living room phone".to_string(),
                 proof: proof(),
             },
-            ClientMessage::Subscribe {
-                topics: Vec::new(),
-            },
+            ClientMessage::Subscribe { topics: Vec::new() },
             ClientMessage::Command {
                 id: u64::MAX,
                 module: Ident::parse("system").unwrap(),
@@ -770,8 +770,7 @@ mod tests {
             decode_client(extra).unwrap(),
             ClientMessage::Subscribe { topics } if topics.is_empty()
         ));
-        let permissions =
-            serde_json::from_str::<Permissions>("{\"view\":true}").unwrap();
+        let permissions = serde_json::from_str::<Permissions>("{\"view\":true}").unwrap();
         assert_eq!(
             permissions,
             Permissions {
@@ -801,10 +800,12 @@ mod tests {
     fn message_limits_at_and_past() {
         let topics_64: Vec<Topic> = (0..64).map(|i| topic(&format!("t{i}"))).collect();
         let topics_65: Vec<Topic> = (0..65).map(|i| topic(&format!("t{i}"))).collect();
-        assert!(encode_client(&ClientMessage::Subscribe {
-            topics: topics_64.clone()
-        })
-        .is_ok());
+        assert!(
+            encode_client(&ClientMessage::Subscribe {
+                topics: topics_64.clone()
+            })
+            .is_ok()
+        );
         assert_eq!(
             encode_client(&ClientMessage::Subscribe { topics: topics_65 }).unwrap_err(),
             DecodeError::TooManyTopics
@@ -812,13 +813,15 @@ mod tests {
 
         let name_64 = "a".repeat(64);
         let name_65 = "a".repeat(65);
-        assert!(encode_client(&ClientMessage::Pair {
-            min_protocol: 1,
-            max_protocol: 1,
-            device_name: name_64,
-            proof: proof(),
-        })
-        .is_ok());
+        assert!(
+            encode_client(&ClientMessage::Pair {
+                min_protocol: 1,
+                max_protocol: 1,
+                device_name: name_64,
+                proof: proof(),
+            })
+            .is_ok()
+        );
         assert_eq!(
             encode_client(&ClientMessage::Pair {
                 min_protocol: 1,
@@ -959,8 +962,14 @@ mod tests {
 
     #[test]
     fn clock_bytes_are_big_endian() {
-        assert_eq!(encode_clock(0x0102_0304_0506_0708), [1, 2, 3, 4, 5, 6, 7, 8]);
-        assert_eq!(decode_clock(&[1, 2, 3, 4, 5, 6, 7, 8]), Some(0x0102_0304_0506_0708));
+        assert_eq!(
+            encode_clock(0x0102_0304_0506_0708),
+            [1, 2, 3, 4, 5, 6, 7, 8]
+        );
+        assert_eq!(
+            decode_clock(&[1, 2, 3, 4, 5, 6, 7, 8]),
+            Some(0x0102_0304_0506_0708)
+        );
         assert_eq!(decode_clock(&[0; 7]), None);
         assert_eq!(decode_clock(&[0; 9]), None);
     }
@@ -1001,25 +1010,18 @@ mod tests {
         assert_eq!(negotiate(1, 1), Ok(1));
         assert_eq!(negotiate_range(1, 3, 2, 5), Ok(3));
         assert_eq!(negotiate_range(1, 3, 0, 1), Ok(1));
-        assert_eq!(
-            negotiate_range(2, 3, 1, 1),
-            Err(VersionError::PeerTooOld)
-        );
-        assert_eq!(
-            negotiate_range(1, 2, 3, 4),
-            Err(VersionError::PeerTooNew)
-        );
-        assert_eq!(
-            negotiate_range(1, 2, 3, 2),
-            Err(VersionError::InvalidRange)
-        );
-        assert_eq!(
-            negotiate_range(2, 1, 1, 2),
-            Err(VersionError::InvalidRange)
-        );
+        assert_eq!(negotiate_range(2, 3, 1, 1), Err(VersionError::PeerTooOld));
+        assert_eq!(negotiate_range(1, 2, 3, 4), Err(VersionError::PeerTooNew));
+        assert_eq!(negotiate_range(1, 2, 3, 2), Err(VersionError::InvalidRange));
+        assert_eq!(negotiate_range(2, 1, 1, 2), Err(VersionError::InvalidRange));
     }
 
-    fn negotiate_range(our_min: u16, our_max: u16, theirs_min: u16, theirs_max: u16) -> Result<u16, VersionError> {
+    fn negotiate_range(
+        our_min: u16,
+        our_max: u16,
+        theirs_min: u16,
+        theirs_max: u16,
+    ) -> Result<u16, VersionError> {
         negotiate_ranges(our_min, our_max, theirs_min, theirs_max)
     }
 

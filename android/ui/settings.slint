@@ -1,0 +1,425 @@
+// Settings and About page: app version, update checks, licence and About Slint notice.
+
+import { Tokens } from "tokens.slint";
+import { AboutSlint } from "std-widgets.slint";
+import { SettingsConfigPanel } from "config.slint";
+import { SettingsPlace } from "settings-types.slint";
+
+component SettingsButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: true;
+    in property <bool> primary: false;
+    callback clicked();
+
+    background: !root.active
+        ? #27303a
+        : (root.primary ? #c3262e : #2d3946);
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: root.active ? #ffffff22 : #ffffff12;
+
+    Text {
+        x: 6px;
+        width: parent.width - 12px;
+        height: parent.height;
+        text: root.label;
+        font-family: Tokens.font-sans;
+        font-size: 14px;
+        font-weight: 600;
+        color: root.active ? #eef2f8 : #7d8794;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+
+    TouchArea {
+        clicked => {
+            if (root.active) {
+                root.clicked();
+            }
+        }
+    }
+}
+
+export component SettingsPage inherits Rectangle {
+    in property <length> inset-left: 0px;
+    in property <length> inset-top: 0px;
+    in property <length> inset-right: 0px;
+    in property <length> inset-bottom: 0px;
+    in property <string> app-version: "0.1.0";
+    in property <string> licence-text: "Glance is free software under the MIT Licence.";
+    in property <string> slint-notice: "Glance uses Slint under the Slint Royalty-free Desktop, Mobile, and Web Applications Licence.";
+    in property <string> font-notice: "Fonts: Noto Sans, Noto Sans Mono and Mukta (SIL Open Font Licence 1.1).";
+    in property <string> update-status: "Not checked yet";
+    in property <string> update-detail: "Tap Check to look for a newer version.";
+    in property <bool> can-download: false;
+    in property <bool> can-install: false;
+    in property <bool> busy: false;
+    in property <bool> auto-check: true;
+    in property <bool> reset-confirm: false;
+    in property <string> storage-status: "";
+
+    // Config tab state (Home, weather, places, clock, theme, permissions summary).
+    in property <string> config-home-name: "Kathmandu";
+    in property <string> config-home-detail: "";
+    in property <string> config-location-mode: "fixed";
+    in property <string> config-location-status: "Not asked";
+    in property <string> config-permission-summary: "Permissions: not checked";
+    in property <string> config-weather-status: "No weather yet";
+    in property <string> config-location-message: "";
+    in property <string> config-search-status: "";
+    in property <bool> config-busy: false;
+    in property <bool> config-twelve-hour: true;
+    in property <bool> config-nepali-digits: true;
+    in property <string> config-theme: "Auto";
+    in property <[SettingsPlace]> config-places: [];
+    in property <[SettingsPlace]> config-results: [];
+    in-out property <bool> show-config: true;
+
+    callback config-toggle-clock();
+    callback config-toggle-nepali();
+    callback config-cycle-theme();
+    callback config-use-current();
+    callback config-use-fixed();
+    callback config-refresh-weather();
+    callback config-place-home(int);
+    callback config-place-up(int);
+    callback config-place-down(int);
+    callback config-place-delete(int);
+    callback config-search(string);
+    callback config-add-result(int);
+    callback config-open-permissions();
+
+    callback check-updates();
+    callback download-update();
+    callback install-update();
+    callback toggle-auto-check();
+    callback reset-requested();
+    callback calendar-accounts-requested();
+    callback close-requested();
+
+    background: #101418;
+
+    private property <color> ink: #eef2f8;
+    private property <color> soft: #aab4c0;
+    private property <color> accent: #ff5a62;
+    private property <length> gutter: Tokens.gutter(root.width);
+    private property <length> left-x: root.inset-left + root.gutter;
+    private property <length> right-x: root.inset-left + root.gutter + root.width * 0.44;
+    private property <length> right-w: root.width - root.right-x - root.inset-right - root.gutter;
+    private property <length> content-top: root.inset-top + 66px;
+
+    // Header.
+    Text {
+        x: root.left-x;
+        y: root.inset-top + 12px;
+        height: 40px;
+        text: "GLANCE SETTINGS";
+        font-family: Tokens.font-mono;
+        font-size: Tokens.text-key(root.height);
+        font-weight: 700;
+        letter-spacing: Tokens.cqh(root.height, 0.4);
+        color: root.ink;
+        vertical-alignment: center;
+    }
+
+    SettingsButton {
+        x: root.width - root.inset-right - root.gutter - 320px;
+        y: root.inset-top + 8px;
+        width: 96px;
+        height: 48px;
+        label: "Config";
+        primary: true;
+        clicked => { root.show-config = true; }
+    }
+    SettingsButton {
+        x: root.width - root.inset-right - root.gutter - 216px;
+        y: root.inset-top + 8px;
+        width: 104px;
+        height: 48px;
+        label: "Calendars";
+        clicked => { root.calendar-accounts-requested(); }
+    }
+    SettingsButton {
+        x: root.width - root.inset-right - root.gutter - 104px;
+        y: root.inset-top + 8px;
+        width: 104px;
+        height: 48px;
+        label: "Back";
+        clicked => { root.close-requested(); }
+    }
+
+    Rectangle {
+        x: root.left-x;
+        y: root.inset-top + 60px;
+        width: root.width - root.left-x - root.inset-right - root.gutter;
+        height: 1px;
+        background: #ffffff1f;
+    }
+
+    // About column.
+    Text {
+        x: root.left-x;
+        y: root.content-top;
+        height: 16px;
+        text: "ABOUT GLANCE";
+        font-family: Tokens.font-mono;
+        font-size: Tokens.text-label(root.height);
+        font-weight: 700;
+        letter-spacing: Tokens.cqh(root.height, 0.3);
+        color: root.soft;
+    }
+
+    Text {
+        x: root.left-x;
+        y: root.content-top + 18px;
+        width: root.right-x - root.left-x - 12px;
+        height: 24px;
+        text: "Glance " + root.app-version;
+        font-family: Tokens.font-sans;
+        font-size: Tokens.text-key(root.height);
+        font-weight: 600;
+        color: root.ink;
+        vertical-alignment: center;
+    }
+    Text {
+        x: root.left-x;
+        y: root.content-top + 44px;
+        width: root.right-x - root.left-x - 12px;
+        height: 20px;
+        text: root.licence-text;
+        font-family: Tokens.font-sans;
+        font-size: Tokens.text-small(root.height);
+        font-weight: 500;
+        color: root.soft;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+    Text {
+        x: root.left-x;
+        y: root.content-top + 70px;
+        height: 16px;
+        text: "ABOUT SLINT";
+        font-family: Tokens.font-mono;
+        font-size: Tokens.text-label(root.height);
+        font-weight: 700;
+        letter-spacing: Tokens.cqh(root.height, 0.3);
+        color: root.soft;
+    }
+
+    AboutSlint {
+        x: root.left-x;
+        y: root.content-top + 88px;
+        width: 256px;
+        height: 96px;
+    }
+
+    Text {
+        x: root.left-x;
+        y: root.content-top + 188px;
+        width: root.right-x - root.left-x - 12px;
+        height: 44px;
+        text: root.slint-notice;
+        font-family: Tokens.font-sans;
+        font-size: Tokens.text-note(root.height);
+        font-weight: 500;
+        color: root.soft;
+        wrap: word-wrap;
+        overflow: elide;
+    }
+    Text {
+        x: root.left-x;
+        y: root.content-top + 236px;
+        width: root.right-x - root.left-x - 12px;
+        height: 18px;
+        text: root.font-notice;
+        font-family: Tokens.font-sans;
+        font-size: Tokens.text-label(root.height);
+        font-weight: 500;
+        color: root.soft;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+
+    // Updates column.
+    Text {
+        x: root.right-x;
+        y: root.content-top;
+        height: 16px;
+        text: "UPDATES";
+        font-family: Tokens.font-mono;
+        font-size: Tokens.text-label(root.height);
+        font-weight: 700;
+        letter-spacing: Tokens.cqh(root.height, 0.3);
+        color: root.soft;
+    }
+
+    Text {
+        x: root.right-x;
+        y: root.content-top + 20px;
+        width: root.right-w;
+        height: 28px;
+        text: root.update-status;
+        font-family: Tokens.font-sans;
+        font-size: Tokens.text-callout(root.height);
+        font-weight: 600;
+        color: root.ink;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+    Text {
+        x: root.right-x;
+        y: root.content-top + 50px;
+        width: root.right-w;
+        height: 38px;
+        text: root.update-detail;
+        font-family: Tokens.font-sans;
+        font-size: Tokens.text-small(root.height);
+        font-weight: 500;
+        color: root.soft;
+        wrap: word-wrap;
+        overflow: elide;
+    }
+
+    SettingsButton {
+        x: root.right-x;
+        y: root.content-top + 94px;
+        width: 104px;
+        height: 48px;
+        label: "Check";
+        active: !root.busy;
+        primary: true;
+        clicked => { root.check-updates(); }
+    }
+    SettingsButton {
+        x: root.right-x + 112px;
+        y: root.content-top + 94px;
+        width: 126px;
+        height: 48px;
+        label: "Download";
+        active: root.can-download;
+        clicked => { root.download-update(); }
+    }
+    SettingsButton {
+        x: root.right-x + 246px;
+        y: root.content-top + 94px;
+        width: root.right-w - 246px;
+        height: 48px;
+        label: "Install";
+        active: root.can-install;
+        clicked => { root.install-update(); }
+    }
+
+    // Automatic update check toggle.
+    Rectangle {
+        x: root.right-x;
+        y: root.content-top + 152px;
+        width: root.right-w;
+        height: 44px;
+        border-radius: 8px;
+        background: #ffffff0d;
+        border-width: 1px;
+        border-color: #ffffff14;
+
+        Text {
+            x: 14px;
+            width: parent.width - 80px;
+            height: parent.height;
+            text: "Check for updates automatically";
+            font-family: Tokens.font-sans;
+            font-size: Tokens.text-small(root.height);
+            font-weight: 500;
+            color: root.ink;
+            vertical-alignment: center;
+            wrap: no-wrap;
+            overflow: clip;
+        }
+        Rectangle {
+            x: parent.width - 54px;
+            y: (parent.height - 26px) / 2;
+            width: 42px;
+            height: 26px;
+            border-radius: 13px;
+            background: root.auto-check ? root.accent : #3b4654;
+            Rectangle {
+                x: root.auto-check ? parent.width - self.width - 3px : 3px;
+                y: 3px;
+                width: 20px;
+                height: 20px;
+                border-radius: 10px;
+                background: #ffffff;
+                animate x { duration: 120ms; }
+            }
+        }
+        TouchArea {
+            clicked => { root.toggle-auto-check(); }
+        }
+    }
+
+    SettingsButton {
+        x: root.right-x;
+        y: root.content-top + 204px;
+        width: 180px;
+        height: 46px;
+        label: root.reset-confirm ? "Tap again to reset" : "Reset updates";
+        active: !root.busy;
+        clicked => { root.reset-requested(); }
+    }
+
+    Text {
+        x: root.right-x;
+        y: root.content-top + 256px;
+        width: root.right-w;
+        height: 28px;
+        text: root.storage-status;
+        font-family: Tokens.font-sans;
+        font-size: Tokens.text-note(root.height);
+        font-weight: 500;
+        color: root.soft;
+        wrap: word-wrap;
+        overflow: elide;
+    }
+
+    SettingsConfigPanel {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        visible: root.show-config;
+        inset-left: root.inset-left;
+        inset-top: root.inset-top;
+        inset-right: root.inset-right;
+        inset-bottom: root.inset-bottom;
+        home-name: root.config-home-name;
+        home-detail: root.config-home-detail;
+        location-mode: root.config-location-mode;
+        location-status: root.config-location-status;
+        location-granted: root.config-location-status == "Granted" ? "true" : "false";
+        permission-summary: root.config-permission-summary;
+        weather-status: root.config-weather-status;
+        location-message: root.config-location-message;
+        search-status: root.config-search-status;
+        busy: root.config-busy;
+        twelve-hour: root.config-twelve-hour;
+        nepali-digits: root.config-nepali-digits;
+        theme: root.config-theme;
+        places: root.config-places;
+        results: root.config-results;
+        close-requested => { root.close-requested(); }
+        toggle-clock => { root.config-toggle-clock(); }
+        toggle-nepali => { root.config-toggle-nepali(); }
+        cycle-theme => { root.config-cycle-theme(); }
+        use-current => { root.config-use-current(); }
+        use-fixed => { root.config-use-fixed(); }
+        refresh-weather => { root.config-refresh-weather(); }
+        place-home(index) => { root.config-place-home(index); }
+        place-up(index) => { root.config-place-up(index); }
+        place-down(index) => { root.config-place-down(index); }
+        place-delete(index) => { root.config-place-delete(index); }
+        search(query) => { root.config-search(query); }
+        add-result(index) => { root.config-add-result(index); }
+        open-permissions => { root.config-open-permissions(); }
+        open-about => { root.show-config = false; }
+    }
+}

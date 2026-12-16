@@ -51,6 +51,11 @@ fn run(options: Options) -> Result<(), RunError> {
 }
 
 fn run_live(options: &Options) -> Result<(), RunError> {
+    let mut options = options.clone();
+    if options.data_dir.is_none() {
+        options.data_dir = glance_android::storage::default_data_dir();
+    }
+    let options = &options;
     let ui = GlanceApp::new().map_err(RunError::Platform)?;
     ui.show().map_err(RunError::Platform)?;
     let window = ui.window();
@@ -59,10 +64,12 @@ fn run_live(options: &Options) -> Result<(), RunError> {
             scale_factor: snapshot::SNAPSHOT_SCALE_FACTOR,
         })
         .map_err(RunError::Platform)?;
-    window.set_size(PhysicalSize::new(
-        snapshot::SNAPSHOT_WIDTH,
-        snapshot::SNAPSHOT_HEIGHT,
-    ));
+    let (width, height) = if options.portrait {
+        (snapshot::PORTRAIT_WIDTH, snapshot::PORTRAIT_HEIGHT)
+    } else {
+        (snapshot::SNAPSHOT_WIDTH, snapshot::SNAPSHOT_HEIGHT)
+    };
+    window.set_size(PhysicalSize::new(width, height));
     let _runtime = runtime::attach(&ui, options).map_err(RunError::Runtime)?;
     slint::run_event_loop().map_err(RunError::Platform)?;
     Ok(())

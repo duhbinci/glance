@@ -2,8 +2,27 @@
 
 import { Tokens } from "tokens.slint";
 import { DialLabel } from "types.slint";
+import { FocusSessionRow } from "focus-types.slint";
+import { ClaudeAccountView, InsightRowData } from "work-types.slint";
 import { HomePage } from "home.slint";
 import { WorldPage } from "world.slint";
+import { FocusPage } from "focus.slint";
+import { ClaudePage } from "claude.slint";
+import { SessionsPage } from "sessions.slint";
+import { ShipPage } from "ship.slint";
+import { MusicPage } from "music.slint";
+import { SystemPage } from "system.slint";
+import { ShortcutItem, ShortcutsPage } from "shortcuts.slint";
+import { SettingsPage } from "settings.slint";
+import { CustomShape, CustomText, EditorPageRow, EditorWidgetRow } from "custom_types.slint";
+import { CustomPageScreen } from "custom.slint";
+import { AccountRowData, CalendarAccountsPage, CalendarRowData } from "calendar-accounts.slint";
+import { AgendaRow } from "calendar_types.slint";
+import { CalendarPage } from "calendar.slint";
+import { ServerPage } from "server.slint";
+import { PairingPage } from "pairing.slint";
+import { ServerContainerRow, ServerDiscoveredRow, ServerHelperRow } from "server_types.slint";
+export { ServerContainerRow, ServerDiscoveredRow, ServerHelperRow }
 
 export component GlanceApp inherits Window {
     title: "Glance";
@@ -16,11 +35,14 @@ export component GlanceApp inherits Window {
     in property <string> home-month-year: "DECEMBER २०२६";
     in property <string> home-np-day: "१";
     in property <string> home-np-month-year: "पुष २०८३";
-    in property <string> home-temp: "१८°";
-    in property <string> home-cond: "Haze";
-    in property <string> home-mood: "haze";
-    in property <string> home-detail: "H २१° · L ९°";
+    in property <string> home-temp: "–";
+    in property <string> home-cond: "No data";
+    in property <string> home-mood: "";
+    in property <string> home-detail: "";
     in property <string> home-phase: "day";
+    in property <string> home-next-title: "No upcoming meetings";
+    in property <string> home-next-line: "";
+    in property <bool> home-next-live: false;
 
     in property <string> world-hh: "05";
     in property <string> world-mm: "54";
@@ -29,49 +51,314 @@ export component GlanceApp inherits Window {
     in property <string> world-day: "16";
     in property <string> world-month: "DECEMBER";
     in property <string> world-city: "Home";
-    in property <string> world-temp: "18°";
-    in property <string> world-cond: "Haze";
-    in property <string> world-mood: "haze";
+    in property <string> world-temp: "–";
+    in property <string> world-cond: "No data";
+    in property <string> world-mood: "";
     in property <string> world-region: "Local time";
-    in property <string> world-sun: "Sunrise 06:00 AM · sunset 06:00 PM · 12 h";
+    in property <string> world-sun: "Sunrise – · sunset –";
     in property <string> world-hub-time: "05:54";
     in property <[DialLabel]> dial-labels: [];
     in property <float> dial-rotation: 0;
     in property <bool> home-selected: true;
     in property <string> world-phase: "day";
+    in property <string> world-scene: "generic";
+    in property <bool> world-stale: false;
+    in property <bool> world-missing: true;
+    in property <string> world-age: "";
+
+    in property <string> focus-time: "25:00";
+    in property <string> focus-hint: "Tap to start";
+    in property <string> focus-mode: "Focus";
+    in property <string> focus-round: "Round 1 of 4";
+    in property <string> focus-total: "0 sessions · 0 min today";
+    in property <string> focus-play: "Start";
+    in property <float> focus-progress: 1.0;
+    in property <[FocusSessionRow]> focus-sessions: [];
+    in property <string> focus-phase: "day";
+
+    in property <[ClaudeAccountView]> claude-accounts: [];
+    in property <string> claude-empty: "Open Claude Code on a computer to see its usage";
+    in property <string> sessions-working: "–";
+    in property <string> sessions-reviews: "–";
+    in property <[InsightRowData]> sessions-list: [];
+    in property <[InsightRowData]> sessions-github: [];
+    in property <string> sessions-list-empty: "No AI sessions running.";
+    in property <string> sessions-github-empty: "Nothing waiting on GitHub.";
+    in property <string> ship-merged-today: "–";
+    in property <string> ship-failed-runs: "–";
+    in property <[InsightRowData]> ship-shipped: [];
+    in property <[InsightRowData]> ship-failed: [];
+    in property <string> ship-shipped-empty: "Waiting for GitHub…";
+    in property <string> ship-failed-empty: "All green.";
+    in property <string> insights-phase: "day";
+
+    in property <string> music-source: "NOW PLAYING";
+    in property <string> music-title: "Nothing playing";
+    in property <string> music-artist: "";
+    in property <string> music-album: "";
+    in property <float> music-progress: 0;
+    in property <string> music-position: "";
+    in property <string> music-duration: "";
+    in property <bool> music-playing: false;
+    in property <bool> music-has-track: false;
+    in property <float> music-volume: 0;
+
+    in property <string> system-cpu-value: "23";
+    in property <string> system-cpu-unit: "%";
+    in property <string> system-cpu-sub: "Demo CPU · 48°C";
+    in property <string> system-gpu-value: "14";
+    in property <string> system-gpu-unit: "%";
+    in property <string> system-gpu-sub: "Demo graphics · 41°C";
+    in property <string> system-memory-value: "9.8";
+    in property <string> system-memory-unit: "GB";
+    in property <string> system-memory-sub: "of 32 GB";
+    in property <string> system-vram-value: "2.4";
+    in property <string> system-vram-unit: "GB";
+    in property <string> system-vram-sub: "of 8 GB";
+    in property <string> system-disk-value: "62";
+    in property <string> system-disk-unit: "%";
+    in property <string> system-disk-sub: "of 1.8 TB";
+    in property <string> system-download-value: "12.4";
+    in property <string> system-download-unit: "MB/s";
+    in property <string> system-download-sub: "";
+    in property <string> system-upload-value: "1.8";
+    in property <string> system-upload-unit: "MB/s";
+    in property <string> system-upload-sub: "";
+    in property <[ShortcutItem]> shortcut-items: [];
 
     in property <int> page-index: 0;
+    in-out property <float> page-position: 0.0;
+    in property <bool> page-dragging: false;
     in property <int> highlighted-dot: 0;
+
+    animate page-position {
+        duration: root.page-dragging ? 0ms : 260ms;
+        easing: cubic-bezier(0.23, 1, 0.32, 1);
+    }
     in property <length> extra-inset-left: 0px;
     in property <length> extra-inset-right: 0px;
 
+    // Settings, About and update check page.
+    in property <string> settings-app-version: "0.1.0";
+    in property <string> settings-licence-text: "Glance is free software under the MIT Licence.";
+    in property <string> settings-slint-notice: "Glance uses Slint under the Slint Royalty-free Desktop, Mobile, and Web Applications Licence.";
+    in property <string> settings-font-notice: "Fonts: Noto Sans, Noto Sans Mono and Mukta (SIL Open Font Licence 1.1).";
+    in property <string> settings-update-status: "Not checked yet";
+    in property <string> settings-update-detail: "Tap Check to look for a newer version.";
+    in property <bool> settings-can-download: false;
+    in property <bool> settings-can-install: false;
+    in property <bool> settings-busy: false;
+    in property <bool> settings-auto-check: true;
+    in property <bool> settings-reset-confirm: false;
+    in property <string> settings-storage-status: "";
+
+    // Custom pages screen and editor state.
+    in property <bool> custom-editing: false;
+    in property <bool> custom-has-pages: false;
+    in property <int> custom-page-count: 0;
+    in property <int> custom-page-index: 0;
+    in property <int> custom-widget-count: 0;
+    in property <bool> custom-has-widget: false;
+    in property <string> custom-page-name: "";
+    in property <string> custom-page-counter: "";
+    in property <string> custom-widget-kind: "text";
+    in property <string> custom-widget-type-label: "Type: text";
+    in property <string> custom-widget-label: "";
+    in property <string> custom-widget-text: "";
+    in property <string> custom-widget-value: "";
+    in property <string> custom-widget-unit: "";
+    in property <string> custom-widget-timezone: "";
+    in property <string> custom-widget-min: "";
+    in property <string> custom-widget-max: "";
+    in property <string> custom-widget-warn: "";
+    in property <string> custom-widget-x: "0";
+    in property <string> custom-widget-y: "0";
+    in property <string> custom-widget-w: "4";
+    in property <string> custom-widget-h: "3";
+    in property <string> custom-import-text: "";
+    in property <string> custom-status: "";
+    in property <[CustomShape]> custom-shapes: [];
+    in property <[CustomText]> custom-texts: [];
+    in property <[EditorPageRow]> custom-page-rows: [];
+    in property <[EditorWidgetRow]> custom-widget-rows: [];
+
+    in-out property <bool> calendar-accounts-open: false;
+    in property <[AccountRowData]> accounts: [];
+    in property <[CalendarRowData]> calendars: [];
+    in property <string> selected-account: "";
+    in property <string> status-message: "";
+    in property <string> calendar-phase: "day";
+    in property <bool> calendar-permission-needed: false;
+    in property <string> calendar-hero-kind: "none";
+    in property <string> calendar-hero-time: "";
+    in property <string> calendar-hero-ampm: "";
+    in property <string> calendar-hero-title: "";
+    in property <string> calendar-hero-detail: "";
+    in property <string> calendar-hero-location: "";
+    in property <string> calendar-hero-calendar: "";
+    in property <color> calendar-hero-color: #c3262e;
+    in property <[AgendaRow]> calendar-agenda: [];
+    in property <int> calendar-agenda-total: 0;
+    in property <int> calendar-agenda-more: 0;
+    in property <string> empty-hint: "Add Microsoft, iCloud/CalDAV or an ICS link.";
+    in property <bool> busy: false;
+    in property <bool> sign-in-pending: false;
+    in property <string> sign-in-url: "";
+    in property <string> microsoft-client-id: "";
+    in-out property <string> add-mode: "microsoft";
+    in-out property <string> add-label;
+    in-out property <string> add-tenant: "common";
+    in-out property <string> add-server: "https://caldav.icloud.com/";
+    in-out property <string> add-username;
+    in-out property <string> add-password;
+    in-out property <string> add-url;
+    in-out property <string> redirect-url;
+    in-out property <string> client-id-input: "";
+
+    in-out property <bool> server-open: false;
+    in-out property <bool> pairing-open: false;
+    in property <string> server-helper-name: "No helper";
+    in property <string> server-host: "No helper paired";
+    in property <string> server-picker: "No servers";
+    in property <string> server-status: "Standalone";
+    in property <bool> server-live: false;
+    in property <string> server-download: "–";
+    in property <string> server-upload: "–";
+    in property <string> server-cpu: "–";
+    in property <float> server-cpu-bar: 0;
+    in property <string> server-memory: "–";
+    in property <float> server-memory-bar: 0;
+    in property <string> server-disk: "–";
+    in property <float> server-disk-bar: 0;
+    in property <string> server-temperature: "–";
+    in property <float> server-temperature-bar: 0;
+    in property <string> server-system-placeholder: "Pair a helper to see server figures";
+    in property <string> server-containers-summary: "–";
+    in property <string> server-docker-placeholder: "Docker status needs a paired helper";
+    in property <[ServerContainerRow]> server-container-rows: [];
+    in property <string> server-footer: "Up –  ·  Containers –  ·  Load –";
+    in property <bool> server-has-helper: false;
+    in property <bool> server-can-cycle: false;
+    in property <int> server-helper-count: 0;
+    in property <string> pairing-status: "No helpers paired";
+    in property <bool> pairing-busy: false;
+    in property <[ServerHelperRow]> pairing-helpers: [];
+    in property <[ServerDiscoveredRow]> pairing-discovered: [];
+    in property <bool> permission-view: false;
+    in property <bool> permission-media: false;
+    in property <bool> permission-actions: false;
+    in property <string> home-alert: "";
+    in property <bool> home-alert-active: false;
+    callback scan-qr();
+    callback pair-typed(string, string);
+    callback reconnect-helper(string);
+    callback forget-helper(string);
+    callback server-picker-prev();
+    callback server-picker-next();
+
+    callback close-requested();
+    callback select-account(string);
+    callback remove-account(string);
+    callback begin-sign-in(string);
+    callback complete-sign-in(string);
+    callback add-microsoft(string, string);
+    callback add-caldav(string, string, string, string);
+    callback add-ics(string, string);
+    callback save-microsoft-client-id(string);
+    callback toggle-hidden(string, string);
+    callback toggle-home(string, string);
+    callback sync-now();
+    callback set-add-mode(string);
+    callback dismiss-status();
+    callback calendar-request-permission();
+    callback add-phone-account(string);
+    callback cycle-color(string, string);
     callback pointer-down(length, length);
     callback pointer-move(length, length);
     callback pointer-up(length, length);
     callback pointer-cancel();
+    callback custom-action(string, int, string);
+    callback custom-field(string, string);
+    callback custom-editing-changed(bool);
+    callback viewport-changed();
+    callback open-app-drawer();
+    callback launch-app(string, string);
+    callback music-prev();
+    callback music-play();
+    callback music-next();
+    callback music-volume-down();
+    callback music-volume-up();
+    callback shortcut-action(string);
+    callback settings-check-updates();
+    callback settings-download-update();
+    callback settings-install-update();
+    callback settings-toggle-auto-check();
+    callback settings-reset-requested();
+    callback settings-close();
 
     private property <length> safe-l: root.safe-area-insets.left + root.extra-inset-left;
     private property <length> safe-r: root.safe-area-insets.right + root.extra-inset-right;
     private property <length> safe-t: root.safe-area-insets.top;
     private property <length> safe-b: root.safe-area-insets.bottom;
 
-    private property <length> dial-size: Tokens.dial-size(root.height);
-    out property <length> layout-dial-cx: root.width - root.safe-r - Tokens.gutter(root.width)
-        - root.dial-size / 2;
-    out property <length> layout-dial-cy: root.safe-t + Tokens.dial-top(root.height)
+    private property <length> dial-size: Tokens.page-dial-size(root.width, root.height);
+    out property <length> layout-dial-cx: Tokens.page-dial-x(root.width, root.height, root.safe-r)
+        + root.dial-size / 2;
+    out property <length> layout-dial-cy: Tokens.page-dial-y(root.width, root.height, root.safe-t)
         + root.dial-size / 2;
     out property <length> layout-dial-hit: root.dial-size / 2;
-    out property <length> layout-swipe-decide: Tokens.swipe-decide(root.height);
-    out property <length> layout-swipe-commit: Tokens.swipe-commit(root.width);
-    out property <length> layout-drag-threshold: Tokens.dial-drag-threshold(root.height);
+    out property <length> layout-swipe-decide: Tokens.swipe-decide(root.width, root.height);
+    out property <length> layout-swipe-commit: Tokens.swipe-commit(root.width, root.height);
+    out property <length> layout-drag-threshold: Tokens.dial-drag-threshold(root.width, root.height);
     out property <length> layout-swipe-up-start: root.height * 0.75;
+    out property <length> layout-page-width: root.width;
+    out property <length> layout-page-height: root.height;
+    out property <length> layout-safe-left: root.safe-l;
+    out property <length> layout-safe-top: root.safe-t;
+    out property <length> layout-safe-right: root.safe-r;
+    out property <length> layout-safe-bottom: root.safe-b;
 
-    HomePage {
+    changed width => { root.viewport-changed(); }
+    changed height => { root.viewport-changed(); }
+
+    out property <length> layout-focus-ring-cx: focus-page.hit-ring-cx;
+    out property <length> layout-focus-ring-cy: focus-page.hit-ring-cy;
+    out property <length> layout-focus-ring-radius: focus-page.hit-ring-radius;
+    out property <length> layout-focus-reset-cx: focus-page.hit-reset-cx;
+    out property <length> layout-focus-reset-cy: focus-page.hit-reset-cy;
+    out property <length> layout-focus-reset-radius: focus-page.hit-reset-radius;
+    out property <length> layout-focus-play-cx: focus-page.hit-play-cx;
+    out property <length> layout-focus-play-cy: focus-page.hit-play-cy;
+    out property <length> layout-focus-play-radius: focus-page.hit-play-radius;
+    out property <length> layout-focus-skip-cx: focus-page.hit-skip-cx;
+    out property <length> layout-focus-skip-cy: focus-page.hit-skip-cy;
+    out property <length> layout-focus-skip-radius: focus-page.hit-skip-radius;
+
+    TouchArea {
         x: 0;
         y: 0;
         width: 100%;
         height: 100%;
-        visible: root.page-index == 0;
+        visible: root.page-index != 11;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                root.pointer-down(self.mouse-x, self.mouse-y);
+            } else if (event.kind == PointerEventKind.move) {
+                root.pointer-move(self.mouse-x, self.mouse-y);
+            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                root.pointer-up(self.mouse-x, self.mouse-y);
+            } else if (event.kind == PointerEventKind.cancel) {
+                root.pointer-cancel();
+            }
+        }
+    }
+
+    HomePage {
+        x: (0.0 - root.page-position) * root.width;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        visible: root.page-position > -1.0 && root.page-position < 1.0;
         inset-left: root.safe-l;
         inset-top: root.safe-t;
         inset-right: root.safe-r;
@@ -91,11 +378,11 @@ export component GlanceApp inherits Window {
     }
 
     WorldPage {
-        x: 0;
+        x: (1.0 - root.page-position) * root.width;
         y: 0;
         width: 100%;
         height: 100%;
-        visible: root.page-index == 1;
+        visible: root.page-position > 0.0 && root.page-position < 2.0;
         inset-left: root.safe-l;
         inset-top: root.safe-t;
         inset-right: root.safe-r;
@@ -117,23 +404,403 @@ export component GlanceApp inherits Window {
         dial-rotation: root.dial-rotation;
         home-selected: root.home-selected;
         phase: root.world-phase;
+        scene: root.world-scene;
+        world-stale: root.world-stale;
+        world-missing: root.world-missing;
+        world-age: root.world-age;
     }
 
-    TouchArea {
+    focus-page := FocusPage {
+        x: (2.0 - root.page-position) * root.width;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        visible: root.page-position > 1.0 && root.page-position < 3.0;
+        inset-left: root.safe-l;
+        inset-top: root.safe-t;
+        inset-right: root.safe-r;
+        inset-bottom: root.safe-b;
+        focus-time: root.focus-time;
+        focus-hint: root.focus-hint;
+        focus-mode: root.focus-mode;
+        focus-round: root.focus-round;
+        focus-total: root.focus-total;
+        focus-play: root.focus-play;
+        focus-progress: root.focus-progress;
+        focus-sessions: root.focus-sessions;
+        phase: root.focus-phase;
+    }
+
+    ClaudePage {
+        x: (3.0 - root.page-position) * root.width;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        visible: root.page-position > 2.0 && root.page-position < 4.0;
+        inset-left: root.safe-l;
+        inset-top: root.safe-t;
+        inset-right: root.safe-r;
+        inset-bottom: root.safe-b;
+        accounts: root.claude-accounts;
+        empty-text: root.claude-empty;
+        phase: root.insights-phase;
+    }
+
+    SessionsPage {
+        x: (4.0 - root.page-position) * root.width;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        visible: root.page-position > 3.0 && root.page-position < 5.0;
+        inset-left: root.safe-l;
+        inset-top: root.safe-t;
+        inset-right: root.safe-r;
+        inset-bottom: root.safe-b;
+        ai-working: root.sessions-working;
+        reviews: root.sessions-reviews;
+        sessions: root.sessions-list;
+        github: root.sessions-github;
+        sessions-empty: root.sessions-list-empty;
+        github-empty: root.sessions-github-empty;
+        phase: root.insights-phase;
+    }
+
+    ShipPage {
+        x: (5.0 - root.page-position) * root.width;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        visible: root.page-position > 4.0 && root.page-position < 6.0;
+        inset-left: root.safe-l;
+        inset-top: root.safe-t;
+        inset-right: root.safe-r;
+        inset-bottom: root.safe-b;
+        merged-today: root.ship-merged-today;
+        failed-runs: root.ship-failed-runs;
+        shipped: root.ship-shipped;
+        failed: root.ship-failed;
+        shipped-empty: root.ship-shipped-empty;
+        failed-empty: root.ship-failed-empty;
+        phase: root.insights-phase;
+    }
+
+    MusicPage {
+        x: (6.0 - root.page-position) * root.width;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        visible: root.page-position > 5.0 && root.page-position < 7.0;
+        inset-left: root.safe-l;
+        inset-top: root.safe-t;
+        inset-right: root.safe-r;
+        inset-bottom: root.safe-b;
+        music-source: root.music-source;
+        music-title: root.music-title;
+        music-artist: root.music-artist;
+        music-album: root.music-album;
+        music-progress: root.music-progress;
+        music-position: root.music-position;
+        music-duration: root.music-duration;
+        music-playing: root.music-playing;
+        music-has-track: root.music-has-track;
+        music-volume: root.music-volume;
+        music-prev => { root.music-prev(); }
+        music-play => { root.music-play(); }
+        music-next => { root.music-next(); }
+        music-volume-down => { root.music-volume-down(); }
+        music-volume-up => { root.music-volume-up(); }
+    }
+
+    SystemPage {
+        x: (7.0 - root.page-position) * root.width;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        visible: root.page-position > 6.0 && root.page-position < 8.0;
+        inset-left: root.safe-l;
+        inset-top: root.safe-t;
+        inset-right: root.safe-r;
+        inset-bottom: root.safe-b;
+        phase: root.home-phase;
+        cpu-value: root.system-cpu-value;
+        cpu-unit: root.system-cpu-unit;
+        cpu-sub: root.system-cpu-sub;
+        gpu-value: root.system-gpu-value;
+        gpu-unit: root.system-gpu-unit;
+        gpu-sub: root.system-gpu-sub;
+        memory-value: root.system-memory-value;
+        memory-unit: root.system-memory-unit;
+        memory-sub: root.system-memory-sub;
+        vram-value: root.system-vram-value;
+        vram-unit: root.system-vram-unit;
+        vram-sub: root.system-vram-sub;
+        disk-value: root.system-disk-value;
+        disk-unit: root.system-disk-unit;
+        disk-sub: root.system-disk-sub;
+        download-value: root.system-download-value;
+        download-unit: root.system-download-unit;
+        download-sub: root.system-download-sub;
+        upload-value: root.system-upload-value;
+        upload-unit: root.system-upload-unit;
+        upload-sub: root.system-upload-sub;
+    }
+
+    ShortcutsPage {
+        x: (8.0 - root.page-position) * root.width;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        visible: root.page-position > 7.0 && root.page-position < 9.0;
+        inset-left: root.safe-l;
+        inset-top: root.safe-t;
+        inset-right: root.safe-r;
+        inset-bottom: root.safe-b;
+        phase: root.home-phase;
+        items: root.shortcut-items;
+        action(id) => { root.shortcut-action(id); }
+        open-apps => { root.open-app-drawer(); }
+        pointer-down(x, y) => { root.pointer-down(x, y); }
+        pointer-move(x, y) => { root.pointer-move(x, y); }
+        pointer-up(x, y) => { root.pointer-up(x, y); }
+        pointer-cancel => { root.pointer-cancel(); }
+    }
+
+    SettingsPage {
+        x: (9.0 - root.page-position) * root.width;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        visible: root.page-position > 8.0 && root.page-position < 10.0;
+        inset-left: root.safe-l;
+        inset-top: root.safe-t;
+        inset-right: root.safe-r;
+        inset-bottom: root.safe-b;
+        app-version: root.settings-app-version;
+        licence-text: root.settings-licence-text;
+        slint-notice: root.settings-slint-notice;
+        font-notice: root.settings-font-notice;
+        update-status: root.settings-update-status;
+        update-detail: root.settings-update-detail;
+        can-download: root.settings-can-download;
+        can-install: root.settings-can-install;
+        busy: root.settings-busy;
+        auto-check: root.settings-auto-check;
+        reset-confirm: root.settings-reset-confirm;
+        storage-status: root.settings-storage-status;
+        check-updates => { root.settings-check-updates(); }
+        download-update => { root.settings-download-update(); }
+        install-update => { root.settings-install-update(); }
+        toggle-auto-check => { root.settings-toggle-auto-check(); }
+        reset-requested => { root.settings-reset-requested(); }
+        calendar-accounts-requested => { root.calendar-accounts-open = true; }
+        close-requested => { root.settings-close(); }
+    }
+
+    CalendarPage {
+        x: (10.0 - root.page-position) * root.width;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        visible: root.page-position > 9.0 && root.page-position < 11.0;
+        inset-left: root.safe-l;
+        inset-top: root.safe-t;
+        inset-right: root.safe-r;
+        inset-bottom: root.safe-b;
+        phase: root.calendar-phase;
+        permission-needed: root.calendar-permission-needed;
+        hero-kind: root.calendar-hero-kind;
+        hero-time: root.calendar-hero-time;
+        hero-ampm: root.calendar-hero-ampm;
+        hero-title: root.calendar-hero-title;
+        hero-detail: root.calendar-hero-detail;
+        hero-location: root.calendar-hero-location;
+        hero-calendar: root.calendar-hero-calendar;
+        hero-color: root.calendar-hero-color;
+        agenda: root.calendar-agenda;
+        agenda-total: root.calendar-agenda-total;
+        agenda-more: root.calendar-agenda-more;
+        open-accounts => { root.calendar-accounts-open = true; }
+        request-permission => { root.calendar-request-permission(); }
+        pointer-down(x, y) => { root.pointer-down(x, y); }
+        pointer-move(x, y) => { root.pointer-move(x, y); }
+        pointer-up(x, y) => { root.pointer-up(x, y); }
+        pointer-cancel => { root.pointer-cancel(); }
+    }
+
+    CalendarAccountsPage {
+        visible: root.calendar-accounts-open;
         x: 0;
         y: 0;
         width: 100%;
         height: 100%;
-        pointer-event(event) => {
-            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
-                root.pointer-down(self.mouse-x, self.mouse-y);
-            } else if (event.kind == PointerEventKind.move) {
-                root.pointer-move(self.mouse-x, self.mouse-y);
-            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
-                root.pointer-up(self.mouse-x, self.mouse-y);
-            } else if (event.kind == PointerEventKind.cancel) {
-                root.pointer-cancel();
-            }
+        inset-left: root.safe-l;
+        inset-top: root.safe-t;
+        inset-right: root.safe-r;
+        inset-bottom: root.safe-b;
+        accounts: root.accounts;
+        calendars: root.calendars;
+        selected-account: root.selected-account;
+        status-message: root.status-message;
+        empty-hint: root.empty-hint;
+        busy: root.busy;
+        sign-in-pending: root.sign-in-pending;
+        sign-in-url: root.sign-in-url;
+        microsoft-client-id: root.microsoft-client-id;
+        add-mode <=> root.add-mode;
+        add-label <=> root.add-label;
+        add-tenant <=> root.add-tenant;
+        add-server <=> root.add-server;
+        add-username <=> root.add-username;
+        add-password <=> root.add-password;
+        add-url <=> root.add-url;
+        redirect-url <=> root.redirect-url;
+        client-id-input <=> root.client-id-input;
+        close-requested => { root.close-requested(); }
+        select-account(id) => { root.select-account(id); }
+        remove-account(id) => { root.remove-account(id); }
+        begin-sign-in(id) => { root.begin-sign-in(id); }
+        complete-sign-in(url) => { root.complete-sign-in(url); }
+        add-microsoft(label, tenant) => { root.add-microsoft(label, tenant); }
+        add-caldav(label, server, user, password) => { root.add-caldav(label, server, user, password); }
+        add-ics(label, url) => { root.add-ics(label, url); }
+        save-microsoft-client-id(client-id) => { root.save-microsoft-client-id(client-id); }
+        toggle-hidden(account-id, calendar-id) => { root.toggle-hidden(account-id, calendar-id); }
+        toggle-home(account-id, calendar-id) => { root.toggle-home(account-id, calendar-id); }
+        cycle-color(account-id, calendar-id) => { root.cycle-color(account-id, calendar-id); }
+        add-phone-account(kind) => { root.add-phone-account(kind); }
+        sync-now => { root.sync-now(); }
+        set-add-mode(mode) => { root.set-add-mode(mode); }
+        dismiss-status => { root.dismiss-status(); }
+    }
+
+    ServerPage {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        visible: root.server-open && !root.pairing-open;
+        inset-left: root.safe-l;
+        inset-top: root.safe-t;
+        inset-right: root.safe-r;
+        inset-bottom: root.safe-b;
+        phase: root.home-phase;
+        helper-name: root.server-helper-name;
+        host: root.server-host;
+        picker: root.server-picker;
+        status: root.server-status;
+        live: root.server-live;
+        download: root.server-download;
+        upload: root.server-upload;
+        cpu: root.server-cpu;
+        cpu-bar: root.server-cpu-bar;
+        memory: root.server-memory;
+        memory-bar: root.server-memory-bar;
+        disk: root.server-disk;
+        disk-bar: root.server-disk-bar;
+        temperature: root.server-temperature;
+        temperature-bar: root.server-temperature-bar;
+        system-placeholder: root.server-system-placeholder;
+        containers-summary: root.server-containers-summary;
+        docker-placeholder: root.server-docker-placeholder;
+        container-rows: root.server-container-rows;
+        footer: root.server-footer;
+        has-helper: root.server-has-helper;
+        can-cycle: root.server-can-cycle;
+        helper-count: root.server-helper-count;
+        picker-prev => { root.server-picker-prev(); }
+        picker-next => { root.server-picker-next(); }
+        open-pairing => { root.pairing-open = true; }
+    }
+
+    Rectangle {
+        x: parent.width - root.safe-r - 56px;
+        y: root.safe-t + 6px;
+        width: 48px;
+        height: 48px;
+        visible: root.server-open && !root.pairing-open;
+        background: #00000040;
+        border-radius: 24px;
+        Text {
+            text: "✕";
+            color: #ffffff;
+            font-size: 20px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        TouchArea { clicked => { root.server-open = false; } }
+    }
+
+    PairingPage {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        visible: root.pairing-open;
+        inset-left: root.safe-l;
+        inset-top: root.safe-t;
+        inset-right: root.safe-r;
+        inset-bottom: root.safe-b;
+        status-text: root.pairing-status;
+        busy: root.pairing-busy;
+        helpers: root.pairing-helpers;
+        discovered: root.pairing-discovered;
+        permission-view: root.permission-view;
+        permission-media: root.permission-media;
+        permission-actions: root.permission-actions;
+        scan-qr => { root.scan-qr(); }
+        pair-typed(address, code) => { root.pair-typed(address, code); }
+        reconnect-helper(id) => { root.reconnect-helper(id); }
+        forget-helper(id) => { root.forget-helper(id); }
+        open-server => { root.pairing-open = false; }
+    }
+
+    CustomPageScreen {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        visible: root.page-index == 11;
+        inset-left: root.safe-l;
+        inset-top: root.safe-t;
+        inset-right: root.safe-r;
+        inset-bottom: root.safe-b;
+        phase: root.home-phase;
+        shapes: root.custom-shapes;
+        texts: root.custom-texts;
+        editing: root.custom-editing;
+        has-pages: root.custom-has-pages;
+        page-count: root.custom-page-count;
+        page-index: root.custom-page-index;
+        widget-count: root.custom-widget-count;
+        has-widget: root.custom-has-widget;
+        page-name: root.custom-page-name;
+        page-counter: root.custom-page-counter;
+        widget-kind: root.custom-widget-kind;
+        widget-type-label: root.custom-widget-type-label;
+        widget-label: root.custom-widget-label;
+        widget-text: root.custom-widget-text;
+        widget-value: root.custom-widget-value;
+        widget-unit: root.custom-widget-unit;
+        widget-timezone: root.custom-widget-timezone;
+        widget-min: root.custom-widget-min;
+        widget-max: root.custom-widget-max;
+        widget-warn: root.custom-widget-warn;
+        widget-x: root.custom-widget-x;
+        widget-y: root.custom-widget-y;
+        widget-w: root.custom-widget-w;
+        widget-h: root.custom-widget-h;
+        import-text: root.custom-import-text;
+        status: root.custom-status;
+        page-rows: root.custom-page-rows;
+        widget-rows: root.custom-widget-rows;
+        action(action-name, action-index, action-value) => {
+            root.custom-action(action-name, action-index, action-value);
+        }
+        field(field-name, field-value) => {
+            root.custom-field(field-name, field-value);
+        }
+        editing-changed(editing) => {
+            root.custom-editing-changed(editing);
         }
     }
 }

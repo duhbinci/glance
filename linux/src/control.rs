@@ -116,27 +116,25 @@ async fn handle_client(mut stream: UnixStream, state: Arc<RunState>) -> Result<(
         ControlRequest::Pair { permissions } => {
             handle_pair(stream, state, permissions).await;
         }
-        ControlRequest::Devices => {
-            match state.helper.devices() {
-                Ok(devices) => {
-                    let list: Vec<serde_json::Value> = devices
-                        .into_iter()
-                        .map(|phone| {
-                            json!({
-                                "id": phone.id,
-                                "name": phone.name,
-                                "permissions": phone.permissions,
-                                "pairedAt": phone.paired_at,
-                                "lastSeen": phone.last_seen,
-                            })
+        ControlRequest::Devices => match state.helper.devices() {
+            Ok(devices) => {
+                let list: Vec<serde_json::Value> = devices
+                    .into_iter()
+                    .map(|phone| {
+                        json!({
+                            "id": phone.id,
+                            "name": phone.name,
+                            "permissions": phone.permissions,
+                            "pairedAt": phone.paired_at,
+                            "lastSeen": phone.last_seen,
                         })
-                        .collect();
-                    let response = json!({"ok": true, "devices": list}).to_string();
-                    let _ = write_line(&mut stream, &response).await;
-                }
-                Err(_) => send_error(&mut stream, "could not read devices").await,
+                    })
+                    .collect();
+                let response = json!({"ok": true, "devices": list}).to_string();
+                let _ = write_line(&mut stream, &response).await;
             }
-        }
+            Err(_) => send_error(&mut stream, "could not read devices").await,
+        },
         ControlRequest::Revoke { id } => match state.helper.revoke(&id).await {
             Ok(true) => {
                 let response = json!({"ok": true, "id": id}).to_string();
@@ -181,11 +179,7 @@ async fn handle_client(mut stream: UnixStream, state: Arc<RunState>) -> Result<(
     Ok(())
 }
 
-async fn handle_pair(
-    mut stream: UnixStream,
-    state: Arc<RunState>,
-    permissions: Permissions,
-) {
+async fn handle_pair(mut stream: UnixStream, state: Arc<RunState>, permissions: Permissions) {
     if state.advertise.is_empty() {
         send_error(
             &mut stream,
@@ -263,10 +257,11 @@ enum ControlReadError {
 }
 
 async fn read_request_line(stream: &mut UnixStream) -> Result<Option<String>, ControlReadError> {
+    let deadline = tokio::time::Instant::now() + IO_LIMIT;
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 256];
     loop {
-        let read = match tokio::time::timeout(IO_LIMIT, stream.read(&mut chunk)).await {
+        let read = match tokio::time::timeout_at(deadline, stream.read(&mut chunk)).await {
             Ok(Ok(read)) => read,
             Ok(Err(_)) => return Err(ControlReadError::Io),
             Err(_) => return Err(ControlReadError::Io),

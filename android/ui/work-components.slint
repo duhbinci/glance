@@ -1,0 +1,258 @@
+// Shared drawing pieces for the Claude, Sessions and Ship pages.
+
+import { Tokens } from "tokens.slint";
+import { Marquee } from "components.slint";
+import { InsightRowData } from "work-types.slint";
+
+export global WorkPalette {
+    // Phase-aware colours that are not in the base Tokens global.
+    public pure function track(phase: string) -> color {
+        phase == "night" ? #eef2f82e
+        : phase == "dusk" ? #1a14102e
+        : phase == "dawn" ? #1a14302e
+        : #1414142e
+    }
+
+    public pure function ok(phase: string) -> color {
+        phase == "night" ? #4cc46c : #1e7a3a
+    }
+
+    public pure function warn(phase: string) -> color {
+        phase == "night" ? #f2c230 : #f2c230
+    }
+
+    // Total height of up to four rows with gaps between them.
+    public pure function stack-height(count: int, row: length, gap: length) -> length {
+        count <= 0 ? 0px
+            : count == 1 ? row
+            : count == 2 ? row * 2 + gap
+            : count == 3 ? row * 3 + gap * 2
+            : row * 4 + gap * 3
+    }
+}
+
+export component StatusDot inherits Rectangle {
+    in property <string> kind: "none";
+    in property <string> phase: "day";
+    in property <length> dot-size: 8px;
+
+    width: root.dot-size;
+    height: root.dot-size;
+    border-radius: self.width / 2;
+    opacity: root.kind == "none" ? 0 : 1;
+    background: root.kind == "busy" || root.kind == "ok" || root.kind == "success"
+        ? WorkPalette.ok(root.phase)
+        : root.kind == "waiting" || root.kind == "fail" || root.kind == "failure"
+            || root.kind == "timed_out" || root.kind == "cancelled"
+            || root.kind == "startup_failure"
+            ? Tokens.red-for(root.phase)
+            : root.kind == "run" || root.kind == "running"
+                ? WorkPalette.warn(root.phase)
+                : Tokens.soft-for(root.phase);
+}
+
+// One list row: status dot, single-line title and indented note line.
+export component InsightRow inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <string> dot: "none";
+    in property <string> phase: "day";
+    in property <length> title-size: Tokens.cqh(360px, 5.0);
+    in property <length> sub-size: Tokens.cqh(360px, 3.6);
+    in property <length> dot-size: Tokens.cqh(360px, 1.8);
+    in property <length> dot-gap: Tokens.cqw(800px, 0.9);
+
+    private property <length> title-line: root.title-size * 1.25;
+    private property <length> sub-line: root.sub-size * 1.3;
+    private property <length> text-x: root.dot-size + root.dot-gap;
+
+    background: transparent;
+    height: root.title-line + root.sub-line;
+
+    StatusDot {
+        x: 0;
+        y: (root.title-line - root.dot-size) / 2;
+        dot-size: root.dot-size;
+        kind: root.dot;
+        phase: root.phase;
+    }
+
+    Marquee {
+        x: root.text-x;
+        y: 0;
+        width: max(0px, root.width - root.text-x);
+        height: root.title-line;
+        text: root.title;
+        font-size: root.title-size;
+        font-weight: 600;
+        font-family: Tokens.font-sans;
+        text-color: Tokens.ink-for(root.phase);
+        active: true;
+    }
+
+    Marquee {
+        x: root.text-x;
+        y: root.title-line;
+        width: max(0px, root.width - root.text-x);
+        height: root.sub-line;
+        text: root.subtitle;
+        font-size: root.sub-size;
+        font-weight: 500;
+        font-family: Tokens.font-sans;
+        text-color: Tokens.ink-for(root.phase);
+        active: true;
+    }
+}
+
+// Large tally number with an uppercase mono label under it.
+export component TallyBlock inherits Rectangle {
+    in property <string> value: "–";
+    in property <string> label: "";
+    in property <string> phase: "day";
+    in property <length> base: 800px;
+    in property <length> num-size: Tokens.cqh(800px, 22.2);
+    in property <length> label-size: Tokens.text-label(800px);
+
+    private property <length> num-line: root.num-size * 1.05;
+    private property <length> label-line: root.label-size * 1.25;
+
+    height: root.num-line + root.label-line;
+    background: transparent;
+
+    Text {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: root.num-line;
+        text: root.value;
+        font-family: Tokens.font-sans;
+        font-size: root.num-size;
+        font-weight: 600;
+        color: Tokens.ink-for(root.phase);
+        horizontal-alignment: left;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+
+    Text {
+        x: 0;
+        y: root.num-line;
+        width: 100%;
+        height: root.label-line;
+        text: root.label;
+        font-family: Tokens.font-mono;
+        font-size: root.label-size;
+        font-weight: 700;
+        letter-spacing: root.label-size * 0.08;
+        color: Tokens.soft-for(root.phase);
+        wrap: no-wrap;
+        overflow: clip;
+    }
+}
+
+// Heading plus up to a few status rows, or one empty prompt.
+export component WorkListSection inherits Rectangle {
+    in property <string> heading;
+    in property <[InsightRowData]> items;
+    in property <string> empty-text;
+    in property <string> phase: "day";
+    in property <length> base: 800px;
+    in property <length> heading-size: Tokens.text-lead(800px);
+    in property <length> empty-size: Tokens.text-small(800px);
+    in property <length> title-size: Tokens.text-key(800px);
+    in property <length> sub-size: Tokens.text-note(800px);
+    in property <length> dot-size: Tokens.cqh(800px, 1.8);
+    in property <length> dot-gap: Tokens.cqw(800px, 0.9);
+    in property <length> heading-gap: Tokens.cqh(800px, 3.0);
+    in property <length> row-gap: Tokens.cqh(800px, 3.0);
+    in property <length> row-height: 50px;
+
+    private property <length> heading-line: root.heading-size * 1.25;
+    private property <length> empty-line: root.empty-size * 1.3;
+    private property <int> row-count: root.items.length;
+    private property <length> rows-height: WorkPalette.stack-height(root.row-count, root.row-height, root.row-gap);
+
+    height: root.heading-line + root.heading-gap
+        + (root.row-count > 0 ? root.rows-height : root.empty-line);
+    background: transparent;
+
+    Text {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: root.heading-line;
+        text: root.heading;
+        font-family: Tokens.font-sans;
+        font-size: root.heading-size;
+        font-weight: 600;
+        color: Tokens.ink-for(root.phase);
+        wrap: no-wrap;
+        overflow: clip;
+    }
+
+    if (root.row-count == 0) : Marquee {
+        x: 0;
+        y: root.heading-line + root.heading-gap;
+        width: 100%;
+        height: root.empty-line;
+        text: root.empty-text;
+        font-size: root.empty-size;
+        font-weight: 500;
+        font-family: Tokens.font-sans;
+        text-color: Tokens.soft-for(root.phase);
+        active: true;
+    }
+
+    if (root.row-count > 0) : VerticalLayout {
+        x: 0;
+        y: root.heading-line + root.heading-gap;
+        width: 100%;
+        height: root.rows-height;
+        spacing: root.row-gap;
+
+        for item in root.items : InsightRow {
+            width: 100%;
+            height: root.row-height;
+            title: item.title;
+            subtitle: item.subtitle;
+            dot: item.dot;
+            phase: root.phase;
+            title-size: root.title-size;
+            sub-size: root.sub-size;
+            dot-size: root.dot-size;
+            dot-gap: root.dot-gap;
+        }
+    }
+}
+
+// Small outlined pill used for a host label on the Claude header.
+export component HostPill inherits Rectangle {
+    in property <string> text;
+    in property <string> phase: "day";
+    in property <length> base: 800px;
+    in property <length> text-size: Tokens.cqh(800px, 3.2);
+
+    private property <length> pad-x: root.base * (1.4 / 100.0);
+    private property <length> pad-y: root.base * (0.2 / 100.0);
+    private property <length> stroke: root.base * (0.3 / 100.0);
+
+    width: label.preferred-width + root.pad-x * 2 + root.stroke * 2;
+    height: label.preferred-height + root.pad-y * 2 + root.stroke * 2;
+    border-radius: self.height / 2;
+    border-width: root.stroke;
+    border-color: Tokens.ink-for(root.phase);
+    background: transparent;
+
+    label := Text {
+        x: root.pad-x + root.stroke;
+        y: root.pad-y + root.stroke;
+        text: root.text;
+        font-family: Tokens.font-mono;
+        font-size: root.text-size;
+        font-weight: 700;
+        color: Tokens.ink-for(root.phase);
+        wrap: no-wrap;
+        overflow: clip;
+    }
+}

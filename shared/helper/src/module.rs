@@ -165,10 +165,12 @@ pub struct TopicStatusSnapshot {
     pub last_age: Option<Duration>,
 }
 
+pub(crate) type ModuleRuntime = (Arc<dyn Module>, ModuleContext);
+
 impl Hub {
     pub(crate) fn new(
         modules: Vec<Box<dyn Module>>,
-    ) -> Result<(Hub, Vec<(Arc<dyn Module>, ModuleContext)>), HubError> {
+    ) -> Result<(Hub, Vec<ModuleRuntime>), HubError> {
         let mut entries = Vec::new();
         let mut topic_owner = HashMap::new();
         let mut seen_modules = BTreeSet::new();
@@ -245,18 +247,31 @@ impl Hub {
 
     pub(crate) fn modules_info(&self) -> Vec<ModuleInfo> {
         match self.state.lock() {
-            Ok(state) => state.modules.iter().map(|entry| entry.info.clone()).collect(),
+            Ok(state) => state
+                .modules
+                .iter()
+                .map(|entry| entry.info.clone())
+                .collect(),
             Err(_) => Vec::new(),
         }
     }
 
-    pub(crate) fn resolve_action(&self, module_id: &Ident, action_id: &Ident) -> Option<ActionTarget> {
+    pub(crate) fn resolve_action(
+        &self,
+        module_id: &Ident,
+        action_id: &Ident,
+    ) -> Option<ActionTarget> {
         let state = self.state.lock().ok()?;
         let entry = state
             .modules
             .iter()
             .find(|entry| &entry.info.id == module_id)?;
-        if !entry.info.actions.iter().any(|action| &action.id == action_id) {
+        if !entry
+            .info
+            .actions
+            .iter()
+            .any(|action| &action.id == action_id)
+        {
             return None;
         }
         Some(ActionTarget {
@@ -266,16 +281,23 @@ impl Hub {
     }
 
     pub(crate) fn has_module(&self, module_id: &Ident) -> bool {
-        self.state
-            .lock()
-            .is_ok_and(|state| state.modules.iter().any(|entry| &entry.info.id == module_id))
+        self.state.lock().is_ok_and(|state| {
+            state
+                .modules
+                .iter()
+                .any(|entry| &entry.info.id == module_id)
+        })
     }
 
     pub(crate) fn has_action(&self, module_id: &Ident, action_id: &Ident) -> bool {
         self.state.lock().is_ok_and(|state| {
             state.modules.iter().any(|entry| {
                 &entry.info.id == module_id
-                    && entry.info.actions.iter().any(|action| &action.id == action_id)
+                    && entry
+                        .info
+                        .actions
+                        .iter()
+                        .any(|action| &action.id == action_id)
             })
         })
     }
@@ -487,5 +509,159 @@ fn decrement_count(counts: &mut HashMap<Topic, usize>, topic: &Topic) {
         } else {
             *count -= 1;
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use glance_protocol::MAX_SERVER_BYTES;
+    use serde_json::json;
+
+    struct StubModule {
+        info: ModuleInfo,
+    }
+
+    impl Module for StubModule {
+        fn info(&self) -> ModuleInfo {
+            self.info.clone()
+        }
+
+        fn action_permission(&self) -> ActionPermission {
+            ActionPermission::Actions
+        }
+
+        fn run(&self, _ctx: ModuleContext) -> BoxFuture<'_, ()> {
+            Box::pin(async { std::future::pending::<()>().await })
+        }
+    }
+
+    fn stub(id: &str, topics: &[&str]) -> Box<dyn Module> {
+        Box::new(StubModule {
+            info: ModuleInfo {
+                id: Ident::parse(id).unwrap(),
+                topics: topics
+                    .iter()
+                    .map(|topic| Topic::parse(topic).unwrap())
+                    .collect(),
+                actions: Vec::new(),
+            },
+        })
+    }
+
+    #[test]
+    fn duplicate_ids_and_topics_rejected() {
+        let error = match Hub::new(vec![stub("one", &["system"]), stub("one", &["docker"])]) {
+            Err(error) => error,
+            Ok(_) => panic!("duplicate module id accepted"),
+        };
+        assert!(matches!(error, HubError::DuplicateModule(id) if id.as_str() == "one"));
+
+        let error = match Hub::new(vec![stub("one", &["system"]), stub("two", &["system"])]) {
+            Err(error) => error,
+            Ok(_) => panic!("duplicate topic accepted"),
+        };
+        assert!(matches!(error, HubError::DuplicateTopic(topic) if topic.as_str() == "system"));
+    }
+
+    #[test]
+    fn latest_value_age_ttl_expiry_and_wanted_counts() {
+        let (hub, _runtimes) = Hub::new(vec![stub("one", &["system"])]).unwrap();
+        let topic = Topic::parse("system").unwrap();
+        let module_id = Ident::parse("one").unwrap();
+        let now = Instant::now();
+        assert!(!hub.is_wanted(&topic));
+        let (id, clean) = hub.register_subscriber(std::slice::from_ref(&topic));
+        assert_eq!(clean, vec![topic.clone()]);
+        assert!(hub.is_wanted(&topic));
+
+        let mut sent = HashMap::new();
+        assert!(
+            hub.pending_updates(std::slice::from_ref(&topic), &mut sent, true, now)
+                .is_empty()
+        );
+        hub.publish(
+            &module_id,
+            &topic,
+            json!({"value": 1}),
+            Duration::from_secs(1),
+            now,
+        );
+        let fresh = hub.pending_updates(
+            std::slice::from_ref(&topic),
+            &mut sent,
+            true,
+            now + Duration::from_millis(400),
+        );
+        assert_eq!(fresh.len(), 1);
+        assert_eq!(fresh[0].age_ms, 400);
+        assert_eq!(fresh[0].ttl_ms, 1000);
+        assert_eq!(fresh[0].value, json!({"value": 1}));
+
+        let mut sent_again = HashMap::new();
+        assert!(
+            hub.pending_updates(
+                std::slice::from_ref(&topic),
+                &mut sent_again,
+                true,
+                now + Duration::from_millis(1100)
+            )
+            .is_empty()
+        );
+
+        // A second publish is skipped unless forced after it was already sent.
+        hub.publish(
+            &module_id,
+            &topic,
+            json!({"value": 2}),
+            Duration::from_secs(1),
+            now,
+        );
+        assert_eq!(
+            hub.pending_updates(std::slice::from_ref(&topic), &mut sent, false, now)
+                .len(),
+            1
+        );
+        assert!(
+            hub.pending_updates(std::slice::from_ref(&topic), &mut sent, false, now)
+                .is_empty()
+        );
+
+        hub.remove_subscriber(id);
+        assert!(!hub.is_wanted(&topic));
+    }
+
+    #[test]
+    fn oversized_value_is_not_published() {
+        let (hub, _runtimes) = Hub::new(vec![stub("one", &["system"])]).unwrap();
+        let topic = Topic::parse("system").unwrap();
+        let module_id = Ident::parse("one").unwrap();
+        let now = Instant::now();
+        hub.publish(
+            &module_id,
+            &topic,
+            serde_json::Value::String("x".repeat(MAX_SERVER_BYTES + 1)),
+            Duration::from_secs(10),
+            now,
+        );
+        let mut sent = HashMap::new();
+        assert!(
+            hub.pending_updates(&[topic], &mut sent, true, now)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn unknown_topic_subscriptions_are_ignored() {
+        let (hub, _runtimes) = Hub::new(vec![stub("one", &["system"])]).unwrap();
+        let known = Topic::parse("system").unwrap();
+        let unknown = Topic::parse("missing").unwrap();
+        let (id, clean) = hub.register_subscriber(&[known.clone(), unknown]);
+        assert_eq!(clean, vec![known.clone()]);
+        let replaced = hub.set_subscriptions(id, &[Topic::parse("other").unwrap()]);
+        assert!(replaced.is_empty());
+        assert!(!hub.is_wanted(&known));
+        hub.remove_subscriber(id);
     }
 }

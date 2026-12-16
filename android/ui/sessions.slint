@@ -1,0 +1,243 @@
+// Sessions page: AI coding sessions and GitHub review queue, styled after the PhoneBox Sessions screen.
+
+import { Tokens } from "tokens.slint";
+import { InsightRowData } from "work-types.slint";
+import { TallyBlock, WorkListSection, WorkPalette } from "work-components.slint";
+
+export component SessionsPage inherits Rectangle {
+    in property <length> inset-left: 0px;
+    in property <length> inset-top: 0px;
+    in property <length> inset-right: 0px;
+    in property <length> inset-bottom: 0px;
+    in property <string> ai-working: "–";
+    in property <string> reviews: "–";
+    in property <[InsightRowData]> sessions;
+    in property <[InsightRowData]> github;
+    in property <string> sessions-empty: "No AI sessions running.";
+    in property <string> github-empty: "Nothing waiting on GitHub.";
+    in property <string> phase: "day";
+
+    private property <bool> portrait: root.width < root.height;
+    private property <length> base: root.portrait ? root.width : root.height;
+    private property <length> content-left: root.inset-left;
+    private property <length> content-top: root.inset-top;
+    private property <length> content-width: max(0px, root.width - root.inset-left - root.inset-right
+        - Tokens.gutter(root.width) * 2);
+
+    private property <length> num-size: Tokens.cqh(root.base, 22.2);
+    private property <length> label-size: Tokens.text-label(root.base);
+    private property <length> tally-height: root.num-size * 1.05 + root.label-size * 1.25;
+    private property <length> heading-size: Tokens.text-lead(root.base);
+    private property <length> empty-size: Tokens.text-small(root.base);
+    private property <length> title-size: Tokens.text-key(root.base);
+    private property <length> sub-size: Tokens.text-note(root.base);
+    private property <length> heading-gap: Tokens.cqh(root.base, 3.0);
+    private property <length> row-gap: Tokens.cqh(root.base, 3.0);
+    private property <length> row-height: root.title-size * 1.25 + root.sub-size * 1.3;
+    private property <length> heading-line: root.heading-size * 1.25;
+    private property <length> empty-line: root.empty-size * 1.3;
+    private property <length> sessions-height: root.heading-line + root.heading-gap
+        + (root.sessions.length > 0
+            ? WorkPalette.stack-height(root.sessions.length, root.row-height, root.row-gap)
+            : root.empty-line);
+    private property <length> github-height: root.heading-line + root.heading-gap
+        + (root.github.length > 0
+            ? WorkPalette.stack-height(root.github.length, root.row-height, root.row-gap)
+            : root.empty-line);
+
+    private property <length> p-pad-left: root.content-left + Tokens.gutter(root.width);
+    private property <length> p-pad-top: root.content-top + Tokens.cqh(root.base, 5.0);
+    private property <length> p-gap-x: Tokens.cqw(root.width, 4.0);
+    private property <length> p-half-width: max(0px, (root.content-width - root.p-gap-x) / 2);
+    private property <length> p-rule-top: root.p-pad-top + root.tally-height + Tokens.cqh(root.base, 4.5);
+    private property <length> p-rule-height: max(1px, Tokens.cqh(root.base, 0.28));
+    private property <length> p-sections-top: root.p-rule-top + root.p-rule-height + Tokens.cqh(root.base, 4.5);
+    private property <length> p-section-gap: Tokens.cqh(root.base, 5.0);
+    private property <length> p-dot-gap: Tokens.cqw(root.width, 2.0);
+    private property <length> l-tally-left: root.content-left + Tokens.gutter(root.width);
+    private property <length> l-tally-top: root.content-top + Tokens.cqh(root.height, 5.0);
+    private property <length> l-tally-width: Tokens.cqw(root.width, 19.0);
+    private property <length> l-tally-gap: Tokens.cqh(root.height, 5.0);
+    private property <length> l-rule-left: root.content-left + Tokens.cqw(root.width, 25.0);
+    private property <length> l-rule-top: root.content-top + Tokens.cqh(root.height, 7.8);
+    private property <length> l-col-top: root.content-top + Tokens.cqh(root.height, 6.0);
+    private property <length> l-ses-left: root.content-left + Tokens.cqw(root.width, 27.75);
+    private property <length> l-gh-left: root.content-left + Tokens.cqw(root.width, 63.0);
+    private property <length> l-col-width: Tokens.cqw(root.width, 32.5);
+
+    background: Tokens.sky-1;
+
+    Image {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        source: root.phase == "night" ? @image-url("bg-sessions-night.png")
+            : root.phase == "dusk" ? @image-url("bg-sessions-dusk.png")
+            : root.phase == "dawn" ? @image-url("bg-sessions-dawn.png")
+            : @image-url("bg-sessions-day.png");
+        image-fit: cover;
+    }
+
+    if (root.portrait) : Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        background: transparent;
+
+
+        TallyBlock {
+            x: root.p-pad-left;
+            y: root.p-pad-top;
+            width: root.p-half-width;
+            value: root.ai-working;
+            label: "AI WORKING";
+            phase: root.phase;
+            base: root.base;
+            num-size: root.num-size;
+            label-size: root.label-size;
+        }
+
+        TallyBlock {
+            x: root.p-pad-left + root.p-half-width + root.p-gap-x;
+            y: root.p-pad-top;
+            width: root.p-half-width;
+            value: root.reviews;
+            label: "REVIEWS FOR YOU";
+            phase: root.phase;
+            base: root.base;
+            num-size: root.num-size;
+            label-size: root.label-size;
+        }
+
+        Rectangle {
+            x: root.p-pad-left;
+            y: root.p-rule-top;
+            width: root.content-width;
+            height: root.p-rule-height;
+            background: Tokens.red-for(root.phase);
+        }
+
+        WorkListSection {
+            x: root.p-pad-left;
+            y: root.p-sections-top;
+            width: root.content-width;
+            heading: "Sessions";
+            items: root.sessions;
+            empty-text: root.sessions-empty;
+            phase: root.phase;
+            base: root.base;
+            heading-size: root.heading-size;
+            empty-size: root.empty-size;
+            title-size: root.title-size;
+            sub-size: root.sub-size;
+            dot-size: Tokens.cqh(root.base, 1.8);
+            dot-gap: root.p-dot-gap;
+            heading-gap: root.heading-gap;
+            row-gap: root.row-gap;
+            row-height: root.row-height;
+        }
+
+        WorkListSection {
+            x: root.p-pad-left;
+            y: root.p-sections-top + root.sessions-height + root.p-section-gap;
+            width: root.content-width;
+            heading: "GitHub";
+            items: root.github;
+            empty-text: root.github-empty;
+            phase: root.phase;
+            base: root.base;
+            heading-size: root.heading-size;
+            empty-size: root.empty-size;
+            title-size: root.title-size;
+            sub-size: root.sub-size;
+            dot-size: Tokens.cqh(root.base, 1.8);
+            dot-gap: root.p-dot-gap;
+            heading-gap: root.heading-gap;
+            row-gap: root.row-gap;
+            row-height: root.row-height;
+        }
+    }
+
+    if (!root.portrait) : Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        background: transparent;
+
+
+        TallyBlock {
+            x: root.l-tally-left;
+            y: root.l-tally-top;
+            width: root.l-tally-width;
+            value: root.ai-working;
+            label: "AI WORKING";
+            phase: root.phase;
+            base: root.base;
+            num-size: root.num-size;
+            label-size: root.label-size;
+        }
+
+        TallyBlock {
+            x: root.l-tally-left;
+            y: root.l-tally-top + root.tally-height + root.l-tally-gap;
+            width: root.l-tally-width;
+            value: root.reviews;
+            label: "REVIEWS FOR YOU";
+            phase: root.phase;
+            base: root.base;
+            num-size: root.num-size;
+            label-size: root.label-size;
+        }
+
+        Rectangle {
+            x: root.l-rule-left;
+            y: root.p-rule-top;
+            width: Tokens.cqh(root.height, 0.28);
+            height: Tokens.cqh(root.height, 69.4);
+            background: Tokens.red-for(root.phase);
+        }
+
+        WorkListSection {
+            x: root.l-ses-left;
+            y: root.l-col-top;
+            width: root.l-col-width;
+            heading: "Sessions";
+            items: root.sessions;
+            empty-text: root.sessions-empty;
+            phase: root.phase;
+            base: root.base;
+            heading-size: root.heading-size;
+            empty-size: root.empty-size;
+            title-size: root.title-size;
+            sub-size: root.sub-size;
+            dot-size: Tokens.cqh(root.base, 1.8);
+            dot-gap: Tokens.cqw(root.width, 0.9);
+            heading-gap: root.heading-gap;
+            row-gap: root.row-gap;
+            row-height: root.row-height;
+        }
+
+        WorkListSection {
+            x: root.l-gh-left;
+            y: root.l-col-top;
+            width: root.l-col-width;
+            heading: "GitHub";
+            items: root.github;
+            empty-text: root.github-empty;
+            phase: root.phase;
+            base: root.base;
+            heading-size: root.heading-size;
+            empty-size: root.empty-size;
+            title-size: root.title-size;
+            sub-size: root.sub-size;
+            dot-size: Tokens.cqh(root.base, 1.8);
+            dot-gap: Tokens.cqw(root.width, 0.9);
+            heading-gap: root.heading-gap;
+            row-gap: root.row-gap;
+            row-height: root.row-height;
+        }
+    }
+}

@@ -1,11 +1,35 @@
 //! Android interface and desktop preview helpers for Glance.
 
+pub mod accounts;
+pub mod android_bridge;
+pub mod calendar_cache;
+pub mod calendar_page;
+pub mod calendar_source;
 pub mod cli;
+pub mod custom_ui;
+pub mod discovery;
+pub mod focus;
+pub mod helper_manager;
 pub mod model;
+pub mod pages;
+pub mod pairing_store;
+pub mod permissions;
+pub mod places;
+pub mod platform;
+pub mod qr;
 pub mod runtime;
 pub mod sample;
+pub mod secret_store;
+pub mod server_model;
+pub mod server_ui;
+pub mod settings_ui;
 pub mod snapshot;
+pub mod storage;
 pub mod timer;
+pub mod update;
+pub mod weather;
+pub mod work;
+pub mod world_page;
 
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 pub mod ui {
@@ -13,6 +37,9 @@ pub mod ui {
 }
 
 pub use ui::GlanceApp;
+
+/// Page index used by the custom-pages screen; built-in pages keep 0 to 10.
+pub const CUSTOM_PAGE_INDEX: i32 = 11;
 
 #[cfg(target_os = "android")]
 use slint::ComponentHandle;
@@ -27,7 +54,8 @@ pub extern "C" fn android_main(app: slint::android::AndroidApp) {
     }
     match GlanceApp::new() {
         Ok(ui) => {
-            let options = crate::cli::Options::default();
+            let mut options = crate::cli::Options::default();
+            options.data_dir = crate::storage::platform_data_dir();
             match runtime::attach(&ui, &options) {
                 Ok(_runtime) => {
                     if let Err(error) = ui.run() {
@@ -38,5 +66,38 @@ pub extern "C" fn android_main(app: slint::android::AndroidApp) {
             }
         }
         Err(error) => eprintln!("Glance: {error}"),
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod platform_tests {
+    #[test]
+    fn manifest_supports_both_orientations_and_required_permissions() {
+        let manifest = include_str!("../Cargo.toml");
+        assert!(manifest.contains("orientation = \"unspecified\""));
+        assert!(!manifest.contains("sensorLandscape"));
+        for permission in [
+            "android.permission.INTERNET",
+            "android.permission.REQUEST_INSTALL_PACKAGES",
+            "android.permission.ACCESS_NETWORK_STATE",
+            "android.permission.ACCESS_COARSE_LOCATION",
+            "android.permission.ACCESS_FINE_LOCATION",
+            "android.permission.READ_CALENDAR",
+            "android.permission.CAMERA",
+            "android.permission.POST_NOTIFICATIONS",
+            "android.permission.READ_EXTERNAL_STORAGE",
+        ] {
+            assert!(
+                manifest.contains(permission),
+                "missing permission {permission}"
+            );
+        }
+        assert!(manifest.contains("name = \"android.hardware.camera\""));
+        assert!(manifest.contains("required = false"));
+        assert!(manifest.contains("\"aarch64-linux-android\""));
+        assert!(manifest.contains("\"armv7-linux-androideabi\""));
+        assert!(manifest.contains("min_sdk_version = 24"));
+        assert!(manifest.contains("target_sdk_version = 36"));
     }
 }

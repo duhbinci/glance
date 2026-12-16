@@ -2,8 +2,8 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use glance_protocol::{Ident, Module as ModuleInfo, Topic};
@@ -225,7 +225,8 @@ impl Collector {
     fn read_network(&mut self, now: Instant) -> Option<NetworkReading> {
         let interface = match &self.config.interface {
             Some(interface) if !interface.is_empty() => interface.clone(),
-            _ => read_net_file(&self.config.proc_dir, "route").and_then(|text| pick_default_route(&text))?,
+            _ => read_net_file(&self.config.proc_dir, "route")
+                .and_then(|text| pick_default_route(&text))?,
         };
         let counter_text = read_net_file(&self.config.proc_dir, "dev");
         let counters = counter_text
@@ -247,9 +248,7 @@ impl Collector {
         };
         let (down, up) = match &self.previous_net {
             Some(previous) if previous.interface == interface => {
-                let elapsed_ms = now
-                    .saturating_duration_since(previous.at)
-                    .as_millis();
+                let elapsed_ms = now.saturating_duration_since(previous.at).as_millis();
                 if elapsed_ms == 0 {
                     (None, None)
                 } else {
@@ -324,9 +323,9 @@ impl Collector {
 fn stat_disk(path: &Path) -> Option<(Option<u64>, Option<u64>)> {
     let stats = rustix::fs::statvfs(path).ok()?;
     let block_size = if stats.f_frsize > 0 {
-        u64::from(stats.f_frsize)
+        stats.f_frsize
     } else {
-        u64::from(stats.f_bsize)
+        stats.f_bsize
     };
     let blocks = stats.f_blocks as u64;
     let free = stats.f_bfree as u64;
@@ -693,11 +692,23 @@ mod tests {
 
     #[test]
     fn cpu_percent_ignores_guest_and_rejects_backwards() {
-        let prev = CpuTimes { total: 100, idle: 85 };
-        let cur = CpuTimes { total: 200, idle: 170 };
+        let prev = CpuTimes {
+            total: 100,
+            idle: 85,
+        };
+        let cur = CpuTimes {
+            total: 200,
+            idle: 170,
+        };
         assert_eq!(cpu_percent_between(prev, cur), Some(15.0));
         assert_eq!(
-            cpu_percent_between(CpuTimes { total: 200, idle: 170 }, prev),
+            cpu_percent_between(
+                CpuTimes {
+                    total: 200,
+                    idle: 170
+                },
+                prev
+            ),
             None
         );
         let root = temp_dir();

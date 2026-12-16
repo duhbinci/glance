@@ -14,6 +14,26 @@ pub enum Page {
     Home,
     /// World clock page.
     World,
+    /// Focus Pomodoro page.
+    Focus,
+    /// Claude usage page.
+    Claude,
+    /// Sessions (AI sessions and GitHub) page.
+    Sessions,
+    /// Ship (merged PRs and failed runs) page.
+    Ship,
+    /// Music playback controls page.
+    Music,
+    /// PC system figures page.
+    System,
+    /// Helper actions and All apps page.
+    Shortcuts,
+    /// Settings, About and update check page.
+    Settings,
+    /// Calendar page with current/next meeting and multi-day agenda.
+    Calendar,
+    /// Custom pages screen and on-phone editor.
+    Custom,
 }
 
 /// Extra safe-area insets for checking notch layouts on the desktop.
@@ -42,6 +62,16 @@ pub struct Options {
     pub snapshot: Option<PathBuf>,
     /// Extra left and right insets added to the real safe-area insets.
     pub insets: InsetOverride,
+    /// Render the preview at 720x1600 physical (360x800 logical) instead of landscape.
+    pub portrait: bool,
+    /// Show the empty/no-helper state instead of sample data.
+    pub empty: bool,
+    /// Local data directory for saved places, weather cache and the Focus timer.
+    pub data_dir: Option<PathBuf>,
+    /// Optional local places settings file to load instead of the saved/default places.
+    pub places: Option<PathBuf>,
+    /// Open the calendar accounts screen in the preview.
+    pub calendar_accounts: bool,
     /// Number of sample cities to show, 1 to 12.
     pub city_count: usize,
 }
@@ -56,6 +86,11 @@ impl Default for Options {
             nepali_digits: false,
             snapshot: None,
             insets: InsetOverride::default(),
+            portrait: false,
+            empty: false,
+            data_dir: None,
+            places: None,
+            calendar_accounts: false,
             city_count: crate::sample::DEFAULT_CITIES,
         }
     }
@@ -68,7 +103,7 @@ pub enum CliError {
     MissingValue { option: &'static str },
     /// An option name is not known.
     UnknownOption { option: String },
-    /// `--page` needs `home` or `world`.
+    /// `--page` needs a known page name.
     InvalidPage { value: String },
     /// `--at` needs an RFC 3339 time.
     InvalidTime { value: String },
@@ -90,7 +125,7 @@ impl fmt::Display for CliError {
             Self::InvalidPage { value } => {
                 write!(
                     formatter,
-                    "invalid --page value (expected home or world): {value}"
+                    "invalid --page value (expected home, world, focus, claude, sessions, ship, music, system, shortcuts, settings or custom): {value}"
                 )
             }
             Self::InvalidTime { value } => {
@@ -129,6 +164,16 @@ where
                 options.page = match value.as_str() {
                     "home" => Page::Home,
                     "world" => Page::World,
+                    "focus" => Page::Focus,
+                    "claude" => Page::Claude,
+                    "sessions" => Page::Sessions,
+                    "ship" => Page::Ship,
+                    "music" => Page::Music,
+                    "system" => Page::System,
+                    "shortcuts" => Page::Shortcuts,
+                    "settings" => Page::Settings,
+                    "calendar" => Page::Calendar,
+                    "custom" => Page::Custom,
                     _ => return Err(CliError::InvalidPage { value }),
                 };
             }
@@ -165,6 +210,25 @@ where
             "--insets" => {
                 let value = next_value(&mut args, "--insets")?;
                 options.insets = parse_insets(&value)?;
+            }
+            "--portrait" => options.portrait = true,
+            "--empty" => options.empty = true,
+            "--calendar-accounts" => options.calendar_accounts = true,
+            "--data-dir" => {
+                let value = next_value(&mut args, "--data-dir")?;
+                if value.is_empty() {
+                    return Err(CliError::MissingValue {
+                        option: "--data-dir",
+                    });
+                }
+                options.data_dir = Some(PathBuf::from(value));
+            }
+            "--places" => {
+                let value = next_value(&mut args, "--places")?;
+                if value.is_empty() {
+                    return Err(CliError::MissingValue { option: "--places" });
+                }
+                options.places = Some(PathBuf::from(value));
             }
             "--cities" => {
                 let value = next_value(&mut args, "--cities")?;
@@ -235,6 +299,11 @@ mod tests {
         assert!(!options.nepali_digits);
         assert_eq!(options.snapshot, None);
         assert_eq!(options.insets, InsetOverride::default());
+        assert!(!options.portrait);
+        assert!(!options.empty);
+        assert_eq!(options.data_dir, None);
+        assert_eq!(options.places, None);
+        assert!(!options.calendar_accounts);
         assert_eq!(options.city_count, 6);
     }
 
@@ -253,6 +322,7 @@ mod tests {
             "target/pictures/world.png",
             "--insets",
             "40,40",
+            "--portrait",
             "--cities",
             "10",
         ])
@@ -276,15 +346,16 @@ mod tests {
                 right: 40.0
             }
         );
+        assert!(options.portrait);
         assert_eq!(options.city_count, 10);
     }
 
     #[test]
     fn refuses_bad_values() {
         assert_eq!(
-            parse(&["--page", "calendar"]).unwrap_err(),
+            parse(&["--page", "notes"]).unwrap_err(),
             CliError::InvalidPage {
-                value: "calendar".to_owned()
+                value: "notes".to_owned()
             }
         );
         assert_eq!(

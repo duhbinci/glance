@@ -1,4 +1,8 @@
 //! Docker container summary read from a read-only socket proxy.
+//!
+//! The proxy speaks plain HTTP/1.1. `hyper` with `hyper-util` was chosen as a small
+//! existing HTTP/1 client in the workspace graph: it gives a streaming response body
+//! that can be bounded byte by byte, without adding a full URL or HTTP stack.
 
 use std::time::Duration;
 
@@ -6,10 +10,10 @@ use glance_protocol::{Ident, Module as ModuleInfo, Topic};
 use http_body_util::{BodyExt, Full};
 use hyper::Request;
 use hyper::body::Bytes;
+use hyper_util::rt::TokioIo;
 use serde::Serialize;
 use serde_json::Value;
 use tokio::net::TcpStream;
-use hyper_util::rt::TokioIo;
 
 use crate::module::{ActionPermission, BoxFuture, Module, ModuleContext};
 
@@ -116,15 +120,21 @@ pub enum DockerError {
     InvalidJson,
 }
 
+/// Parsed container summary from the proxy.
 #[derive(Debug)]
 pub struct DockerSnapshot {
+    /// Number of containers whose state is `running`.
     pub running: u64,
+    /// Total containers reported before truncation.
     pub total: u64,
+    /// At most 64 containers, problems first then by name.
     pub containers: Vec<ContainerReading>,
+    /// True when more than 64 containers existed.
     pub truncated: bool,
 }
 
 impl DockerSnapshot {
+    /// Converts the snapshot to the topic JSON value.
     pub fn into_value(self) -> Value {
         serde_json::to_value(DockerValue {
             running: self.running,
@@ -147,8 +157,11 @@ struct DockerValue {
 /// One container summary.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct ContainerReading {
+    /// Container name without the leading slash.
     pub name: String,
+    /// Container state such as `running` or `exited`.
     pub state: String,
+    /// Health text parsed from status, or None.
     pub health: Option<String>,
 }
 
@@ -164,11 +177,7 @@ pub async fn fetch_containers(url: &str) -> Result<DockerSnapshot, DockerError> 
     parse_containers(&body)
 }
 
-async fn fetch_body(
-    url: &str,
-    limit: Duration,
-    max_bytes: usize,
-) -> Result<Vec<u8>, DockerError> {
+async fn fetch_body(url: &str, limit: Duration, max_bytes: usize) -> Result<Vec<u8>, DockerError> {
     match tokio::time::timeout(limit, fetch_body_inner(url, max_bytes)).await {
         Ok(result) => result,
         Err(_) => Err(DockerError::Unreachable),
@@ -186,12 +195,18 @@ async fn fetch_body_inner(url: &str, max_bytes: usize) -> Result<Vec<u8>, Docker
     let request_uri: hyper::Uri = format!("{base_text}/containers/json?all=1")
         .parse()
         .map_err(|_| DockerError::InvalidUrl)?;
-    let host_header = match base.port_u16() {
-        Some(port) => format!("{host}:{port}"),
-        None => host.to_string(),
+    let bracketed_host = if host.starts_with('[') || !host.contains(':') {
+        host.to_string()
+    } else {
+        format!("[{host}]")
     };
+    let host_header = match base.port_u16() {
+        Some(port) => format!("{bracketed_host}:{port}"),
+        None => bracketed_host,
+    };
+    let connect_host = host.trim_start_matches('[').trim_end_matches(']');
 
-    let stream = TcpStream::connect((host, port))
+    let stream = TcpStream::connect((connect_host, port))
         .await
         .map_err(|_| DockerError::Unreachable)?;
     let io = TokioIo::new(stream);
@@ -216,14 +231,12 @@ async fn fetch_body_inner(url: &str, max_bytes: usize) -> Result<Vec<u8>, Docker
         if !response.status().is_success() {
             return Err(DockerError::Status);
         }
-        if let Some(length) = response.headers().get("content-length") {
-            if let Ok(text) = length.to_str() {
-                if let Ok(value) = text.trim().parse::<usize>() {
-                    if value > max_bytes {
-                        return Err(DockerError::TooLarge);
-                    }
-                }
-            }
+        if let Some(length) = response.headers().get("content-length")
+            && let Ok(text) = length.to_str()
+            && let Ok(value) = text.trim().parse::<usize>()
+            && value > max_bytes
+        {
+            return Err(DockerError::TooLarge);
         }
         let mut body = response.into_body();
         let mut bytes = Vec::new();
@@ -260,10 +273,7 @@ pub fn parse_containers(body: &[u8]) -> Result<DockerSnapshot, DockerError> {
             running += 1;
         }
         let name = container_name(object);
-        let status = object
-            .get("Status")
-            .and_then(Value::as_str)
-            .unwrap_or("");
+        let status = object.get("Status").and_then(Value::as_str).unwrap_or("");
         let health = parse_health(status);
         containers.push(ContainerReading {
             name,
@@ -275,9 +285,7 @@ pub fn parse_containers(body: &[u8]) -> Result<DockerSnapshot, DockerError> {
     containers.sort_by(|a, b| {
         let a_bad = a.is_bad();
         let b_bad = b.is_bad();
-        b_bad
-            .cmp(&a_bad)
-            .then_with(|| a.name.cmp(&b.name))
+        b_bad.cmp(&a_bad).then_with(|| a.name.cmp(&b.name))
     });
     containers.truncate(MAX_CONTAINERS);
     Ok(DockerSnapshot {
@@ -333,7 +341,10 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
-    async fn spawn_fake_http(response: Vec<u8>, delay: Option<Duration>) -> (String, tokio::task::JoinHandle<()>) {
+    async fn spawn_fake_http(
+        response: Vec<u8>,
+        delay: Option<Duration>,
+    ) -> (String, tokio::task::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let url = format!("http://{addr}");
@@ -341,16 +352,12 @@ mod tests {
             if let Ok((mut stream, _)) = listener.accept().await {
                 let mut request = Vec::new();
                 let mut buf = [0u8; 512];
-                loop {
-                    if let Ok(read) = stream.read(&mut buf).await {
-                        if read == 0 {
-                            break;
-                        }
-                        request.extend_from_slice(&buf[..read]);
-                        if request.windows(4).any(|w| w == b"\r\n\r\n") {
-                            break;
-                        }
-                    } else {
+                while let Ok(read) = stream.read(&mut buf).await {
+                    if read == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buf[..read]);
+                    if request.windows(4).any(|w| w == b"\r\n\r\n") {
                         break;
                     }
                 }
@@ -372,7 +379,8 @@ mod tests {
             )
             .into_bytes()
         } else {
-            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n".to_vec()
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n"
+                .to_vec()
         };
         out.extend_from_slice(body);
         out
@@ -463,7 +471,8 @@ mod tests {
 
     #[tokio::test]
     async fn timeout_and_unreachable() {
-        let (url, task) = spawn_fake_http(response(b"[]", true), Some(Duration::from_millis(300))).await;
+        let (url, task) =
+            spawn_fake_http(response(b"[]", true), Some(Duration::from_millis(300))).await;
         let result = fetch_body(&url, Duration::from_millis(40), 1024).await;
         task.abort();
         assert_eq!(result.unwrap_err(), DockerError::Unreachable);
@@ -497,8 +506,14 @@ mod tests {
 
     #[test]
     fn health_text_parsing() {
-        assert_eq!(parse_health("Up 2 hours (healthy)").as_deref(), Some("healthy"));
-        assert_eq!(parse_health("Up 2 hours (unhealthy)").as_deref(), Some("unhealthy"));
+        assert_eq!(
+            parse_health("Up 2 hours (healthy)").as_deref(),
+            Some("healthy")
+        );
+        assert_eq!(
+            parse_health("Up 2 hours (unhealthy)").as_deref(),
+            Some("unhealthy")
+        );
         assert_eq!(
             parse_health("Up 2 seconds (health: starting)").as_deref(),
             Some("starting")

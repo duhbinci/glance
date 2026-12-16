@@ -1,0 +1,422 @@
+// Music page styled after the PhoneBox Music screen, with a responsive portrait layout.
+
+import { Tokens } from "tokens.slint";
+import { Marquee } from "components.slint";
+
+component TransportIcon inherits Rectangle {
+    in property <string> kind: "play";
+    in property <length> icon-size: 24px;
+    in property <color> icon-color: #ffffff;
+
+    width: root.icon-size;
+    height: root.icon-size;
+    background: transparent;
+
+    if root.kind == "prev" : Path {
+        x: 0;
+        y: 0;
+        width: root.icon-size;
+        height: root.icon-size;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fill: root.icon-color;
+        commands: "M6 5h2v14H6zM20 5v14L9 12z";
+    }
+    if root.kind == "next" : Path {
+        x: 0;
+        y: 0;
+        width: root.icon-size;
+        height: root.icon-size;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fill: root.icon-color;
+        commands: "M16 5h2v14h-2zM4 5v14l11-7z";
+    }
+    if root.kind == "play" : Path {
+        x: 0;
+        y: 0;
+        width: root.icon-size;
+        height: root.icon-size;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fill: root.icon-color;
+        commands: "M7 4v16l13-8z";
+    }
+    if root.kind == "pause" : Path {
+        x: 0;
+        y: 0;
+        width: root.icon-size;
+        height: root.icon-size;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fill: root.icon-color;
+        commands: "M6 4h4v16H6zM14 4h4v16h-4z";
+    }
+}
+
+component RoundButton inherits Rectangle {
+    in property <string> kind: "play";
+    in property <color> fill-color: #2a2c35;
+    in property <color> icon-color: #f3f3f3;
+    in property <float> icon-scale: 0.58;
+    callback clicked();
+
+    ta := TouchArea {
+        width: 100%;
+        height: 100%;
+        clicked => { root.clicked(); }
+    }
+
+    border-radius: self.width / 2;
+    background: root.fill-color;
+    opacity: ta.pressed ? 0.68 : 1.0;
+    animate opacity { duration: 160ms; }
+
+    TransportIcon {
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        width: root.width * root.icon-scale;
+        height: root.width * root.icon-scale;
+        kind: root.kind;
+        icon-color: root.icon-color;
+    }
+}
+
+component VolumeButton inherits Rectangle {
+    in property <string> glyph: "-";
+    in property <color> fill-color: #2a2c35;
+    in property <color> glyph-color: #f3f3f3;
+    in property <length> glyph-size: 28px;
+    callback clicked();
+
+    ta := TouchArea {
+        width: 100%;
+        height: 100%;
+        clicked => { root.clicked(); }
+    }
+
+    border-radius: root.height * 0.18;
+    background: root.fill-color;
+    opacity: ta.pressed ? 0.68 : 1.0;
+    animate opacity { duration: 160ms; }
+
+    Text {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        text: root.glyph;
+        font-family: Tokens.font-sans;
+        font-size: root.glyph-size;
+        font-weight: 500;
+        color: root.glyph-color;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+export component MusicPage inherits Rectangle {
+    in property <length> inset-left: 0px;
+    in property <length> inset-top: 0px;
+    in property <length> inset-right: 0px;
+    in property <length> inset-bottom: 0px;
+    in property <string> music-source: "NOW PLAYING";
+    in property <string> music-title: "Nothing playing";
+    in property <string> music-artist: "";
+    in property <string> music-album: "";
+    in property <float> music-progress: 0;
+    in property <string> music-position: "";
+    in property <string> music-duration: "";
+    in property <bool> music-playing: false;
+    in property <bool> music-has-track: false;
+    in property <float> music-volume: 0;
+
+    callback music-prev();
+    callback music-play();
+    callback music-next();
+    callback music-volume-down();
+    callback music-volume-up();
+
+    background: #15161a;
+
+    private property <bool> portrait: root.width < root.height;
+    private property <length> u: min(root.width, root.height);
+    private property <length> gutter: Tokens.gutter(root.width);
+    private property <length> avail-w: root.width - root.inset-left - root.inset-right;
+
+    private property <color> music-ink: #f3f3f3;
+    private property <color> music-soft: #f3f3f3b8;
+    private property <color> music-tile: #2a2c35;
+    private property <color> music-track: #3a3c46;
+
+    private property <length> label-size: root.u * 0.032;
+    private property <length> title-size: root.u * 0.100;
+    private property <length> subtitle-size: root.u * 0.061;
+    private property <length> body-size: root.u * 0.042;
+
+    private property <length> cover-size: root.portrait
+        ? min(root.avail-w - 2 * root.gutter, root.height * 0.30)
+        : root.u * 0.46;
+    private property <length> cover-x: root.portrait
+        ? root.inset-left + (root.avail-w - root.cover-size) / 2
+        : root.inset-left + root.gutter;
+    private property <length> cover-y: root.portrait
+        ? root.inset-top + root.height * 0.06
+        : root.inset-top + root.height * 0.19;
+
+    private property <length> info-x: root.portrait
+        ? root.inset-left + root.gutter
+        : root.inset-left + root.gutter + root.cover-size + Tokens.cqw(root.width, 4.0);
+    private property <length> info-w: root.portrait
+        ? root.avail-w - 2 * root.gutter
+        : root.width - root.inset-right - root.gutter - root.info-x;
+    private property <length> info-y: root.portrait
+        ? root.cover-y + root.cover-size + root.height * 0.035
+        : root.inset-top + root.height * 0.06;
+
+    private property <length> mid-y: root.info-y + root.u * 0.058;
+    private property <length> title-y: root.mid-y + root.u * 0.0072;
+    private property <length> title-h: root.title-size * 1.15;
+    private property <length> artist-y: root.title-y + root.title-h + root.u * 0.018;
+    private property <length> artist-h: root.subtitle-size * 1.30;
+    private property <length> album-y: root.artist-y + root.artist-h + root.u * 0.018;
+    private property <length> prog-y: root.mid-y + root.u * 0.324 + root.u * 0.018;
+    private property <length> prog-h: root.u * 0.017;
+    private property <length> times-y: root.prog-y + root.prog-h + root.u * 0.018;
+    private property <length> times-h: root.u * 0.050;
+    private property <length> ctl-y: root.times-y + root.times-h + root.u * 0.035;
+
+    private property <length> control-gap: root.portrait
+        ? root.u * 0.0278
+        : Tokens.cqw(root.width, 1.25);
+    private property <length> pair-gap: root.portrait
+        ? root.u * 0.0222
+        : Tokens.cqw(root.width, 1.0);
+
+    private property <length> prev-size: root.u * 0.150;
+    private property <length> play-size: root.u * 0.200;
+    private property <length> next-y: root.ctl-y + root.u * 0.025;
+    private property <length> play-x: root.info-x + root.prev-size + root.control-gap;
+    private property <length> next-x: root.play-x + root.play-size + root.control-gap;
+
+    private property <length> vol-btn-size: root.u * 0.135;
+    private property <length> pair-w: 2 * root.vol-btn-size + root.pair-gap;
+    private property <length> vol-x: root.info-x + root.info-w - root.pair-w;
+    private property <length> vol-y: root.ctl-y + root.u * 0.014;
+    private property <length> lvl-h: root.u * 0.017;
+    private property <length> pair-y: root.vol-y + root.lvl-h + root.u * 0.020;
+    private property <float> progress-clamped: min(1.0, max(0.0, root.music-progress));
+    private property <float> volume-clamped: min(1.0, max(0.0, root.music-volume));
+
+    Image {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        source: @image-url("bg-music.png");
+        image-fit: fill;
+    }
+
+    // Cover placeholder, shown when no helper or track has artwork.
+    Rectangle {
+        x: root.cover-x;
+        y: root.cover-y;
+        width: root.cover-size;
+        height: root.cover-size;
+        border-radius: root.u * 0.024;
+        background: root.music-tile;
+
+        Path {
+            x: (root.cover-size - self.width) / 2;
+            y: (root.cover-size - self.height) / 2;
+            width: root.cover-size * 0.43;
+            height: root.cover-size * 0.43;
+            viewbox-x: 0;
+            viewbox-y: 0;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            fill: transparent;
+            stroke: root.music-ink;
+            stroke-width: root.cover-size * 0.43 * (1.2 / 24.0);
+            stroke-line-cap: round;
+            stroke-line-join: round;
+            commands: "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM12 9.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5z";
+        }
+    }
+
+    // Source label.
+    Text {
+        x: root.info-x;
+        y: root.info-y;
+        width: root.info-w;
+        height: root.label-size * 1.25;
+        text: root.music-source;
+        font-family: Tokens.font-mono;
+        font-size: root.label-size;
+        font-weight: 700;
+        letter-spacing: root.label-size * 0.08;
+        color: root.music-soft;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+
+    // Title, artist and album.
+    Marquee {
+        x: root.info-x;
+        y: root.title-y;
+        width: root.info-w;
+        height: root.title-h;
+        text: root.music-title;
+        font-size: root.title-size;
+        font-weight: 600;
+        text-color: root.music-ink;
+    }
+    Marquee {
+        x: root.info-x;
+        y: root.artist-y;
+        width: root.info-w;
+        height: root.artist-h;
+        text: root.music-artist;
+        font-size: root.subtitle-size;
+        font-weight: 500;
+        text-color: root.music-ink;
+    }
+    Marquee {
+        x: root.info-x;
+        y: root.album-y;
+        width: root.info-w;
+        height: root.artist-h;
+        text: root.music-album;
+        font-size: root.subtitle-size;
+        font-weight: 500;
+        text-color: root.music-soft;
+    }
+
+    // Progress bar.
+    Rectangle {
+        x: root.info-x;
+        y: root.prog-y;
+        width: root.info-w;
+        height: root.prog-h;
+        border-radius: root.u * 0.010;
+        background: root.music-track;
+        clip: true;
+
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: root.info-w * root.progress-clamped;
+            height: 100%;
+            background: root.music-ink;
+        }
+    }
+
+    Text {
+        x: root.info-x;
+        y: root.times-y;
+        width: root.info-w;
+        height: root.times-h;
+        text: root.music-position;
+        font-family: Tokens.font-sans;
+        font-size: root.body-size;
+        font-weight: 600;
+        color: root.music-ink;
+        vertical-alignment: center;
+    }
+    Text {
+        x: root.info-x;
+        y: root.times-y;
+        width: root.info-w;
+        height: root.times-h;
+        text: root.music-duration;
+        font-family: Tokens.font-sans;
+        font-size: root.body-size;
+        font-weight: 600;
+        color: root.music-ink;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+
+    // Transport controls.
+    RoundButton {
+        x: root.info-x;
+        y: root.next-y;
+        width: root.prev-size;
+        height: root.prev-size;
+        kind: "prev";
+        fill-color: root.music-tile;
+        icon-color: root.music-ink;
+        clicked => { root.music-prev(); }
+    }
+    RoundButton {
+        x: root.play-x;
+        y: root.ctl-y;
+        width: root.play-size;
+        height: root.play-size;
+        kind: (root.music-has-track && root.music-playing) ? "pause" : "play";
+        fill-color: root.music-ink;
+        icon-color: #15161a;
+        icon-scale: 0.48;
+        clicked => { root.music-play(); }
+    }
+    RoundButton {
+        x: root.next-x;
+        y: root.next-y;
+        width: root.prev-size;
+        height: root.prev-size;
+        kind: "next";
+        fill-color: root.music-tile;
+        icon-color: root.music-ink;
+        clicked => { root.music-next(); }
+    }
+
+    // Volume level bar and rounded tile buttons.
+    Rectangle {
+        x: root.vol-x;
+        y: root.vol-y;
+        width: root.pair-w;
+        height: root.lvl-h;
+        border-radius: root.u * 0.010;
+        background: root.music-track;
+        clip: true;
+
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: root.pair-w * root.volume-clamped;
+            height: 100%;
+            background: root.music-ink;
+        }
+    }
+    VolumeButton {
+        x: root.vol-x;
+        y: root.pair-y;
+        width: root.vol-btn-size;
+        height: root.vol-btn-size;
+        glyph: "−";
+        glyph-size: root.u * 0.080;
+        fill-color: root.music-tile;
+        glyph-color: root.music-ink;
+        clicked => { root.music-volume-down(); }
+    }
+    VolumeButton {
+        x: root.vol-x + root.vol-btn-size + root.pair-gap;
+        y: root.pair-y;
+        width: root.vol-btn-size;
+        height: root.vol-btn-size;
+        glyph: "+";
+        glyph-size: root.u * 0.080;
+        fill-color: root.music-tile;
+        glyph-color: root.music-ink;
+        clicked => { root.music-volume-up(); }
+    }
+}
