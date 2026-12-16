@@ -4,6 +4,6 @@ A wall display for Android and jailbroken iPhones, with a shared Rust core, a Sw
 
 On Android it is also the launcher. **On iOS it needs a jailbroken device**; a stock iPhone is not supported.
 
-Early development: the first Android preview APKs are on [GitHub Releases](https://github.com/duhbinci/glance/releases/latest) — choose `armeabi-v7a` for 32-bit phones or `arm64-v8a` for 64-bit phones (Android 7.0 or newer). It is a standalone clock: swipe between the Home clock and the World clock compass dial, and tap a city label or drag the dial to switch cities. Helpers, weather, calendars, music and the other pages are not wired up yet.
+Early development: the first Android preview APKs are on [GitHub Releases](https://github.com/duhbinci/glance/releases/latest) — choose `android-arm32` for 32-bit phones (`armeabi-v7a`) or `android-arm64` for 64-bit phones (`arm64-v8a`), Android 7.0 or newer. It is a standalone clock: swipe between the Home clock and the World clock compass dial, and tap a city label or drag the dial to switch cities. Helpers, weather, calendars, music and the other pages are not wired up yet.
 
 The design is in [docs/plan.md](docs/plan.md), the [design system schema](docs/design-system.md), and the to-do list in [docs/milestones.md](docs/milestones.md).
