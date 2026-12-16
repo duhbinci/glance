@@ -28,7 +28,7 @@ use_aapt2 = true
 package = "dev.duhbinci.glance"
 apk_name = "glance"
 resources = "resources"
-java_sources = "java"
+kotlin_sources = "kotlin"
 build_targets = ["aarch64-linux-android"]
 strip = "strip"
 
