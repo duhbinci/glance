@@ -1,6 +1,6 @@
 # Glance: plan
 
-Status: 2026-12-16. Early development. The phases in section 14 are the to-do list.
+Status: 2026-12-16. Early development. The to-do list is in [milestones.md](milestones.md).
 
 ## 1. Goal
 
@@ -24,8 +24,8 @@ Not in this plan: use outside the home network, Play Store or App Store listing,
 
 | Topic | Decision | Reason |
 |---|---|---|
-| Android UI | [Slint](https://docs.slint.dev/latest/docs/slint/guide/platforms/mobile/general/), gated by a test on the POCO (phase 0) | Keeps Android in Rust, compiled, with no web view |
-| iOS and Mac UI | SwiftUI on the same Rust backend, through [UniFFI](https://github.com/mozilla/uniffi-rs) | Apple's own toolkit, and the code can later move into the SpringBoard tweak (phase 11) |
+| Android UI | [Slint](https://docs.slint.dev/latest/docs/slint/guide/platforms/mobile/general/), gated by a test on the POCO (milestone A2) | Keeps Android in Rust, compiled, with no web view |
+| iOS and Mac UI | SwiftUI on the same Rust backend, through [UniFFI](https://github.com/mozilla/uniffi-rs) | Apple's own toolkit, and the code can later move into the SpringBoard tweak (T1) |
 | Windows UI | Win32 from Rust, through the `windows` crate | Small, no extra runtime. The tray menu and a few simple windows need no larger toolkit |
 | Linux | Command line only: `glance-helper run`, `pair`, `devices`, `revoke`, `status` | Servers have no screen. A graphical interface is deferred |
 | If Slint fails the test | Jetpack Compose on Android, through the same UniFFI layer | Only the Android drawing code is lost |
@@ -44,14 +44,14 @@ Not in this plan: use outside the home network, Play Store or App Store listing,
 ## 3. Limits that change the request
 
 1. **Claude login inside the app is not allowed.** Anthropic's [legal page](https://code.claude.com/docs/en/legal-and-compliance) says it "does not permit third-party developers to offer Claude.ai login into their own applications". We keep today's method (the Claude Code status line reports usage to the helper) and extend it to several accounts per computer. See section 10.
-2. **iOS cannot replace the launcher**, list installed apps, or start arbitrary ones. On iPhone, Glance is a full-screen app. Guided Access can keep it in front. It can open other apps only through their URL schemes. This holds for the app. A later SpringBoard tweak is meant to lift it (phase 11).
+2. **iOS cannot replace the launcher**, list installed apps, or start arbitrary ones. On iPhone, Glance is a full-screen app. Guided Access can keep it in front. It can open other apps only through their URL schemes. This holds for the app. A later SpringBoard tweak is meant to lift it (T1).
 3. **Google sign-in has no simple cross-platform route.** Google [no longer supports](https://developers.google.com/identity/protocols/oauth2/native-app) custom URI redirects on Android and has deprecated loopback redirects for mobile clients. Its [device-code flow](https://developers.google.com/identity/protocols/oauth2/limited-input-device) has no calendar scope. Reading the phone's own Google accounts avoids all of this.
 4. **A work Outlook account may need approval** from the company's administrator, whatever we build. Test this early with the real account.
-5. **iOS means a jailbroken iPhone.** That is the only supported way to install Glance on iOS, and every public document says so. Installing on a jailbroken phone should avoid Apple's 7-day signing limit; phase 0 confirms it and picks the method. Building still needs a Mac and Xcode.
+5. **iOS means a jailbroken iPhone.** That is the only supported way to install Glance on iOS, and every public document says so. Installing on a jailbroken phone should avoid Apple's 7-day signing limit; milestone I1 confirms it and picks the method. Building still needs a Mac and Xcode.
    - A jailbreak that has to be started again from a computer after each reboot also affects Glance: until then the app may not open. The documents must mention it.
    - The 6s Plus stops at iOS 15, and iOS 15 is reported as the [oldest version Xcode 26 and 27 can target](https://developer.apple.com/forums/thread/838591). A later Xcode may drop it, so the Xcode version is pinned.
    - Newer system calls need an iOS 15 alternative, for example the calendar permission request, which changed in iOS 17.
-6. **The POCO may run 32-bit Android.** Some phones with this class of chip do, and then we need `armv7-linux-androideabi` instead of `aarch64-linux-android`. This is unverified, as no phone was attached while planning. It is the first check of phase 0.
+6. **The POCO may run 32-bit Android.** Some phones with this class of chip do, and then we need `armv7-linux-androideabi` instead of `aarch64-linux-android`. This is unverified, as no phone was attached while planning. It is one of the first checks of A2.
 
 ## 4. What must carry over
 
@@ -106,11 +106,11 @@ shared/              Rust only, no interface
   helper/            helper backend: server, pairing, modules, actions
   ffi/               UniFFI layer that gives Swift and Kotlin the backend
   design/            colour, size and spacing tokens, fonts, scenes
-android/             the app and launcher: Slint interface, Kotlin layer, Gradle project
+android/             the app and launcher: Slint interface, desktop preview, Kotlin layer, Gradle project
 ios/                 the app: SwiftUI interface, later the SpringBoard tweak
 mac/                 menu bar helper: SwiftUI interface, media control
 windows/             tray helper: Win32 interface in Rust, media control, installer
-linux/               command-line helper and its Docker image, and the app in a 1600x720 window for development
+linux/               command-line helper and its Docker image
 ```
 
 - **The backend is Rust.** Every network call, sign-in, token refresh, cache and rule lives in `shared/`. Platform folders never call a web service themselves.
@@ -257,7 +257,7 @@ Details that need care:
 - Declined meetings are hidden and cancelled ones removed.
 - An expired sign-in shows *Sign in again* on that account and keeps the others working.
 - The Microsoft app id ships with the app, since it is not a secret for this kind of sign-in, and can be replaced in settings by people whose company requires its own.
-- A company can refuse access to a work account. Phase 0 tests one, and the ICS link is the fallback.
+- A company can refuse access to a work account. Milestone A9 tests one, and the ICS link is the fallback.
 - Access is read-only. Tapping a meeting link opens it on the phone, or on the Mac through a helper action.
 
 ## 9. Weather, places and location
@@ -335,120 +335,23 @@ Loading raw `.slint` files on the phone is technically possible with `slint-inte
 | A fake update is served | Update files are signed, and the public key is built into the app and the helpers |
 | Secrets leak into logs | Secret types that cannot be printed, plus a test that searches the logs |
 
-## 14. Phases
+## 14. Milestones
 
-Each phase ends with something usable and a check that must pass. PhoneBox keeps running until phase 8.
+The to-do list is in [milestones.md](milestones.md), split by platform. Android comes first: A1 to A6 make it usable as the daily launcher without any helper. PhoneBox keeps running until A12.
 
-### Phase 0: prove the risky parts
+**Rollback:** until then, choose PhoneBox again on the phone. Its containers are untouched.
 
-Throwaway code on the real POCO C31.
-
-- [ ] Read the phone's Android version and supported ABIs.
-- [ ] Install the JDK, Android SDK and NDK on the development machine (none are present today).
-- [ ] Slint app with one heavy page: World clock with a city scene, the dial drag and scrolling text.
-- [ ] Nepali text renders correctly, including joined characters.
-- [ ] Works as the home app under MIUI, through a reboot.
-- [ ] Kotlin bridge: one permission request and one camera frame decoded in Rust.
-- [ ] A SwiftUI version of the page runs on the iPhone 6s Plus, built for iOS 15, with its data coming from Rust through UniFFI.
-- [ ] Install the unsigned `.ipa` on the jailbroken 6s Plus, choose the supported method, and check that it still opens after 7 days and after a reboot.
-- [ ] Work Outlook account: is consent for calendar reading granted?
-
-**Gate, on both phones:** the dial follows the finger without visible stutter (95% of frames under 20 ms), idle CPU stays under 3%, memory stays under 250 MB, and it runs for 24 hours without a crash. If Slint fails, use Compose on Android over the same core.
-
-### Phase 1: workspace and protocol
-
-- [ ] Workspace, `shared/protocol`, CI for Linux, Windows, macOS and Android.
-- [ ] `shared/helper`: TLS server, certificate creation, pairing, credentials, topics, commands.
-- [ ] Move `system`, `docker`, `downloads`, `media-library` and `github` from `feeder-rs` with their tests.
-- [ ] Docker build on its own port beside the current helper.
-
-**Gate:** a command-line test client pairs with the Docker helper and shows live figures. Wrong fingerprint, reused code and revoked phone are all refused, each with a test.
-
-### Phase 2: app shell and launcher
-
-- [ ] Page swiping, theme tokens, type scale, safe area, scrolling text, icons.
-- [ ] Storage, secret store, settings, helper list, QR scanning and typed pairing.
-- [ ] Home app, app drawer, safe screen.
-- [ ] Desktop development build with recorded data.
-- [ ] First-run setup: Home, add a helper, choose pages.
-
-From here on, the core and the UniFFI layer are also built for iOS in every phase, and a plain SwiftUI screen on the 6s Plus shows each new page model. The finished iOS pages follow in phase 9.
-
-**Gate:** pair with a helper by QR on the phone, reboot, and it reconnects by itself. A forced crash loop reaches the safe screen.
-
-### Phase 3: Home, World clock, Server
-
-- [ ] Weather, places, location, sun and moon, Bikram Sambat date.
-- [ ] Art moved to Rust. Cities without their own scene get a generic skyline.
-- [ ] Nepali digits, the Bikram Sambat date and the clock format become options.
-- [ ] Server page with several servers, and alerts.
-
-**Gate:** side-by-side screenshots against PhoneBox are approved. With Wi-Fi off, the pages show old data marked as old.
-
-### Phase 4: tray helper and Music
-
-- [ ] Windows tray helper (Win32, Rust) and Mac menu bar helper (SwiftUI over UniFFI) on the shared backend, with media control.
-- [ ] Music page, System page with GPU figures, Shortcuts with actions.
-- [ ] Installers and self-update.
-
-**Gate:** play, pause, next and volume work on Windows and macOS in under 300 ms, while the server's helper is switched off.
-
-### Phase 5: calendars
-
-- [ ] Phone accounts, Microsoft sign-in, CalDAV, ICS.
-- [ ] Account screen, calendar selection, merging of duplicates.
-- [ ] Calendar page, next meeting on Home, Focus page.
-
-**Gate:** two Google accounts, one Microsoft and one iCloud account run together for a week, and match the providers' own calendars, including moved and cancelled recurring meetings.
-
-### Phase 6: Claude, Sessions, Ship
-
-- [ ] Usage per profile, session hooks, GitHub reviews, the three pages.
-
-**Gate:** two Claude profiles on one computer show separate figures.
-
-### Phase 7: custom pages
-
-- [ ] Page format, widgets, editor, import and export, `custom` module.
-
-**Gate:** rebuild a simple version of the Server page in the editor, on the phone, without touching code.
-
-### Phase 8: switch over
-
-- [ ] Glance becomes the default launcher for a week, with PhoneBox still installed.
-- [ ] Go through section 4 page by page on the phone.
-- [ ] Retire the old PhoneBox setup. It lives in its own repository, so nothing here changes.
-
-**Rollback:** until the removal step, choose PhoneBox again on the phone. Its containers are untouched.
-
-### Phase 9: iOS
-
-- [ ] The 11 pages, settings, pairing and the custom page widgets in SwiftUI.
-- [ ] iOS platform layer: Keychain, location, camera, EventKit, sign-in.
-- [ ] Portrait layout, background and return behaviour, local-network permission.
-- [ ] Installing and updating on a jailbroken iPhone with the method chosen in phase 0, with a guide.
-
-**Gate:** pairing, Home, Music and Calendar work for a week on the iPhone 6s Plus.
-
-### Phase 10: public release
-
-- [ ] Everything in section 17.
-
-**Gate:** someone with no access to our network installs the app and one helper from the public instructions alone.
-
-### Phase 11: SpringBoard tweak (after the app works)
+### SpringBoard tweak (T1)
 
 Turns Glance into the home screen on a jailbroken iPhone. Not designed in detail yet. Starting point:
 
-- [ ] Choose the split. Preferred: a small tweak inside SpringBoard that shows Glance and passes on app launches, while Glance itself keeps running as a separate process. Drawing everything inside SpringBoard is the alternative.
-- [ ] Support rootless and rootful jailbreaks, whose file locations differ, or choose one.
-- [ ] Installed apps, their icons and starting them, behind the same `Launcher` trait as Android.
-- [ ] Honeycomb launcher in SwiftUI, like the Apple Watch home screen: round icons in a hexagon grid, larger in the middle and smaller towards the edge, moved by dragging in any direction. The layout maths lives in Rust, so Android can offer the same view. Earlier tweaks to study for behaviour, not code: [Bridge](https://www.idownloadblog.com/?p=1005329) (iOS 14 to 16, also rootless) and [Honey](https://www.idownloadblog.com/?p=739738) (iOS 11 and 12).
-- [ ] Test early that SwiftUI views work inside SpringBoard on the 6s Plus. [Orion](https://github.com/theos/orion) allows tweaks in Swift and supports rootless jailbreaks, but no source confirms this exact combination.
-- [ ] Off switch and recovery: if SpringBoard crashes after Glance loads, the next start leaves Glance off.
-- [ ] Package as `.deb` for jailbreak package managers, added to every release. This also gives iOS normal in-place updates.
-
-**Gate:** the 6s Plus uses Glance as its home screen for a week, and a forced crash brings back the normal home screen without a computer.
+- Choose the split. Preferred: a small tweak inside SpringBoard that shows Glance and passes on app launches, while Glance itself keeps running as a separate process. Drawing everything inside SpringBoard is the alternative.
+- Support rootless and rootful jailbreaks, whose file locations differ, or choose one.
+- Installed apps, their icons and starting them, behind the same `Launcher` trait as Android.
+- Honeycomb launcher in SwiftUI, like the Apple Watch home screen: round icons in a hexagon grid, larger in the middle and smaller towards the edge, moved by dragging in any direction. The layout maths lives in Rust, so Android can offer the same view. Earlier tweaks to study for behaviour, not code: [Bridge](https://www.idownloadblog.com/?p=1005329) (iOS 14 to 16, also rootless) and [Honey](https://www.idownloadblog.com/?p=739738) (iOS 11 and 12).
+- Test early that SwiftUI views work inside SpringBoard on the 6s Plus. [Orion](https://github.com/theos/orion) allows tweaks in Swift and supports rootless jailbreaks, but no source confirms this exact combination.
+- Off switch and recovery: if SpringBoard crashes after Glance loads, the next start leaves Glance off.
+- Package as `.deb` for jailbreak package managers, added to every release. This also gives iOS normal in-place updates.
 
 ## 15. Testing and releases
 
@@ -463,7 +366,7 @@ Every release is built from a version tag by CI and publishes everything togethe
 
 | File | For |
 |---|---|
-| `.apk` | Android, one per ABI that phase 0 shows is needed |
+| `.apk` | Android, one per ABI that A2 shows is needed |
 | `.ipa` | Jailbroken iPhones only, unsigned. The release notes say so next to the file |
 | `.exe` | Tray helper for Windows, installed per user |
 | `.dmg` | Tray helper for macOS, Apple silicon and Intel |
@@ -489,11 +392,11 @@ Two requirements. The first is never optional; the second saves download size.
 | Android | A patch from the installed APK to the new one. The app rebuilds the full APK, checks its hash and signature, and Android asks for confirmation |
 | Tray helpers | A patch from the installed version, checked the same way |
 | Docker | Image layers: dependencies and the binary sit in separate layers |
-| iOS (jailbroken) | The whole `.ipa`, installed over the old version. Patches only if the method chosen in phase 0 allows them |
+| iOS (jailbroken) | The whole `.ipa`, installed over the old version. Patches only if the method chosen in I1 allows them |
 
 - CI makes patches from the last three releases. From an older version, or if a patch fails its check, the updater downloads the full file.
 - A patch is never trusted by itself. Only the finished file's signature counts.
-- Phase 4 ships updates with full files first. Patches follow once their real size is measured, and stay only if they save enough to be worth it.
+- The first updates use full files. Patches follow once their real size is measured, and stay only if they save enough to be worth it.
 - While this repository is private, a helper with a read token can hand out the files on the local network. After it becomes public, they come from GitHub Releases. Only the address changes.
 
 - **Commits:** small, one change each.
@@ -502,8 +405,8 @@ Two requirements. The first is never optional; the second saves download size.
 
 | Risk | Likelihood | Response |
 |---|---|---|
-| The UI is too slow on the POCO or the 6s Plus | medium | Phase 0 decides before real work starts |
-| MIUI interferes with another launcher | medium | Tested in phase 0; fall back to a full-screen app that starts at boot |
+| The UI is too slow on the POCO or the 6s Plus | medium | A2 decides for Android and I1 for iPhone, before most pages exist |
+| MIUI interferes with another launcher | medium | Tested in A3; fall back to a full-screen app that starts at boot |
 | The two UIs drift apart | medium | Logic stays in page models, shared tokens, and the same test data rendered on both |
 | A later Xcode drops iOS 15 | medium | Pinned Xcode; the 6s Plus then stays on the last build it supports |
 | Company blocks calendar access | medium | ICS link for that account |
@@ -537,9 +440,10 @@ Made on 2026-12-16:
 2. The project is a generic open-source app and becomes public once finished.
 3. It must run at least on a jailbroken iPhone 6s Plus and the POCO C31. On iOS, only jailbroken devices are supported.
    The iOS app is the first step towards a SpringBoard tweak with a honeycomb launcher.
-4. Work calendars depend on the company's approval, tested in phase 0.
+4. Work calendars depend on the company's approval, tested in A9 or earlier.
 5. No F-Droid. Android users install the signed APK from GitHub Releases.
 6. The apps and helpers live in this repository, apart from the old PhoneBox setup.
 7. Every release publishes all installers, and updates install over the previous version.
 8. The iOS interface is SwiftUI. Android stays in Slint, and both share the Rust core.
 9. One folder per platform (`mac/`, `ios/`, `android/`, `windows/`, `linux/`) and a Rust backend in `shared/`. All service calls are in the backend, and each platform has its own interface: SwiftUI on iPhone and Mac, Win32 in Rust on Windows, Slint on Android, and a command line on Linux. A Linux interface is deferred.
+10. Android comes first. The work is split into milestones per platform, and the coder commits and pushes each one after review.
