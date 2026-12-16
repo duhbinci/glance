@@ -41,7 +41,7 @@ Slint draws its own controls. "Native" here means compiled and GPU-drawn, not An
 ## 3. Limits that change the request
 
 1. **Claude login inside the app is not allowed.** Anthropic's [legal page](https://code.claude.com/docs/en/legal-and-compliance) says it "does not permit third-party developers to offer Claude.ai login into their own applications". We keep today's method (the Claude Code status line reports usage to the helper) and extend it to several accounts per computer. See section 10.
-2. **iOS cannot replace the launcher**, list installed apps, or start arbitrary ones. On iPhone, Glance is a full-screen app. Guided Access can keep it in front. It can open other apps only through their URL schemes. A jailbreak could lift some of this, but the plan does not rely on it.
+2. **iOS cannot replace the launcher**, list installed apps, or start arbitrary ones. On iPhone, Glance is a full-screen app. Guided Access can keep it in front. It can open other apps only through their URL schemes. This holds for the app. A later SpringBoard tweak is meant to lift it (phase 11).
 3. **Google sign-in has no simple cross-platform route.** Google [no longer supports](https://developers.google.com/identity/protocols/oauth2/native-app) custom URI redirects on Android and has deprecated loopback redirects for mobile clients. Its [device-code flow](https://developers.google.com/identity/protocols/oauth2/limited-input-device) has no calendar scope. Reading the phone's own Google accounts avoids all of this.
 4. **A work Outlook account may need approval** from the company's administrator, whatever we build. Test this early with the real account.
 5. **iOS means a jailbroken iPhone.** That is the only supported way to install Glance on iOS, and every public document says so. Installing on a jailbroken phone should avoid Apple's 7-day signing limit; phase 0 confirms it and picks the method. Building still needs a Mac and Xcode.
@@ -123,6 +123,14 @@ Each is small and has a desktop fake, so most of the app can be developed and te
 | `Launcher` | installed apps, icons, start app | not available |
 | `WebSignIn` | Custom Tabs | `ASWebAuthenticationSession` |
 | `Display` | keep awake, immersive mode, brightness | keep awake, brightness |
+
+### Ready for a SpringBoard tweak
+
+On iOS, Glance starts as an app and is later meant to become a jailbreak tweak that changes SpringBoard, the iOS home screen. Three rules keep that possible without a rewrite:
+
+- `glance-core` is a plain library. It does not own the process, the main loop or the app lifecycle: whoever hosts it starts it, stops it and passes it a data folder.
+- Only `glance-platform` and `glance-app` know that they run inside an app. A tweak is one more host beside them.
+- Nothing that can crash or use much memory is designed to run inside SpringBoard, because a crash there takes down the whole home screen.
 
 ### State and storage
 
@@ -409,6 +417,18 @@ From here on, every phase also runs on the 6s Plus before it closes, so iOS prob
 
 **Gate:** someone with no access to our network installs the app and one helper from the public instructions alone.
 
+### Phase 11: SpringBoard tweak (after the app works)
+
+Turns Glance into the home screen on a jailbroken iPhone. Not designed in detail yet. Starting point:
+
+- [ ] Choose the split. Preferred: a small tweak inside SpringBoard that shows Glance and passes on app launches, while Glance itself keeps running as a separate process. Drawing everything inside SpringBoard is the alternative.
+- [ ] Support rootless and rootful jailbreaks, whose file locations differ, or choose one.
+- [ ] Installed apps, their icons and starting them, behind the same `Launcher` trait as Android.
+- [ ] Off switch and recovery: if SpringBoard crashes after Glance loads, the next start leaves Glance off.
+- [ ] Package as `.deb` for jailbreak package managers, added to every release. This also gives iOS normal in-place updates.
+
+**Gate:** the 6s Plus uses Glance as its home screen for a week, and a forced crash brings back the normal home screen without a computer.
+
 ## 15. Testing and releases
 
 - **Core and protocol:** unit tests, recorded responses for each provider, and property tests for recurring events and time zones.
@@ -494,6 +514,7 @@ Made on 2026-12-16:
 1. Claude usage comes through the helpers. There is no Claude login in the app.
 2. The project is a generic open-source app and becomes public once finished.
 3. It must run at least on a jailbroken iPhone 6s Plus and the POCO C31. On iOS, only jailbroken devices are supported.
+   The iOS app is the first step towards a SpringBoard tweak.
 4. Work calendars depend on the company's approval, tested in phase 0.
 5. No F-Droid. Android users install the signed APK from GitHub Releases.
 6. The apps and helpers live in this repository, apart from the old PhoneBox setup.
