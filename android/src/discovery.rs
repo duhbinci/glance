@@ -165,6 +165,24 @@ mod tests {
     }
 
     #[test]
+    fn addresses_are_capped_and_multicast_is_ignored() {
+        let mut expected: Vec<String> = (1..=12).map(|last| format!("192.0.2.{last}:80")).collect();
+        expected.sort();
+        expected.truncate(MAX_ADDRESSES);
+        let addresses = format_addresses(
+            (1..=12).map(|last| IpAddr::V4(Ipv4Addr::new(192, 0, 2, last))),
+            80,
+        );
+        assert_eq!(addresses, expected);
+
+        let multicast = [
+            IpAddr::V4(Ipv4Addr::new(224, 0, 0, 1)),
+            IpAddr::V6(Ipv6Addr::new(0xff02, 0, 0, 0, 0, 0, 0, 1)),
+        ];
+        assert!(format_addresses(multicast, 80).is_empty());
+    }
+
+    #[test]
     fn scoped_addresses_use_the_service_port() {
         let scoped = [
             ScopedIp::from(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 5))),

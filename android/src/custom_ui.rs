@@ -826,4 +826,57 @@ warn_above = 85
         assert!(!convert_shapes(&model).is_empty());
         assert!(!convert_texts(&model).is_empty());
     }
+
+    #[test]
+    fn closing_the_editor_repairs_an_empty_page_name() {
+        let mut state = CustomState::in_memory(CustomPages::new());
+        state.handle_action("add-page", 0, "");
+        state.set_editing(true);
+        state.handle_field("page-name", "");
+        assert_eq!(state.pages().pages[0].name, "");
+        state.set_editing(false);
+        assert_eq!(state.pages().pages[0].name, "Page 1");
+    }
+
+    #[test]
+    fn grid_fields_clamp_and_edits_stop_at_the_edges() {
+        let mut state = CustomState::in_memory(CustomPages::new());
+        state.handle_action("add-page", 0, "");
+        state.handle_action("add-widget", 0, "value");
+        state.handle_field("widget-w", "24");
+        assert_eq!(state.pages().pages[0].widgets[0].at.w, 12);
+        state.handle_field("widget-x", "23");
+        assert_eq!(state.pages().pages[0].widgets[0].at.x, 0);
+        let before = state.pages().pages[0].widgets[0].at;
+        state.handle_field("widget-h", "not a number");
+        assert_eq!(state.pages().pages[0].widgets[0].at, before);
+        state.handle_field("widget-y", "99");
+        let at = state.pages().pages[0].widgets[0].at;
+        assert!(u16::from(at.y) + u16::from(at.h) <= 6);
+
+        // A single widget cannot move and deleting it clears the selection.
+        state.handle_action("move-widget-up", 0, "");
+        assert_eq!(state.pages().pages[0].widgets.len(), 1);
+        state.handle_action("delete-widget", 0, "");
+        assert!(state.pages().pages[0].widgets.is_empty());
+        state.handle_action("move-widget-down", 0, "");
+        assert!(state.pages().pages[0].widgets.is_empty());
+    }
+
+    #[test]
+    fn imports_json_page_text_and_reports_failures() {
+        let mut state = CustomState::in_memory(CustomPages::new());
+        state.handle_field(
+            "import-text",
+            r#"{"name":"Json","grid":{"columns":6,"rows":4},"widgets":[{"kind":"text","at":{"x":0,"y":0,"w":2,"h":1},"label":"","text":"Hi"}]}"#,
+        );
+        state.handle_action("import", 0, "");
+        assert_eq!(state.pages().pages[0].name, "Json");
+        assert_eq!(state.status_text(), "Imported \"Json\"");
+
+        state.handle_field("import-text", "name = [");
+        state.handle_action("import", 0, "");
+        assert!(state.status_text().starts_with("Import failed"));
+        assert_eq!(state.pages().len(), 1);
+    }
 }

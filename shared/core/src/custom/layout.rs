@@ -648,14 +648,21 @@ pub fn layout_page(page: &CustomPage, context: &CustomContext) -> CustomPageMode
     let body_font = (usable_height * 0.042).max(text_floor);
     let detail_font = (usable_height * 0.036).max(text_floor);
 
-    let header_height = if orientation == Orientation::Portrait {
+    let header_row = if orientation == Orientation::Portrait {
         (usable_height * 0.10).clamp(44.0, 72.0)
     } else {
         (usable_height * 0.14).clamp(40.0, 56.0)
+    };
+    let grid_gap = (safe.h * 0.015).clamp(4.0, 10.0);
+    // Portrait stacks the title above a button row, so reserve both rows.
+    let header_height = if orientation == Orientation::Portrait {
+        let button_height = (height * 0.13).clamp(42.0, 54.0);
+        header_row + grid_gap + button_height
+    } else {
+        header_row
     }
     .min(safe.h * 0.4);
     let header = Rect::new(safe.x, safe.y, safe.w, header_height);
-    let grid_gap = (safe.h * 0.015).clamp(4.0, 10.0);
     let grid = Rect::new(
         safe.x,
         safe.y + header_height + grid_gap,
@@ -1562,6 +1569,19 @@ unit = "%"
                 }
             }
         }
+    }
+
+    #[test]
+    fn portrait_reserves_two_header_rows_before_the_grid() {
+        let page = parse_page_toml(RACK).unwrap();
+        let portrait = layout_page(&page, &context(360.0, 800.0, Insets::default()));
+        assert_eq!(portrait.orientation, Orientation::Portrait);
+        // Title row plus the button row the UI stacks below it.
+        assert!(portrait.grid.y - portrait.safe.y >= 90.0);
+
+        let landscape = layout_page(&page, &context(800.0, 360.0, Insets::default()));
+        assert_eq!(landscape.orientation, Orientation::Landscape);
+        assert!(landscape.grid.y - landscape.safe.y <= 66.0);
     }
 
     #[test]

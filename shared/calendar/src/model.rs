@@ -313,4 +313,39 @@ mod tests {
         assert_eq!(merged[0].status, EventStatus::Accepted);
         assert!(merged[0].meeting_link.is_some());
     }
+
+    #[test]
+    fn merge_is_sorted_and_independent_of_input_order() {
+        let mut later = event("b", "two", "2026-12-16T11:00:00Z", EventStatus::Accepted);
+        later.title = "Later".to_owned();
+        let mut earlier = event("a", "one", "2026-12-16T09:00:00Z", EventStatus::Accepted);
+        earlier.title = "Earlier".to_owned();
+        let forward = merge_events(&[later.clone(), earlier.clone()], &[]);
+        let reverse = merge_events(&[earlier, later], &[]);
+        assert_eq!(forward, reverse);
+        assert_eq!(forward[0].title, "Earlier");
+        assert_eq!(forward[1].title, "Later");
+    }
+
+    #[test]
+    fn visible_preference_keeps_the_calendar_colour_and_events() {
+        let pref = CalendarPref::visible(CalendarInfo {
+            id: "work".to_owned(),
+            name: "Work".to_owned(),
+            color: Some("#112233".to_owned()),
+        });
+        assert_eq!(pref.color.as_deref(), Some("#112233"));
+        assert!(!pref.hidden);
+        assert!(pref.include_on_home);
+        let kept = merge_events(
+            &[event(
+                "a",
+                "one",
+                "2026-12-16T10:00:00Z",
+                EventStatus::Accepted,
+            )],
+            &[pref],
+        );
+        assert_eq!(kept.len(), 1);
+    }
 }

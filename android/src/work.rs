@@ -1,4 +1,8 @@
-//! Views and sample/empty data for the Claude, Sessions and Ship pages.
+//! Views and empty states for the Claude, Sessions and Ship pages.
+//!
+//! The helper protocol has no Claude usage, AI session or GitHub module yet, so
+//! these pages always show an honest empty state. Sample builders are kept for
+//! unit tests only and never reach the UI.
 
 use glance_core::Timestamp;
 use glance_core::clock::{ClockModel, ClockOptions};
@@ -169,6 +173,7 @@ fn millis(instant: Timestamp) -> i64 {
         .saturating_add(i64::from(instant.subsec_nanosecond().max(0)) / 1_000_000)
 }
 
+#[cfg(test)]
 fn offset(now: Timestamp, seconds: i64) -> Timestamp {
     Timestamp::from_second(now.as_second().saturating_add(seconds)).unwrap_or(now)
 }
@@ -321,7 +326,8 @@ pub fn build_claude_view(accounts: &[ClaudeAccount], now: Timestamp) -> Vec<Clau
         .collect()
 }
 
-/// Two sample Claude profiles so the page can be previewed without a helper.
+/// Two sample Claude profiles used by the view tests.
+#[cfg(test)]
 pub fn sample_claude_accounts(now: Timestamp) -> Vec<ClaudeAccount> {
     vec![
         ClaudeAccount {
@@ -376,8 +382,8 @@ pub fn build_sessions_view(data: Option<&WorkData>, now: Timestamp) -> SessionsV
             reviews: SharedString::from("\u{2013}"),
             sessions: Vec::new(),
             github: Vec::new(),
-            list_empty: SharedString::from("No AI sessions running."),
-            github_empty: SharedString::from("Nothing waiting on GitHub."),
+            list_empty: SharedString::from("No AI sessions reported."),
+            github_empty: SharedString::from("No GitHub data yet."),
         };
     };
 
@@ -386,10 +392,10 @@ pub fn build_sessions_view(data: Option<&WorkData>, now: Timestamp) -> SessionsV
         .iter()
         .filter(|session| session.status == "busy")
         .count();
-    let reviews = data
-        .github
-        .as_ref()
-        .map_or(0, |github| github.review_requests.len());
+    let reviews_text = match &data.github {
+        Some(github) => github.review_requests.len().to_string(),
+        None => "\u{2013}".to_owned(),
+    };
 
     let sessions = data
         .sessions
@@ -458,13 +464,15 @@ pub fn build_sessions_view(data: Option<&WorkData>, now: Timestamp) -> SessionsV
         }
     }
 
-    let github_empty = github_error
-        .filter(|_| github.is_empty())
-        .unwrap_or_else(|| "Nothing waiting on GitHub.".to_owned());
+    let github_empty = match github_error.filter(|_| github.is_empty()) {
+        Some(error) => error,
+        None if data.github.is_none() => "GitHub not connected.".to_owned(),
+        None => "Nothing waiting on GitHub.".to_owned(),
+    };
 
     SessionsView {
         working: SharedString::from(working.to_string()),
-        reviews: SharedString::from(reviews.to_string()),
+        reviews: SharedString::from(reviews_text),
         sessions,
         github,
         list_empty: SharedString::from("No AI sessions running."),
@@ -472,7 +480,8 @@ pub fn build_sessions_view(data: Option<&WorkData>, now: Timestamp) -> SessionsV
     }
 }
 
-/// Sample AI sessions and GitHub review queue for the preview.
+/// Sample AI sessions and GitHub review queue used by the view tests.
+#[cfg(test)]
 pub fn sample_work(now: Timestamp) -> WorkData {
     WorkData {
         sessions: vec![
@@ -557,17 +566,18 @@ pub fn build_ship_view(data: Option<&ShipData>, now: Timestamp) -> ShipView {
             failed_runs: SharedString::from("\u{2013}"),
             shipped: Vec::new(),
             failed: Vec::new(),
-            shipped_empty: SharedString::from("Waiting for GitHub\u{2026}"),
-            failed_empty: SharedString::from("All green."),
+            shipped_empty: SharedString::from("No GitHub data yet."),
+            failed_empty: SharedString::from("No GitHub data yet."),
         };
     };
 
     let today = today_key(now);
-    let merged_today = data
-        .shipped
-        .iter()
-        .filter(|pull| today_key(pull.at) == today)
-        .count();
+    let merged_today = today.as_ref().map_or(0, |today| {
+        data.shipped
+            .iter()
+            .filter(|pull| today_key(pull.at).as_ref() == Some(today))
+            .count()
+    });
 
     let shipped = data
         .shipped
@@ -612,7 +622,8 @@ pub fn build_ship_view(data: Option<&ShipData>, now: Timestamp) -> ShipView {
     }
 }
 
-/// Sample merged PRs and failed Actions runs for the preview.
+/// Sample merged PRs and failed Actions runs used by the view tests.
+#[cfg(test)]
 pub fn sample_ship(now: Timestamp) -> ShipData {
     ShipData {
         shipped: vec![
@@ -662,20 +673,16 @@ pub fn sample_ship(now: Timestamp) -> ShipData {
     }
 }
 
-/// Applies sample or empty Claude, Sessions and Ship data to the UI.
-pub fn apply_to_ui(ui: &GlanceApp, now: Timestamp, phase: &str, empty: bool) {
-    let accounts = if empty {
-        Vec::new()
-    } else {
-        build_claude_view(&sample_claude_accounts(now), now)
-    };
+/// Applies Claude, Sessions and Ship values to the UI.
+///
+/// There is no helper source for these pages yet, so they show dashes and an
+/// empty prompt rather than made-up figures.
+pub fn apply_to_ui(ui: &GlanceApp, now: Timestamp, phase: &str, _empty: bool) {
+    let accounts: Vec<ClaudeAccountView> = Vec::new();
     ui.set_claude_accounts(ModelRc::new(VecModel::from(accounts)));
-    ui.set_claude_empty(SharedString::from(
-        "Open Claude Code on a computer to see its usage",
-    ));
+    ui.set_claude_empty(SharedString::from("Claude usage is not available yet."));
 
-    let work = if empty { None } else { Some(sample_work(now)) };
-    let sessions = build_sessions_view(work.as_ref(), now);
+    let sessions = build_sessions_view(None, now);
     ui.set_sessions_working(sessions.working);
     ui.set_sessions_reviews(sessions.reviews);
     ui.set_sessions_list(ModelRc::new(VecModel::from(sessions.sessions)));
@@ -683,8 +690,7 @@ pub fn apply_to_ui(ui: &GlanceApp, now: Timestamp, phase: &str, empty: bool) {
     ui.set_sessions_list_empty(sessions.list_empty);
     ui.set_sessions_github_empty(sessions.github_empty);
 
-    let ship_data = if empty { None } else { Some(sample_ship(now)) };
-    let ship = build_ship_view(ship_data.as_ref(), now);
+    let ship = build_ship_view(None, now);
     ui.set_ship_merged_today(ship.merged_today);
     ui.set_ship_failed_runs(ship.failed_runs);
     ui.set_ship_shipped(ModelRc::new(VecModel::from(ship.shipped)));
@@ -808,8 +814,16 @@ mod tests {
         assert_eq!(view.reviews.as_str(), "\u{2013}");
         assert!(view.sessions.is_empty());
         assert!(view.github.is_empty());
-        assert_eq!(view.list_empty.as_str(), "No AI sessions running.");
-        assert_eq!(view.github_empty.as_str(), "Nothing waiting on GitHub.");
+        assert_eq!(view.list_empty.as_str(), "No AI sessions reported.");
+        assert_eq!(view.github_empty.as_str(), "No GitHub data yet.");
+
+        let no_github = WorkData {
+            sessions: Vec::new(),
+            github: None,
+        };
+        let view = build_sessions_view(Some(&no_github), now);
+        assert_eq!(view.reviews.as_str(), "\u{2013}");
+        assert_eq!(view.github_empty.as_str(), "GitHub not connected.");
 
         let error = WorkData {
             sessions: Vec::new(),
@@ -856,8 +870,8 @@ mod tests {
         assert_eq!(view.failed_runs.as_str(), "\u{2013}");
         assert!(view.shipped.is_empty());
         assert!(view.failed.is_empty());
-        assert_eq!(view.shipped_empty.as_str(), "Waiting for GitHub\u{2026}");
-        assert_eq!(view.failed_empty.as_str(), "All green.");
+        assert_eq!(view.shipped_empty.as_str(), "No GitHub data yet.");
+        assert_eq!(view.failed_empty.as_str(), "No GitHub data yet.");
     }
 
     #[test]

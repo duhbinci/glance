@@ -1230,6 +1230,61 @@ mod tests {
         assert!(!snapshot.helpers[0].connected);
     }
 
+    fn stored(id: &str, name: &str) -> StoredHelper {
+        StoredHelper {
+            id: Ident::parse(id).unwrap(),
+            name: name.to_owned(),
+            version: "0.1.0".to_owned(),
+            fingerprint: [1; 32],
+            addresses: Vec::new(),
+            permissions: Permissions::default(),
+            credential: Secret::from_bytes([9; 32]),
+        }
+    }
+
+    #[test]
+    fn picker_cycles_between_helpers_and_forget_persists() {
+        let dir = TempDir::new();
+        let pairing_store = store(&dir);
+        pairing_store
+            .save(
+                &[
+                    stored("h0123456789abcdef", "First"),
+                    stored("hfedcba9876543210", "Second"),
+                ],
+                Some("h0123456789abcdef"),
+            )
+            .unwrap();
+        let manager = HelperManager::start_without_discovery(
+            Arc::clone(&pairing_store),
+            "Test phone".to_owned(),
+        )
+        .unwrap();
+        let handle = manager.handle();
+        assert_eq!(
+            handle.snapshot().selected.as_deref(),
+            Some("h0123456789abcdef")
+        );
+
+        assert!(handle.cycle_server(1));
+        wait_until(|| handle.snapshot().selected.as_deref() == Some("hfedcba9876543210"));
+        assert_eq!(
+            pairing_store.load().unwrap().selected.as_deref(),
+            Some("hfedcba9876543210")
+        );
+
+        assert!(handle.cycle_server(1));
+        wait_until(|| handle.snapshot().selected.as_deref() == Some("h0123456789abcdef"));
+
+        assert!(handle.forget("h0123456789abcdef"));
+        wait_until(|| handle.snapshot().helpers.len() == 1);
+        let loaded = pairing_store.load().unwrap();
+        assert_eq!(loaded.helpers.len(), 1);
+        assert_eq!(loaded.helpers[0].name, "Second");
+        assert_eq!(loaded.selected.as_deref(), Some("hfedcba9876543210"));
+        assert_eq!(handle.snapshot().pairing_status, "Forgot First");
+    }
+
     fn wait_until<F: Fn() -> bool>(predicate: F) {
         let start = std::time::Instant::now();
         while !predicate() {

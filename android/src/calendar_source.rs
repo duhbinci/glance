@@ -193,6 +193,9 @@ pub fn parse_snapshot(text: &str) -> DeviceSnapshot {
                         .to_owned();
                     let start = Timestamp::from_second(item.get("start")?.as_i64()?).ok()?;
                     let end = Timestamp::from_second(item.get("end")?.as_i64()?).ok()?;
+                    if end <= start {
+                        return None;
+                    }
                     Some(CalendarEvent {
                         uid,
                         account_id,
@@ -466,7 +469,8 @@ mod tests {
             "calendars":[{"id":"c1","account_id":"a1","name":"Main","color":"#112233","hidden":false,"show_in_next_meeting":true}],
             "events":[
                 {"uid":"u1","account_id":"a1","calendar_id":"c1","title":"Sync","start":1700000000,"end":1700003600,"all_day":false,"location":"Room","meeting_link":"https://meet.google.com/x","status":"tentative"},
-                {"uid":"bad","account_id":"a1","calendar_id":"c1","title":"Bad","start":"no","end":1700003600}
+                {"uid":"bad","account_id":"a1","calendar_id":"c1","title":"Bad","start":"no","end":1700003600},
+                {"uid":"inverted","account_id":"a1","calendar_id":"c1","title":"Inverted","start":1700003600,"end":1700000000}
             ]
         }"##;
         let snapshot = parse_snapshot(payload);

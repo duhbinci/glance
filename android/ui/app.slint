@@ -19,8 +19,11 @@ import { CustomPageScreen } from "custom.slint";
 import { AccountRowData, CalendarAccountsPage, CalendarRowData } from "calendar-accounts.slint";
 import { AgendaRow } from "calendar_types.slint";
 import { CalendarPage } from "calendar.slint";
+import { SettingsPlace } from "settings-types.slint";
+export { SettingsPlace }
 import { ServerPage } from "server.slint";
 import { PairingPage } from "pairing.slint";
+import { PermissionsPage } from "permissions-ui.slint";
 import { ServerContainerRow, ServerDiscoveredRow, ServerHelperRow } from "server_types.slint";
 export { ServerContainerRow, ServerDiscoveredRow, ServerHelperRow }
 
@@ -152,30 +155,31 @@ export component GlanceApp inherits Window {
     in property <bool> settings-reset-confirm: false;
     in property <string> settings-storage-status: "";
 
-    // Custom pages screen and editor state.
+    // Custom pages screen and editor state. Editable fields are in-out so the
+    // editor's text inputs stay two-way bound and follow the selection.
     in property <bool> custom-editing: false;
     in property <bool> custom-has-pages: false;
     in property <int> custom-page-count: 0;
     in property <int> custom-page-index: 0;
     in property <int> custom-widget-count: 0;
     in property <bool> custom-has-widget: false;
-    in property <string> custom-page-name: "";
+    in-out property <string> custom-page-name: "";
     in property <string> custom-page-counter: "";
     in property <string> custom-widget-kind: "text";
     in property <string> custom-widget-type-label: "Type: text";
-    in property <string> custom-widget-label: "";
-    in property <string> custom-widget-text: "";
-    in property <string> custom-widget-value: "";
-    in property <string> custom-widget-unit: "";
-    in property <string> custom-widget-timezone: "";
-    in property <string> custom-widget-min: "";
-    in property <string> custom-widget-max: "";
-    in property <string> custom-widget-warn: "";
-    in property <string> custom-widget-x: "0";
-    in property <string> custom-widget-y: "0";
-    in property <string> custom-widget-w: "4";
-    in property <string> custom-widget-h: "3";
-    in property <string> custom-import-text: "";
+    in-out property <string> custom-widget-label: "";
+    in-out property <string> custom-widget-text: "";
+    in-out property <string> custom-widget-value: "";
+    in-out property <string> custom-widget-unit: "";
+    in-out property <string> custom-widget-timezone: "";
+    in-out property <string> custom-widget-min: "";
+    in-out property <string> custom-widget-max: "";
+    in-out property <string> custom-widget-warn: "";
+    in-out property <string> custom-widget-x: "0";
+    in-out property <string> custom-widget-y: "0";
+    in-out property <string> custom-widget-w: "4";
+    in-out property <string> custom-widget-h: "3";
+    in-out property <string> custom-import-text: "";
     in property <string> custom-status: "";
     in property <[CustomShape]> custom-shapes: [];
     in property <[CustomText]> custom-texts: [];
@@ -215,8 +219,47 @@ export component GlanceApp inherits Window {
     in-out property <string> redirect-url;
     in-out property <string> client-id-input: "";
 
+    // Config panel (inside Settings): home, weather, places, clock and theme.
+    in property <string> config-home-name: "Kathmandu";
+    in property <string> config-home-detail: "";
+    in property <string> config-location-mode: "fixed";
+    in property <string> config-location-status: "Not asked";
+    in property <string> config-permission-summary: "Permissions: not checked";
+    in property <string> config-weather-status: "No weather yet";
+    in property <string> config-location-message: "";
+    in property <string> config-search-status: "";
+    in property <bool> config-busy: false;
+    in property <bool> config-twelve-hour: true;
+    in property <bool> config-nepali-digits: false;
+    in property <string> config-theme: "Auto";
+    in property <[SettingsPlace]> config-places: [];
+    in property <[SettingsPlace]> config-results: [];
+    callback config-toggle-clock();
+    callback config-toggle-nepali();
+    callback config-cycle-theme();
+    callback config-use-current();
+    callback config-use-fixed();
+    callback config-refresh-weather();
+    callback config-place-home(int);
+    callback config-place-up(int);
+    callback config-place-down(int);
+    callback config-place-delete(int);
+    callback config-search(string);
+    callback config-add-result(int);
+    callback config-open-permissions();
     in-out property <bool> server-open: false;
     in-out property <bool> pairing-open: false;
+    in-out property <bool> permissions-open: false;
+    in property <string> permissions-location-status: "Not asked";
+    in property <bool> permissions-location-granted: false;
+    in property <string> permissions-calendar-status: "Not asked";
+    in property <bool> permissions-calendar-granted: false;
+    in property <string> permissions-camera-status: "Not asked";
+    in property <bool> permissions-camera-granted: false;
+    in property <string> permissions-notifications-status: "Not asked";
+    in property <bool> permissions-notifications-granted: false;
+    in property <string> permissions-message: "";
+    in property <bool> permissions-busy: false;
     in property <string> server-helper-name: "No helper";
     in property <string> server-host: "No helper paired";
     in property <string> server-picker: "No servers";
@@ -295,6 +338,11 @@ export component GlanceApp inherits Window {
     callback settings-toggle-auto-check();
     callback settings-reset-requested();
     callback settings-close();
+    callback permissions-request-location();
+    callback permissions-request-calendar();
+    callback permissions-request-camera();
+    callback permissions-request-notifications();
+    callback permissions-open-settings();
 
     private property <length> safe-l: root.safe-area-insets.left + root.extra-inset-left;
     private property <length> safe-r: root.safe-area-insets.right + root.extra-inset-right;
@@ -591,6 +639,33 @@ export component GlanceApp inherits Window {
         download-update => { root.settings-download-update(); }
         install-update => { root.settings-install-update(); }
         toggle-auto-check => { root.settings-toggle-auto-check(); }
+        config-home-name: root.config-home-name;
+        config-home-detail: root.config-home-detail;
+        config-location-mode: root.config-location-mode;
+        config-location-status: root.config-location-status;
+        config-permission-summary: root.config-permission-summary;
+        config-weather-status: root.config-weather-status;
+        config-location-message: root.config-location-message;
+        config-search-status: root.config-search-status;
+        config-busy: root.config-busy;
+        config-twelve-hour: root.config-twelve-hour;
+        config-nepali-digits: root.config-nepali-digits;
+        config-theme: root.config-theme;
+        config-places: root.config-places;
+        config-results: root.config-results;
+        config-toggle-clock => { root.config-toggle-clock(); }
+        config-toggle-nepali => { root.config-toggle-nepali(); }
+        config-cycle-theme => { root.config-cycle-theme(); }
+        config-use-current => { root.config-use-current(); }
+        config-use-fixed => { root.config-use-fixed(); }
+        config-refresh-weather => { root.config-refresh-weather(); }
+        config-place-home(i) => { root.config-place-home(i); }
+        config-place-up(i) => { root.config-place-up(i); }
+        config-place-down(i) => { root.config-place-down(i); }
+        config-place-delete(i) => { root.config-place-delete(i); }
+        config-search(q) => { root.config-search(q); }
+        config-add-result(i) => { root.config-add-result(i); }
+        config-open-permissions => { root.permissions-open = true; root.config-open-permissions(); }
         reset-requested => { root.settings-reset-requested(); }
         calendar-accounts-requested => { root.calendar-accounts-open = true; }
         close-requested => { root.settings-close(); }
@@ -754,6 +829,34 @@ export component GlanceApp inherits Window {
         open-server => { root.pairing-open = false; }
     }
 
+    PermissionsPage {
+        visible: root.permissions-open;
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        inset-left: root.safe-l;
+        inset-top: root.safe-t;
+        inset-right: root.safe-r;
+        inset-bottom: root.safe-b;
+        location-status: root.permissions-location-status;
+        location-granted: root.permissions-location-granted;
+        calendar-status: root.permissions-calendar-status;
+        calendar-granted: root.permissions-calendar-granted;
+        camera-status: root.permissions-camera-status;
+        camera-granted: root.permissions-camera-granted;
+        notifications-status: root.permissions-notifications-status;
+        notifications-granted: root.permissions-notifications-granted;
+        message: root.permissions-message;
+        busy: root.permissions-busy;
+        request-location => { root.permissions-request-location(); }
+        request-calendar => { root.permissions-request-calendar(); }
+        request-camera => { root.permissions-request-camera(); }
+        request-notifications => { root.permissions-request-notifications(); }
+        open-settings => { root.permissions-open-settings(); }
+        close-requested => { root.permissions-open = false; }
+    }
+
     CustomPageScreen {
         x: 0;
         y: 0;
@@ -773,23 +876,23 @@ export component GlanceApp inherits Window {
         page-index: root.custom-page-index;
         widget-count: root.custom-widget-count;
         has-widget: root.custom-has-widget;
-        page-name: root.custom-page-name;
+        page-name <=> root.custom-page-name;
         page-counter: root.custom-page-counter;
         widget-kind: root.custom-widget-kind;
         widget-type-label: root.custom-widget-type-label;
-        widget-label: root.custom-widget-label;
-        widget-text: root.custom-widget-text;
-        widget-value: root.custom-widget-value;
-        widget-unit: root.custom-widget-unit;
-        widget-timezone: root.custom-widget-timezone;
-        widget-min: root.custom-widget-min;
-        widget-max: root.custom-widget-max;
-        widget-warn: root.custom-widget-warn;
-        widget-x: root.custom-widget-x;
-        widget-y: root.custom-widget-y;
-        widget-w: root.custom-widget-w;
-        widget-h: root.custom-widget-h;
-        import-text: root.custom-import-text;
+        widget-label <=> root.custom-widget-label;
+        widget-text <=> root.custom-widget-text;
+        widget-value <=> root.custom-widget-value;
+        widget-unit <=> root.custom-widget-unit;
+        widget-timezone <=> root.custom-widget-timezone;
+        widget-min <=> root.custom-widget-min;
+        widget-max <=> root.custom-widget-max;
+        widget-warn <=> root.custom-widget-warn;
+        widget-x <=> root.custom-widget-x;
+        widget-y <=> root.custom-widget-y;
+        widget-w <=> root.custom-widget-w;
+        widget-h <=> root.custom-widget-h;
+        import-text <=> root.custom-import-text;
         status: root.custom-status;
         page-rows: root.custom-page-rows;
         widget-rows: root.custom-widget-rows;

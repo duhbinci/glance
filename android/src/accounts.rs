@@ -24,6 +24,7 @@ use crate::ui::{AccountRowData, CalendarRowData};
 const ACCOUNT_FILE: &str = "calendar-accounts.json";
 const VAULT_DIR: &str = "calendar-vault";
 const CALENDAR_SYNC_DAYS: i64 = 30;
+const SIGN_IN_TIMEOUT_SECONDS: i64 = 600;
 
 static OAUTH_REDIRECT: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 
@@ -202,6 +203,7 @@ struct AccountState {
     selected_account: String,
     message: String,
     pending: Option<MicrosoftSignInStart>,
+    pending_until: Option<i64>,
     sign_in_url: String,
     read_only: bool,
     busy: bool,
@@ -499,6 +501,7 @@ fn complete_microsoft_redirect(
         let succeeded = match result {
             Ok(()) => {
                 guard.pending = None;
+                guard.pending_until = None;
                 guard.sign_in_url.clear();
                 guard.message = "Microsoft account signed in".to_owned();
                 guard.selected_account = pending.account_id.clone();
@@ -507,6 +510,7 @@ fn complete_microsoft_redirect(
             }
             Err(error) => {
                 guard.pending = None;
+                guard.pending_until = None;
                 guard.message = message_for_error(&error);
                 false
             }
@@ -526,12 +530,27 @@ fn start_poll(ui: &GlanceApp, state: Rc<RefCell<AccountState>>, timer: Rc<Timer>
             timer_handle.stop();
             return;
         };
-        let pending = state
-            .try_borrow()
-            .map(|guard| guard.pending.is_some())
-            .unwrap_or(false);
+        let Ok(guard) = state.try_borrow() else {
+            // A sign-in or sync is using the state; retry on the next tick instead of losing the redirect.
+            return;
+        };
+        let pending_until = guard.pending_until;
+        let pending = guard.pending.is_some();
+        drop(guard);
         if !pending {
             let _ = take_oauth_redirect();
+            timer_handle.stop();
+            return;
+        }
+        if pending_until.is_some_and(|until| Timestamp::now().as_second() > until) {
+            let _ = take_oauth_redirect();
+            if let Ok(mut guard) = state.try_borrow_mut() {
+                guard.pending = None;
+                guard.pending_until = None;
+                guard.sign_in_url.clear();
+                guard.message = "Sign-in timed out; start again".to_owned();
+                apply_to_ui(&ui, &guard);
+            }
             timer_handle.stop();
             return;
         }
@@ -573,6 +592,7 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
         selected_account: String::new(),
         message: String::new(),
         pending: None,
+        pending_until: None,
         sign_in_url: String::new(),
         read_only: options.at.is_some(),
         busy: false,
@@ -662,17 +682,24 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
                 (!tenant.trim().is_empty()).then_some(tenant.as_str()),
             );
             let result = match added {
-                Ok(id) => {
-                    guard.selected_account = id.clone();
-                    begin_microsoft_sign_in(&guard.settings, &id)
-                }
+                Ok(id) => match begin_microsoft_sign_in(&guard.settings, &id) {
+                    Ok(start) => Ok((id, start)),
+                    Err(error) => {
+                        // The placeholder account is useless without a sign-in URL; keep the list clean.
+                        guard.settings.remove_account(&id);
+                        Err(error)
+                    }
+                },
                 Err(error) => Err(error),
             };
             match result {
-                Ok(start) => {
+                Ok((id, start)) => {
+                    guard.selected_account = id;
                     guard.sign_in_url = start.authorize_url.clone();
                     let opened = open_browser(&start.authorize_url);
                     guard.pending = Some(start);
+                    guard.pending_until =
+                        Some(Timestamp::now().as_second() + SIGN_IN_TIMEOUT_SECONDS);
                     guard.message = if opened {
                         "Complete sign-in in the browser, then return to Glance".to_owned()
                     } else {
@@ -706,12 +733,51 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
                 Ok(guard) => guard,
                 Err(_) => return,
             };
+            match guard.settings.account(&account_id) {
+                None => {
+                    guard.message = "Select an account first".to_owned();
+                    apply_to_ui(&ui, &guard);
+                    return;
+                }
+                Some(account) if account.provider != glance_calendar::ProviderKind::Microsoft => {
+                    guard.message =
+                        "Only Microsoft accounts sign in here; remove and re-add this account"
+                            .to_owned();
+                    apply_to_ui(&ui, &guard);
+                    return;
+                }
+                Some(_) => {}
+            }
+            // Reopening the browser keeps the PKCE verifier the user may already have copied.
+            if let Some(existing) = guard
+                .pending
+                .clone()
+                .filter(|pending| pending.account_id == account_id)
+            {
+                guard.selected_account = account_id;
+                guard.sign_in_url = existing.authorize_url.clone();
+                let opened = open_browser(&existing.authorize_url);
+                guard.pending_until = Some(Timestamp::now().as_second() + SIGN_IN_TIMEOUT_SECONDS);
+                guard.message = if opened {
+                    "Complete sign-in in the browser, then return to Glance".to_owned()
+                } else {
+                    "Sign-in URL ready; paste the redirect URL below".to_owned()
+                };
+                drop(guard);
+                if let Ok(guard) = state.try_borrow() {
+                    apply_to_ui(&ui, &guard);
+                }
+                start_poll(&ui, state.clone(), timer.clone());
+                return;
+            }
             match begin_microsoft_sign_in(&guard.settings, &account_id) {
                 Ok(start) => {
                     guard.selected_account = account_id;
                     guard.sign_in_url = start.authorize_url.clone();
                     let opened = open_browser(&start.authorize_url);
                     guard.pending = Some(start);
+                    guard.pending_until =
+                        Some(Timestamp::now().as_second() + SIGN_IN_TIMEOUT_SECONDS);
                     guard.message = if opened {
                         "Complete sign-in in the browser, then return to Glance".to_owned()
                     } else {
@@ -1113,6 +1179,53 @@ mod tests {
     }
 
     #[test]
+    fn phone_account_ids_are_stable_and_labels_are_bounded() {
+        let first = phone_account_id("com.google:user@example.test");
+        assert_eq!(first, phone_account_id("com.google:user@example.test"));
+        assert_ne!(first, phone_account_id("com.google:other@example.test"));
+        assert!(first.starts_with("phone-"));
+        assert_eq!(phone_account_label("  Work\n"), "Work");
+        assert_eq!(phone_account_label("   "), "Phone account");
+        assert_eq!(phone_account_label(&"x".repeat(100)).chars().count(), 64);
+    }
+
+    #[test]
+    fn calendar_colors_cycle_through_the_palette() {
+        assert_eq!(next_calendar_color(None), CALENDAR_COLORS[0]);
+        assert_eq!(
+            next_calendar_color(Some(CALENDAR_COLORS[0])),
+            CALENDAR_COLORS[1]
+        );
+        assert_eq!(next_calendar_color(Some("#ffffff")), CALENDAR_COLORS[0]);
+        assert_eq!(
+            next_calendar_color(Some(CALENDAR_COLORS[5])),
+            CALENDAR_COLORS[0]
+        );
+    }
+
+    #[test]
+    fn error_messages_are_readable_and_bounded() {
+        let long = CalendarError::Storage("x".repeat(400));
+        let text = message_for_error(&long);
+        assert_eq!(text.chars().count(), 180);
+        let blank = message_for_error(&CalendarError::Storage("   ".to_owned()));
+        assert!(!blank.trim().is_empty());
+        let auth = message_for_error(&CalendarError::AuthExpired);
+        assert!(auth.contains("sign in again"));
+    }
+
+    #[test]
+    fn sync_range_covers_yesterday_through_thirty_days() {
+        let now: Timestamp = "2026-12-16T12:09:00Z".parse().unwrap();
+        let range = sync_range(now).unwrap();
+        assert_eq!(range.start.as_second(), now.as_second() - 86_400);
+        assert_eq!(
+            range.end.as_second(),
+            now.as_second() + CALENDAR_SYNC_DAYS * 86_400
+        );
+    }
+
+    #[test]
     fn view_rows_keep_provider_status_and_calendar_preferences() {
         let mut settings = AppSettings::default();
         let mut account =
@@ -1144,6 +1257,7 @@ mod tests {
             selected_account: view.accounts[0].id.clone(),
             message: String::new(),
             pending: None,
+            pending_until: None,
             sign_in_url: String::new(),
             read_only: true,
             busy: false,

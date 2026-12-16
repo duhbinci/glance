@@ -70,7 +70,7 @@ component CustomButton inherits Rectangle {
 
 component FieldRow inherits Rectangle {
     in property <string> caption;
-    in property <string> value;
+    in-out property <string> value;
     in property <string> field-name;
     in property <length> text-size: 12px;
     callback edited(string, string);
@@ -105,7 +105,7 @@ component FieldRow inherits Rectangle {
             y: 0;
             width: parent.width - 16px;
             height: parent.height;
-            text: root.value;
+            text <=> root.value;
             font-family: Tokens.font-mono;
             font-size: root.text-size;
             color: #eef2f8;
@@ -254,23 +254,23 @@ export component CustomPageScreen inherits Rectangle {
     in property <int> page-index: 0;
     in property <int> widget-count: 0;
     in property <bool> has-widget: false;
-    in property <string> page-name: "";
+    in-out property <string> page-name: "";
     in property <string> page-counter: "";
     in property <string> widget-kind: "text";
     in property <string> widget-type-label: "Type: text";
-    in property <string> widget-label: "";
-    in property <string> widget-text: "";
-    in property <string> widget-value: "";
-    in property <string> widget-unit: "";
-    in property <string> widget-timezone: "";
-    in property <string> widget-min: "";
-    in property <string> widget-max: "";
-    in property <string> widget-warn: "";
-    in property <string> widget-x: "0";
-    in property <string> widget-y: "0";
-    in property <string> widget-w: "4";
-    in property <string> widget-h: "3";
-    in property <string> import-text: "";
+    in-out property <string> widget-label: "";
+    in-out property <string> widget-text: "";
+    in-out property <string> widget-value: "";
+    in-out property <string> widget-unit: "";
+    in-out property <string> widget-timezone: "";
+    in-out property <string> widget-min: "";
+    in-out property <string> widget-max: "";
+    in-out property <string> widget-warn: "";
+    in-out property <string> widget-x: "0";
+    in-out property <string> widget-y: "0";
+    in-out property <string> widget-w: "4";
+    in-out property <string> widget-h: "3";
+    in-out property <string> import-text: "";
     in property <string> status: "";
     in property <[EditorPageRow]> page-rows;
     in property <[EditorWidgetRow]> widget-rows;
@@ -289,11 +289,17 @@ export component CustomPageScreen inherits Rectangle {
     private property <length> safe-h: max(0px, root.height - root.inset-bottom - root.gutter-y - root.safe-y);
     private property <bool> portrait: root.height > root.width;
     private property <length> usable-h: max(1px, root.height - root.inset-top - root.inset-bottom);
-    private property <length> header-h: min(root.portrait ? max(44px, min(root.usable-h * 0.10, 72px)) : max(40px, min(root.usable-h * 0.14, 56px)), root.safe-h * 0.4);
+    private property <length> header-row-h: root.portrait ? max(44px, min(root.usable-h * 0.10, 72px)) : max(40px, min(root.usable-h * 0.14, 56px));
     private property <length> header-gap: max(4px, min(root.safe-h * 0.015, 10px));
+    // Portrait puts the title above a full button row; landscape keeps one row.
+    private property <length> header-h: min(root.portrait ? root.header-row-h + root.header-gap + root.button-h : root.header-row-h, root.safe-h * 0.4);
+    private property <length> header-buttons-y: root.safe-y + (root.portrait
+        ? min(root.header-row-h + root.header-gap, max(0px, root.header-h - root.button-h))
+        : max(0px, (root.header-h - root.button-h) / 2));
+    private property <length> editor-header-h: root.header-row-h;
 
     private property <length> floor: Tokens.text-floor(root.height);
-    private property <length> title-size: max(root.floor, min(Tokens.text-callout(root.height), root.header-h * 0.55));
+    private property <length> title-size: max(root.floor, min(Tokens.text-callout(root.height), root.header-row-h * 0.55));
     private property <length> button-h: max(42px, min(root.height * 0.13, 54px));
     private property <length> button-text: max(root.floor, min(Tokens.text-caption(root.height), root.button-h * 0.48));
     private property <length> header-gap-x: max(6px, min(root.safe-w * 0.012, 12px));
@@ -358,8 +364,8 @@ export component CustomPageScreen inherits Rectangle {
     if (!root.editing) : Text {
         x: root.safe-x;
         y: root.safe-y;
-        width: max(0px, root.home-x - root.safe-x - root.header-gap-x);
-        height: root.header-h;
+        width: root.portrait ? root.safe-w : max(0px, root.home-x - root.safe-x - root.header-gap-x);
+        height: root.header-row-h;
         text: root.has-pages ? root.page-name : "Custom pages";
         font-family: Tokens.font-sans;
         font-size: root.title-size;
@@ -371,7 +377,7 @@ export component CustomPageScreen inherits Rectangle {
     }
     if (!root.editing) : CustomButton {
         x: root.edit-x;
-        y: root.safe-y + (root.header-h - root.button-h) / 2;
+        y: root.header-buttons-y;
         width: root.edit-w;
         height: root.button-h;
         label: root.has-pages ? "Edit" : "New";
@@ -387,7 +393,7 @@ export component CustomPageScreen inherits Rectangle {
     }
     if (!root.editing && root.has-pages && root.page-count > 1) : CustomButton {
         x: root.prev-x;
-        y: root.safe-y + (root.header-h - root.button-h) / 2;
+        y: root.header-buttons-y;
         width: root.nav-w;
         height: root.button-h;
         label: "\u{2039}";
@@ -396,7 +402,7 @@ export component CustomPageScreen inherits Rectangle {
     }
     if (!root.editing && root.has-pages && root.page-count > 1) : CustomButton {
         x: root.next-x;
-        y: root.safe-y + (root.header-h - root.button-h) / 2;
+        y: root.header-buttons-y;
         width: root.nav-w;
         height: root.button-h;
         label: "\u{203a}";
@@ -405,7 +411,7 @@ export component CustomPageScreen inherits Rectangle {
     }
     if (!root.editing) : CustomButton {
         x: root.home-x;
-        y: root.safe-y + (root.header-h - root.button-h) / 2;
+        y: root.header-buttons-y;
         width: root.edit-w;
         height: root.button-h;
         label: "Home";
@@ -447,7 +453,7 @@ export component CustomPageScreen inherits Rectangle {
         x: root.safe-x;
         y: root.safe-y;
         width: max(0px, root.edit-x - root.safe-x - root.header-gap-x);
-        height: root.header-h;
+        height: root.editor-header-h;
         text: "Custom pages";
         font-family: Tokens.font-sans;
         font-size: root.title-size;
@@ -459,7 +465,7 @@ export component CustomPageScreen inherits Rectangle {
     }
     if (root.editing) : CustomButton {
         x: root.edit-x;
-        y: root.safe-y + (root.header-h - root.button-h) / 2;
+        y: root.safe-y + (root.editor-header-h - root.button-h) / 2;
         width: root.edit-w;
         height: root.button-h;
         label: "Done";
@@ -470,9 +476,9 @@ export component CustomPageScreen inherits Rectangle {
 
     if (root.editing) : Flickable {
         x: root.safe-x;
-        y: root.safe-y + root.header-h + root.header-gap;
+        y: root.safe-y + root.editor-header-h + root.header-gap;
         width: root.safe-w;
-        height: max(0px, root.safe-h - root.header-h - root.header-gap);
+        height: max(0px, root.safe-h - root.editor-header-h - root.header-gap);
         content-width: root.safe-w;
         content-height: root.editor-content-height;
 
@@ -520,7 +526,7 @@ export component CustomPageScreen inherits Rectangle {
             width: root.safe-w;
             height: root.field-h;
             caption: "Page name";
-            value: root.page-name;
+            value <=> root.page-name;
             field-name: "page-name";
             text-size: root.floor;
             edited(field-name, value) => { root.field(field-name, value); }
@@ -616,7 +622,7 @@ export component CustomPageScreen inherits Rectangle {
             width: root.safe-w;
             height: root.field-h;
             caption: "Label";
-            value: root.widget-label;
+            value <=> root.widget-label;
             field-name: "widget-label";
             text-size: root.floor;
             edited(field-name, value) => { root.field(field-name, value); }
@@ -627,7 +633,7 @@ export component CustomPageScreen inherits Rectangle {
             width: root.safe-w;
             height: root.field-h;
             caption: "Text";
-            value: root.widget-text;
+            value <=> root.widget-text;
             field-name: "widget-text";
             text-size: root.floor;
             edited(field-name, value) => { root.field(field-name, value); }
@@ -638,7 +644,7 @@ export component CustomPageScreen inherits Rectangle {
             width: root.safe-w;
             height: root.field-h;
             caption: "Value path";
-            value: root.widget-value;
+            value <=> root.widget-value;
             field-name: "widget-value";
             text-size: root.floor;
             edited(field-name, value) => { root.field(field-name, value); }
@@ -649,7 +655,7 @@ export component CustomPageScreen inherits Rectangle {
             width: root.safe-w;
             height: root.field-h;
             caption: "Unit";
-            value: root.widget-unit;
+            value <=> root.widget-unit;
             field-name: "widget-unit";
             text-size: root.floor;
             edited(field-name, value) => { root.field(field-name, value); }
@@ -660,7 +666,7 @@ export component CustomPageScreen inherits Rectangle {
             width: root.safe-w;
             height: root.field-h;
             caption: "Time zone";
-            value: root.widget-timezone;
+            value <=> root.widget-timezone;
             field-name: "widget-timezone";
             text-size: root.floor;
             edited(field-name, value) => { root.field(field-name, value); }
@@ -671,7 +677,7 @@ export component CustomPageScreen inherits Rectangle {
             width: root.safe-w;
             height: root.field-h;
             caption: "Min";
-            value: root.widget-min;
+            value <=> root.widget-min;
             field-name: "widget-min";
             text-size: root.floor;
             edited(field-name, value) => { root.field(field-name, value); }
@@ -682,7 +688,7 @@ export component CustomPageScreen inherits Rectangle {
             width: root.safe-w;
             height: root.field-h;
             caption: "Max";
-            value: root.widget-max;
+            value <=> root.widget-max;
             field-name: "widget-max";
             text-size: root.floor;
             edited(field-name, value) => { root.field(field-name, value); }
@@ -693,7 +699,7 @@ export component CustomPageScreen inherits Rectangle {
             width: root.safe-w;
             height: root.field-h;
             caption: "Warn above";
-            value: root.widget-warn;
+            value <=> root.widget-warn;
             field-name: "widget-warn";
             text-size: root.floor;
             edited(field-name, value) => { root.field(field-name, value); }
@@ -704,7 +710,7 @@ export component CustomPageScreen inherits Rectangle {
             width: root.safe-w;
             height: root.field-h;
             caption: "Column X";
-            value: root.widget-x;
+            value <=> root.widget-x;
             field-name: "widget-x";
             text-size: root.floor;
             edited(field-name, value) => { root.field(field-name, value); }
@@ -715,7 +721,7 @@ export component CustomPageScreen inherits Rectangle {
             width: root.safe-w;
             height: root.field-h;
             caption: "Row Y";
-            value: root.widget-y;
+            value <=> root.widget-y;
             field-name: "widget-y";
             text-size: root.floor;
             edited(field-name, value) => { root.field(field-name, value); }
@@ -726,7 +732,7 @@ export component CustomPageScreen inherits Rectangle {
             width: root.safe-w;
             height: root.field-h;
             caption: "Columns";
-            value: root.widget-w;
+            value <=> root.widget-w;
             field-name: "widget-w";
             text-size: root.floor;
             edited(field-name, value) => { root.field(field-name, value); }
@@ -737,7 +743,7 @@ export component CustomPageScreen inherits Rectangle {
             width: root.safe-w;
             height: root.field-h;
             caption: "Rows";
-            value: root.widget-h;
+            value <=> root.widget-h;
             field-name: "widget-h";
             text-size: root.floor;
             edited(field-name, value) => { root.field(field-name, value); }
@@ -777,7 +783,7 @@ export component CustomPageScreen inherits Rectangle {
                 y: 6px;
                 width: parent.width - 16px;
                 height: parent.height - 12px;
-                text: root.import-text;
+                text <=> root.import-text;
                 font-family: Tokens.font-mono;
                 font-size: max(root.floor, min(Tokens.text-note(root.height), 16px));
                 color: #eef2f8;

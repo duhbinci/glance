@@ -103,20 +103,40 @@ export component CalendarAccountsPage inherits Rectangle {
     private property <color> ink: #eef2f8;
     private property <color> soft: #aab4c0;
     private property <color> accent: #ff5a62;
-    private property <length> gutter: Tokens.gutter(root.width);
+    private property <bool> portrait: Tokens.is-portrait(root.width, root.height);
+    private property <length> gutter: root.portrait ? 20px : Tokens.gutter(root.width);
+    private property <length> content-w: root.width - root.inset-left - root.inset-right - 2 * root.gutter;
     private property <length> left-x: root.inset-left + root.gutter;
-    private property <length> left-w: (root.width - root.inset-left - root.inset-right - 2 * root.gutter) * 0.44;
-    private property <length> right-x: root.left-x + root.left-w + 16px;
-    private property <length> right-w: root.width - root.inset-right - root.gutter - root.right-x;
-    private property <length> top-y: root.inset-top + 56px;
+    private property <length> left-w: root.portrait ? root.content-w : root.content-w * 0.44;
+    private property <length> right-x: root.portrait ? root.left-x : root.left-x + root.left-w + 16px;
+    private property <length> right-w: root.portrait
+        ? root.content-w
+        : root.width - root.inset-right - root.gutter - root.right-x;
+    private property <length> header-h: root.portrait ? 88px : 56px;
+    private property <length> top-y: root.inset-top + root.header-h;
     private property <length> body-h: root.height - root.top-y - root.inset-bottom - 12px;
+    private property <length> account-h: root.portrait ? root.body-h * 0.20 : root.body-h * 0.50;
+    private property <length> calendar-h: root.portrait ? root.body-h * 0.20 : root.body-h * 0.50 - 42px;
+    private property <length> calendar-label-y: root.portrait
+        ? root.top-y + 18px + root.account-h + 10px
+        : root.top-y + 24px + root.body-h * 0.50;
+    private property <length> calendar-box-y: root.portrait
+        ? root.calendar-label-y + 16px
+        : root.top-y + 42px + root.body-h * 0.50;
+    // The direct sign-in form starts below the two lists in portrait and beside them in landscape.
+    private property <length> right-y: root.portrait
+        ? root.calendar-box-y + root.calendar-h + 12px
+        : root.top-y;
+    private property <length> form-height: root.add-mode == "caldav"
+        ? 246px
+        : root.add-mode == "ics" ? 200px : 254px;
 
     // Header: where to sign in, plus Android's own phone-account screen entries.
     private property <length> back-x: root.width - root.inset-right - root.gutter - 86px;
     Text {
         x: root.left-x;
         y: root.inset-top + 4px;
-        width: root.left-w;
+        width: root.portrait ? root.content-w - 76px : root.left-w;
         height: 22px;
         text: "CALENDAR ACCOUNTS";
         font-family: Tokens.font-mono;
@@ -128,6 +148,7 @@ export component CalendarAccountsPage inherits Rectangle {
     }
     Text {
         x: root.left-x;
+        visible: !root.portrait;
         y: root.inset-top + 25px;
         width: root.left-w * 0.95;
         height: 24px;
@@ -140,34 +161,34 @@ export component CalendarAccountsPage inherits Rectangle {
         overflow: clip;
     }
     AccountsButton {
-        x: root.back-x - 6px - 136px - 6px - 150px;
-        y: root.inset-top + 8px;
-        width: 150px;
-        height: 34px;
+        x: root.portrait ? root.left-x : root.back-x - 6px - 136px - 6px - 150px;
+        y: root.portrait ? root.inset-top + 40px : root.inset-top + 8px;
+        width: root.portrait ? (root.content-w - 8px) / 2 : 150px;
+        height: root.portrait ? 32px : 34px;
         label: "Add Google account";
         primary: true;
         clicked => { root.add-phone-account("google"); }
     }
     AccountsButton {
-        x: root.back-x - 6px - 136px;
-        y: root.inset-top + 8px;
-        width: 136px;
-        height: 34px;
+        x: root.portrait ? root.left-x + (root.content-w + 8px) / 2 : root.back-x - 6px - 136px;
+        y: root.portrait ? root.inset-top + 40px : root.inset-top + 8px;
+        width: root.portrait ? (root.content-w - 8px) / 2 : 136px;
+        height: root.portrait ? 32px : 34px;
         label: "Add phone account";
         clicked => { root.add-phone-account("phone"); }
     }
     AccountsButton {
-        x: root.back-x;
-        y: root.inset-top + 6px;
-        width: 86px;
-        height: 38px;
+        x: root.portrait ? root.width - root.inset-right - root.gutter - 70px : root.back-x;
+        y: root.portrait ? root.inset-top + 4px : root.inset-top + 6px;
+        width: root.portrait ? 70px : 86px;
+        height: root.portrait ? 32px : 38px;
         label: "Back";
         clicked => { root.close-requested(); }
     }
     Rectangle {
         x: root.left-x;
-        y: root.inset-top + 50px;
-        width: root.width - root.left-x - root.inset-right - root.gutter;
+        y: root.inset-top + (root.portrait ? 80px : 50px);
+        width: root.portrait ? root.content-w : root.width - root.left-x - root.inset-right - root.gutter;
         height: 1px;
         background: #ffffff1f;
     }
@@ -188,7 +209,7 @@ export component CalendarAccountsPage inherits Rectangle {
         x: root.left-x;
         y: root.top-y + 18px;
         width: root.left-w;
-        height: root.body-h * 0.50;
+        height: root.account-h;
         border-radius: 8px;
         background: #ffffff0a;
         border-width: 1px;
@@ -277,7 +298,7 @@ export component CalendarAccountsPage inherits Rectangle {
 
     Text {
         x: root.left-x;
-        y: root.top-y + 24px + root.body-h * 0.50;
+        y: root.calendar-label-y;
         height: 16px;
         text: "CALENDARS";
         font-family: Tokens.font-mono;
@@ -288,9 +309,9 @@ export component CalendarAccountsPage inherits Rectangle {
     }
     Rectangle {
         x: root.left-x;
-        y: root.top-y + 42px + root.body-h * 0.50;
+        y: root.calendar-box-y;
         width: root.left-w;
-        height: root.body-h * 0.50 - 42px;
+        height: root.calendar-h;
         border-radius: 8px;
         background: #ffffff0a;
         border-width: 1px;
@@ -373,234 +394,250 @@ export component CalendarAccountsPage inherits Rectangle {
         }
     }
 
-    // Right column: add account form.
-    Text {
+    // Right column: add account form. The form scrolls when the panel is short.
+    ScrollView {
         x: root.right-x;
-        y: root.top-y;
-        height: 16px;
-        text: "DIRECT SIGN-IN";
-        font-family: Tokens.font-mono;
-        font-size: 11px;
-        font-weight: 700;
-        letter-spacing: 1px;
-        color: root.soft;
-    }
-    AccountsButton {
-        x: root.right-x;
-        y: root.top-y + 16px;
-        width: root.right-w * 0.31;
-        height: 34px;
-        label: "Microsoft";
-        primary: root.add-mode == "microsoft";
-        clicked => { root.set-add-mode("microsoft"); }
-    }
-    AccountsButton {
-        x: root.right-x + root.right-w * 0.345;
-        y: root.top-y + 16px;
-        width: root.right-w * 0.31;
-        height: 34px;
-        label: "iCloud / CalDAV";
-        primary: root.add-mode == "caldav";
-        clicked => { root.set-add-mode("caldav"); }
-    }
-    AccountsButton {
-        x: root.right-x + root.right-w * 0.69;
-        y: root.top-y + 16px;
-        width: root.right-w * 0.31;
-        height: 34px;
-        label: "ICS link";
-        primary: root.add-mode == "ics";
-        clicked => { root.set-add-mode("ics"); }
-    }
-
-    // Label field is shared by all three providers.
-    LineEdit {
-        x: root.right-x;
-        y: root.top-y + 54px;
+        y: root.right-y;
         width: root.right-w;
-        height: 30px;
-        text <=> root.add-label;
-        placeholder-text: "Account name (for example Work)";
-    }
-
-    if root.add-mode == "microsoft" : Rectangle {
-        x: 0;
-        y: 0;
-        width: 100%;
-        height: 100%;
-        background: transparent;
-        LineEdit {
-            x: root.right-x;
-            y: root.top-y + 88px;
-            width: root.right-w;
-            height: 30px;
-            text <=> root.add-tenant;
-            placeholder-text: "Tenant (common or company domain)";
-        }
+        height: root.height - root.inset-bottom - 84px - root.right-y;
+        content-width: self.width;
+        content-height: root.form-height;
         Text {
-            x: root.right-x;
-            y: root.top-y + 122px;
-            width: root.right-w;
-            height: 28px;
-            text: root.sign-in-pending ? "Sign-in is waiting for the browser redirect." : "Uses browser PKCE; read-only Graph calendar access.";
-            font-family: Tokens.font-sans;
+            x: 0;
+            y: 0;
+            height: 16px;
+            text: "DIRECT SIGN-IN";
+            font-family: Tokens.font-mono;
             font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 1px;
             color: root.soft;
-            wrap: word-wrap;
         }
         AccountsButton {
-            x: root.right-x;
-            y: root.top-y + 152px;
-            width: root.right-w * 0.48;
-            height: 38px;
-            label: "Add and sign in";
-            primary: true;
-            active: !root.busy;
-            clicked => { root.add-microsoft(root.add-label, root.add-tenant); }
-        }
-        AccountsButton {
-            x: root.right-x + root.right-w * 0.52;
-            y: root.top-y + 152px;
-            width: root.right-w * 0.48;
-            height: 38px;
-            label: "Sync now";
-            active: !root.busy;
-            clicked => { root.sync-now(); }
-        }
-        LineEdit {
-            x: root.right-x;
-            y: root.top-y + 198px;
-            width: root.right-w;
-            height: 30px;
-            text <=> root.redirect-url;
-            placeholder-text: "Paste redirect URL if browser did not return";
-        }
-        AccountsButton {
-            x: root.right-x;
-            y: root.top-y + 232px;
-            width: root.right-w * 0.48;
+            x: 0;
+            y: 16px;
+            width: root.right-w * 0.31;
             height: 34px;
-            label: "Complete sign-in";
-            active: root.sign-in-pending && !root.busy;
-            clicked => { root.complete-sign-in(root.redirect-url); }
+            label: "Microsoft";
+            primary: root.add-mode == "microsoft";
+            clicked => { root.set-add-mode("microsoft"); }
         }
         AccountsButton {
-            x: root.right-x + root.right-w * 0.52;
-            y: root.top-y + 232px;
-            width: root.right-w * 0.48;
+            x: root.right-w * 0.345;
+            y: 16px;
+            width: root.right-w * 0.31;
             height: 34px;
-            label: "Open sign-in URL";
-            active: root.sign-in-pending && !root.busy;
-            clicked => { root.begin-sign-in(root.selected-account); }
+            label: "iCloud / CalDAV";
+            primary: root.add-mode == "caldav";
+            clicked => { root.set-add-mode("caldav"); }
         }
-    }
+        AccountsButton {
+            x: root.right-w * 0.69;
+            y: 16px;
+            width: root.right-w * 0.31;
+            height: 34px;
+            label: "ICS link";
+            primary: root.add-mode == "ics";
+            clicked => { root.set-add-mode("ics"); }
+        }
 
-    if root.add-mode == "caldav" : Rectangle {
-        x: 0;
-        y: 0;
-        width: 100%;
-        height: 100%;
-        background: transparent;
+        // Label field is shared by all three providers.
         LineEdit {
-            x: root.right-x;
-            y: root.top-y + 88px;
+            x: 0;
+            y: 52px;
             width: root.right-w;
             height: 30px;
-            text <=> root.add-server;
-            placeholder-text: "CalDAV server URL";
+            text <=> root.add-label;
+            placeholder-text: "Account name (for example Work)";
         }
-        LineEdit {
-            x: root.right-x;
-            y: root.top-y + 122px;
-            width: root.right-w;
-            height: 30px;
-            text <=> root.add-username;
-            placeholder-text: "Apple ID or username";
-        }
-        LineEdit {
-            x: root.right-x;
-            y: root.top-y + 156px;
-            width: root.right-w;
-            height: 30px;
-            text <=> root.add-password;
-            input-type: InputType.password;
-            placeholder-text: "App-specific password";
-        }
-        Text {
-            x: root.right-x;
-            y: root.top-y + 190px;
-            width: root.right-w;
-            height: 28px;
-            text: "iCloud needs an app-specific password from appleid.apple.com.";
-            font-family: Tokens.font-sans;
-            font-size: 10px;
-            color: root.soft;
-            wrap: word-wrap;
-        }
-        AccountsButton {
-            x: root.right-x;
-            y: root.top-y + 222px;
-            width: root.right-w * 0.48;
-            height: 38px;
-            label: "Add CalDAV";
-            primary: true;
-            active: !root.busy;
-            clicked => { root.add-caldav(root.add-label, root.add-server, root.add-username, root.add-password); }
-        }
-        AccountsButton {
-            x: root.right-x + root.right-w * 0.52;
-            y: root.top-y + 222px;
-            width: root.right-w * 0.48;
-            height: 38px;
-            label: "Sync now";
-            active: !root.busy;
-            clicked => { root.sync-now(); }
-        }
-    }
 
-    if root.add-mode == "ics" : Rectangle {
-        x: 0;
-        y: 0;
-        width: 100%;
-        height: 100%;
-        background: transparent;
-        LineEdit {
-            x: root.right-x;
-            y: root.top-y + 88px;
-            width: root.right-w;
-            height: 30px;
-            text <=> root.add-url;
-            placeholder-text: "https://…/calendar.ics";
+        if root.add-mode == "microsoft" : Rectangle {
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            background: transparent;
+            LineEdit {
+                x: 0;
+                y: 84px;
+                width: root.right-w;
+                height: 30px;
+                text <=> root.add-tenant;
+                placeholder-text: "Tenant (common or company domain)";
+            }
+            if root.sign-in-pending : LineEdit {
+                x: 0;
+                y: 116px;
+                width: root.right-w;
+                height: 26px;
+                text: root.sign-in-url;
+                read-only: true;
+            }
+            if !root.sign-in-pending : Text {
+                x: 0;
+                y: 116px;
+                width: root.right-w;
+                height: 26px;
+                text: "Uses browser PKCE; read-only Graph calendar access.";
+                font-family: Tokens.font-sans;
+                font-size: 11px;
+                color: root.soft;
+                wrap: word-wrap;
+            }
+            AccountsButton {
+                x: 0;
+                y: 142px;
+                width: root.right-w * 0.48;
+                height: 38px;
+                label: "Add and sign in";
+                primary: true;
+                active: !root.busy;
+                clicked => { root.add-microsoft(root.add-label, root.add-tenant); }
+            }
+            AccountsButton {
+                x: root.right-w * 0.52;
+                y: 142px;
+                width: root.right-w * 0.48;
+                height: 38px;
+                label: "Sync now";
+                active: !root.busy;
+                clicked => { root.sync-now(); }
+            }
+            LineEdit {
+                x: 0;
+                y: 180px;
+                width: root.right-w;
+                height: 30px;
+                text <=> root.redirect-url;
+                placeholder-text: "Paste redirect URL if browser did not return";
+            }
+            AccountsButton {
+                x: 0;
+                y: 212px;
+                width: root.right-w * 0.48;
+                height: 34px;
+                label: "Complete sign-in";
+                active: root.sign-in-pending && !root.busy;
+                clicked => { root.complete-sign-in(root.redirect-url); }
+            }
+            AccountsButton {
+                x: root.right-w * 0.52;
+                y: 212px;
+                width: root.right-w * 0.48;
+                height: 34px;
+                label: "Open sign-in URL";
+                active: root.sign-in-pending && !root.busy;
+                clicked => { root.begin-sign-in(root.selected-account); }
+            }
         }
-        Text {
-            x: root.right-x;
-            y: root.top-y + 122px;
-            width: root.right-w;
-            height: 44px;
-            text: "Use an ICS link when a company blocks Microsoft Graph. Repeats are expanded on the phone.";
-            font-family: Tokens.font-sans;
-            font-size: 11px;
-            color: root.soft;
-            wrap: word-wrap;
+
+        if root.add-mode == "caldav" : Rectangle {
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            background: transparent;
+            LineEdit {
+                x: 0;
+                y: 84px;
+                width: root.right-w;
+                height: 30px;
+                text <=> root.add-server;
+                placeholder-text: "CalDAV server URL";
+            }
+            LineEdit {
+                x: 0;
+                y: 116px;
+                width: root.right-w;
+                height: 30px;
+                text <=> root.add-username;
+                placeholder-text: "Apple ID or username";
+            }
+            LineEdit {
+                x: 0;
+                y: 148px;
+                width: root.right-w;
+                height: 30px;
+                text <=> root.add-password;
+                input-type: InputType.password;
+                placeholder-text: "App-specific password";
+            }
+            Text {
+                x: 0;
+                y: 180px;
+                width: root.right-w;
+                height: 28px;
+                text: "iCloud needs an app-specific password from appleid.apple.com.";
+                font-family: Tokens.font-sans;
+                font-size: 10px;
+                color: root.soft;
+                wrap: word-wrap;
+            }
+            AccountsButton {
+                x: 0;
+                y: 204px;
+                width: root.right-w * 0.48;
+                height: 38px;
+                label: "Add CalDAV";
+                primary: true;
+                active: !root.busy;
+                clicked => { root.add-caldav(root.add-label, root.add-server, root.add-username, root.add-password); }
+            }
+            AccountsButton {
+                x: root.right-w * 0.52;
+                y: 204px;
+                width: root.right-w * 0.48;
+                height: 38px;
+                label: "Sync now";
+                active: !root.busy;
+                clicked => { root.sync-now(); }
+            }
         }
-        AccountsButton {
-            x: root.right-x;
-            y: root.top-y + 174px;
-            width: root.right-w * 0.48;
-            height: 38px;
-            label: "Add ICS link";
-            primary: true;
-            active: !root.busy;
-            clicked => { root.add-ics(root.add-label, root.add-url); }
-        }
-        AccountsButton {
-            x: root.right-x + root.right-w * 0.52;
-            y: root.top-y + 174px;
-            width: root.right-w * 0.48;
-            height: 38px;
-            label: "Sync now";
-            active: !root.busy;
-            clicked => { root.sync-now(); }
+
+        if root.add-mode == "ics" : Rectangle {
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            background: transparent;
+            LineEdit {
+                x: 0;
+                y: 84px;
+                width: root.right-w;
+                height: 30px;
+                text <=> root.add-url;
+                placeholder-text: "https://…/calendar.ics";
+            }
+            Text {
+                x: 0;
+                y: 116px;
+                width: root.right-w;
+                height: 44px;
+                text: "Use an ICS link when a company blocks Microsoft Graph. Repeats are expanded on the phone.";
+                font-family: Tokens.font-sans;
+                font-size: 11px;
+                color: root.soft;
+                wrap: word-wrap;
+            }
+            AccountsButton {
+                x: 0;
+                y: 158px;
+                width: root.right-w * 0.48;
+                height: 38px;
+                label: "Add ICS link";
+                primary: true;
+                active: !root.busy;
+                clicked => { root.add-ics(root.add-label, root.add-url); }
+            }
+            AccountsButton {
+                x: root.right-w * 0.52;
+                y: 158px;
+                width: root.right-w * 0.48;
+                height: 38px;
+                label: "Sync now";
+                active: !root.busy;
+                clicked => { root.sync-now(); }
+            }
         }
     }
 
@@ -641,7 +678,8 @@ export component CalendarAccountsPage inherits Rectangle {
             font-size: 11px;
             color: root.ink;
             vertical-alignment: center;
-            wrap: no-wrap;
+            wrap: word-wrap;
+            max-lines: 2;
             overflow: elide;
         }
         AccountsButton {

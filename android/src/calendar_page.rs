@@ -133,7 +133,8 @@ impl CalendarRuntime {
                 let previous = inner.snapshot.permission;
                 inner.snapshot = calendar_source::read_device_snapshot(now, false);
                 inner.last_device_sync_sec = now_sec;
-                if inner.snapshot.permission != previous {
+                // Events change between reads even when the permission does not, so repaint.
+                if due || inner.snapshot.permission != previous {
                     changed = true;
                 }
             }

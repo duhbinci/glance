@@ -167,11 +167,8 @@ impl EventStatus {
     /// Parses a bridge status key.
     pub fn parse(text: &str) -> Option<Self> {
         match text.trim().to_ascii_lowercase().as_str() {
-            "confirmed" | "tentative" => Some(if text.eq_ignore_ascii_case("tentative") {
-                Self::Tentative
-            } else {
-                Self::Confirmed
-            }),
+            "confirmed" => Some(Self::Confirmed),
+            "tentative" => Some(Self::Tentative),
             "cancelled" | "canceled" => Some(Self::Cancelled),
             "declined" => Some(Self::Declined),
             _ => None,
@@ -1013,7 +1010,55 @@ mod tests {
         ] {
             assert_eq!(EventStatus::parse(status.as_key()), Some(status));
         }
+        assert_eq!(
+            EventStatus::parse(" Tentative "),
+            Some(EventStatus::Tentative)
+        );
         assert!(!EventStatus::Cancelled.is_visible());
         assert!(!EventStatus::Declined.is_visible());
+    }
+
+    #[test]
+    fn colours_reach_home_hero_and_agenda() {
+        let mut work = calendar("work", "account-a", 0x11_22_33);
+        work.name = "Work".to_owned();
+        let mut personal = calendar("personal", "account-b", 0x44_55_66);
+        personal.name = "Personal".to_owned();
+        personal.show_in_next_meeting = false;
+        let calendars = [work, personal];
+        let events = [
+            event(
+                "uid-personal",
+                "personal",
+                "Personal meeting",
+                "2026-12-16T09:00:00Z",
+                "2026-12-16T09:45:00Z",
+            ),
+            event(
+                "uid-work",
+                "work",
+                "Work meeting",
+                "2026-12-16T10:00:00Z",
+                "2026-12-16T11:00:00Z",
+            ),
+        ];
+        let now = instant("2026-12-16T08:00:00Z");
+
+        // Calendar page: the hero is the next event, whatever its Home choice.
+        let model = CalendarModel::build(now, "UTC", &calendars, &events).unwrap();
+        let hero = model.hero.unwrap();
+        assert_eq!(hero.title, "Personal meeting");
+        assert_eq!(hero.calendar_name, "Personal");
+        assert_eq!(hero.color, 0x44_55_66);
+        assert_eq!(model.agenda[0].color, 0x44_55_66);
+        assert_eq!(model.agenda[1].color, 0x11_22_33);
+
+        // Home: the personal calendar is excluded, so the work event wins.
+        let home = next_meeting(now, "UTC", &calendars, &events)
+            .unwrap()
+            .unwrap();
+        assert_eq!(home.title, "Work meeting");
+        assert_eq!(home.calendar_name, "Work");
+        assert_eq!(home.color, 0x11_22_33);
     }
 }

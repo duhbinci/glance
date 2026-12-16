@@ -1,0 +1,322 @@
+//! Config panel wiring: Home location, saved places, clock, theme and weather refresh.
+//!
+//! All edits go through [`SettingsHandle::update`], which saves atomically and marks the
+//! runtime dirty so it reloads places, Home and clock options.
+
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use glance_core::settings::{AppSettings, LocationMode, SavedPlace};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+
+use crate::GlanceApp;
+use crate::permissions::{self, Permission};
+use crate::settings_ui::SettingsHandle;
+use crate::ui::SettingsPlace;
+
+#[derive(Default)]
+struct ConfigState {
+    results: Vec<SavedPlace>,
+    search_status: String,
+    location_message: String,
+    busy: bool,
+}
+
+type Shared = Arc<Mutex<ConfigState>>;
+
+fn lock(shared: &Shared) -> MutexGuard<'_, ConfigState> {
+    shared
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn place_row(place: &SavedPlace, is_home: bool) -> SettingsPlace {
+    let detail = if place.region.is_empty() {
+        place.timezone.clone()
+    } else {
+        format!("{} · {}", place.region, place.timezone)
+    };
+    SettingsPlace {
+        id: SharedString::from(place.id.as_str()),
+        name: SharedString::from(place.name.as_str()),
+        detail: SharedString::from(detail),
+        is_home,
+    }
+}
+
+fn permission_summary() -> String {
+    let snapshot = permissions::snapshot();
+    let parts: Vec<String> = Permission::ALL
+        .into_iter()
+        .map(|permission| {
+            format!(
+                "{} {}",
+                permission.label(),
+                snapshot.status(permission).label().to_lowercase()
+            )
+        })
+        .collect();
+    format!("Permissions: {}", parts.join(" · "))
+}
+
+/// Copies settings and transient search state into the Config properties.
+pub fn apply(ui: &GlanceApp, settings: &AppSettings) {
+    apply_with(ui, settings, &ConfigState::default());
+}
+
+fn apply_with(ui: &GlanceApp, settings: &AppSettings, state: &ConfigState) {
+    let home = settings.effective_home();
+    ui.set_config_home_name(SharedString::from(home.name.as_str()));
+    ui.set_config_home_detail(SharedString::from(
+        if home.region.is_empty() {
+            home.timezone.clone()
+        } else {
+            format!("{} · {}", home.region, home.timezone)
+        }
+        .as_str(),
+    ));
+    ui.set_config_location_mode(SharedString::from(match settings.location_mode {
+        LocationMode::Fixed => "fixed",
+        LocationMode::Current => "current",
+    }));
+    ui.set_config_location_status(SharedString::from(permissions::snapshot().location.label()));
+    ui.set_config_permission_summary(SharedString::from(permission_summary()));
+    ui.set_config_location_message(SharedString::from(state.location_message.as_str()));
+    ui.set_config_search_status(SharedString::from(state.search_status.as_str()));
+    ui.set_config_busy(state.busy);
+    ui.set_config_twelve_hour(settings.clock.twelve_hour);
+    ui.set_config_nepali_digits(settings.clock.nepali_digits);
+    ui.set_config_theme(SharedString::from(settings.theme.label()));
+    let places: Vec<SettingsPlace> = settings
+        .places
+        .iter()
+        .map(|place| place_row(place, place.id == settings.home_place.id))
+        .collect();
+    ui.set_config_places(ModelRc::new(VecModel::from(places)));
+    let results: Vec<SettingsPlace> = state
+        .results
+        .iter()
+        .map(|place| place_row(place, false))
+        .collect();
+    ui.set_config_results(ModelRc::new(VecModel::from(results)));
+}
+
+fn refresh(ui: &GlanceApp, handle: &SettingsHandle, shared: &Shared) {
+    apply_with(ui, &handle.settings(), &lock(shared));
+}
+
+fn edit(
+    ui: &GlanceApp,
+    handle: &SettingsHandle,
+    shared: &Shared,
+    change: impl FnOnce(&mut AppSettings),
+) {
+    if let Err(message) = handle.update(change) {
+        lock(shared).location_message = message;
+    }
+    refresh(ui, handle, shared);
+}
+
+/// Wires every `config-*` callback of the Settings page.
+pub fn attach(ui: &GlanceApp, handle: SettingsHandle) {
+    let shared: Shared = Arc::new(Mutex::new(ConfigState::default()));
+    refresh(ui, &handle, &shared);
+
+    macro_rules! simple {
+        ($on:ident, $change:expr) => {{
+            let weak = ui.as_weak();
+            let handle = handle.clone();
+            let shared = Arc::clone(&shared);
+            ui.$on(move || {
+                if let Some(ui) = weak.upgrade() {
+                    edit(&ui, &handle, &shared, $change);
+                }
+            });
+        }};
+    }
+    macro_rules! indexed {
+        ($on:ident, $change:expr) => {{
+            let weak = ui.as_weak();
+            let handle = handle.clone();
+            let shared = Arc::clone(&shared);
+            ui.$on(move |index| {
+                let Ok(index) = usize::try_from(index) else {
+                    return;
+                };
+                if let Some(ui) = weak.upgrade() {
+                    #[allow(clippy::redundant_closure_call)]
+                    edit(&ui, &handle, &shared, |settings| ($change)(settings, index));
+                }
+            });
+        }};
+    }
+
+    simple!(on_config_toggle_clock, |settings| {
+        settings.clock.twelve_hour = !settings.clock.twelve_hour;
+    });
+    simple!(on_config_toggle_nepali, |settings| {
+        settings.clock.nepali_digits = !settings.clock.nepali_digits;
+    });
+    simple!(on_config_cycle_theme, |settings| {
+        settings.theme = settings.theme.next();
+    });
+    simple!(on_config_use_fixed, |settings| {
+        settings.location_mode = LocationMode::Fixed;
+    });
+    indexed!(on_config_place_home, |settings: &mut AppSettings, index| {
+        settings.set_home_from_place(index);
+    });
+    indexed!(on_config_place_up, |settings: &mut AppSettings, index| {
+        settings.move_place(index, -1);
+    });
+    indexed!(on_config_place_down, |settings: &mut AppSettings, index| {
+        settings.move_place(index, 1);
+    });
+    indexed!(
+        on_config_place_delete,
+        |settings: &mut AppSettings, index| {
+            if settings.places.len() > 1 {
+                settings.delete_place(index);
+            }
+        }
+    );
+
+    {
+        let weak = ui.as_weak();
+        let handle = handle.clone();
+        let shared = Arc::clone(&shared);
+        ui.on_config_refresh_weather(move || {
+            if let Some(ui) = weak.upgrade() {
+                // A no-op edit marks settings dirty, which makes the runtime refetch weather.
+                edit(&ui, &handle, &shared, |_| {});
+                lock(&shared).location_message = "Refreshing weather…".to_owned();
+                refresh(&ui, &handle, &shared);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let handle = handle.clone();
+        let shared = Arc::clone(&shared);
+        ui.on_config_use_current(move || {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            {
+                let mut state = lock(&shared);
+                state.busy = true;
+                state.location_message = "Getting approximate location…".to_owned();
+            }
+            refresh(&ui, &handle, &shared);
+            let weak = weak.clone();
+            let handle = handle.clone();
+            let shared = Arc::clone(&shared);
+            permissions::request_location(move |result| {
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = weak.upgrade() else {
+                        return;
+                    };
+                    lock(&shared).busy = false;
+                    match result {
+                        Ok(fix) => {
+                            let point = glance_core::settings::GeoPoint::rounded(
+                                fix.latitude,
+                                fix.longitude,
+                            );
+                            lock(&shared).location_message =
+                                format!("Using approx. {}", point.detail());
+                            edit(&ui, &handle, &shared, |settings| {
+                                settings.current_location = Some(point);
+                                settings.location_mode = LocationMode::Current;
+                            });
+                        }
+                        Err(message) => {
+                            lock(&shared).location_message = message;
+                            refresh(&ui, &handle, &shared);
+                        }
+                    }
+                });
+            });
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let handle = handle.clone();
+        let shared = Arc::clone(&shared);
+        ui.on_config_search(move |query| {
+            let query = query.trim().to_owned();
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            if query.chars().count() < 2 {
+                lock(&shared).search_status = "Type at least two letters".to_owned();
+                refresh(&ui, &handle, &shared);
+                return;
+            }
+            {
+                let mut state = lock(&shared);
+                state.busy = true;
+                state.search_status = format!("Searching for {query}…");
+                state.results.clear();
+            }
+            refresh(&ui, &handle, &shared);
+            let weak = weak.clone();
+            let handle = handle.clone();
+            let shared = Arc::clone(&shared);
+            std::thread::spawn(move || {
+                let outcome = glance_weather::search_places(&query);
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = weak.upgrade() else {
+                        return;
+                    };
+                    {
+                        let mut state = lock(&shared);
+                        state.busy = false;
+                        match outcome {
+                            Ok(found) if found.is_empty() => {
+                                state.search_status = format!("No places match {query}");
+                            }
+                            Ok(found) => {
+                                state.search_status = format!("{} found", found.len());
+                                state.results = found
+                                    .into_iter()
+                                    .map(|place| {
+                                        SavedPlace::new(
+                                            place.id,
+                                            place.name,
+                                            place.region,
+                                            place.timezone,
+                                            place.latitude,
+                                            place.longitude,
+                                        )
+                                    })
+                                    .collect();
+                            }
+                            Err(error) => {
+                                state.search_status = format!("Search failed: {error}");
+                            }
+                        }
+                    }
+                    refresh(&ui, &handle, &shared);
+                });
+            });
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let handle = handle.clone();
+        let shared = Arc::clone(&shared);
+        ui.on_config_add_result(move |index| {
+            let Ok(index) = usize::try_from(index) else {
+                return;
+            };
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            let Some(place) = lock(&shared).results.get(index).cloned() else {
+                return;
+            };
+            lock(&shared).search_status = format!("Added {}", place.name);
+            edit(&ui, &handle, &shared, |settings| settings.add_place(place));
+        });
+    }
+}

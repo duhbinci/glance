@@ -131,14 +131,27 @@ fn convert_event(event: &Event) -> CalendarEvent {
 /// Overlays direct-provider accounts/events and saved calendar preferences onto a device snapshot.
 pub fn merge_into(snapshot: &mut DeviceSnapshot) {
     let data = lock();
+    merge_snapshot(snapshot, &data);
+}
+
+fn merge_snapshot(snapshot: &mut DeviceSnapshot, data: &CacheData) {
     let mut calendars: Vec<Calendar> = snapshot.calendars.clone();
     if let Some(settings) = &data.settings {
         // Saved preferences also control phone accounts discovered through CalendarContract.
         for account in &settings.accounts {
             for pref in &account.calendars {
-                if let Some(calendar) = calendars.iter_mut().find(|calendar| {
-                    calendar.account_id == account.id && calendar.id == pref.calendar_id
-                }) {
+                // Phone account ids are hashed in settings but raw in the bridge snapshot;
+                // CalendarContract calendar ids are unique, so device rows match by id.
+                let target = if account.provider == ProviderKind::Device {
+                    calendars
+                        .iter_mut()
+                        .find(|calendar| calendar.id == pref.calendar_id)
+                } else {
+                    calendars.iter_mut().find(|calendar| {
+                        calendar.account_id == account.id && calendar.id == pref.calendar_id
+                    })
+                };
+                if let Some(calendar) = target {
                     if let Some(color) = pref.color.as_deref().and_then(hex_to_u32) {
                         calendar.color = color;
                     }
@@ -202,6 +215,12 @@ pub fn merge_into(snapshot: &mut DeviceSnapshot) {
     }
     let mut events = snapshot.events.clone();
     for event in &data.events {
+        // Drop cached events whose account was removed from settings.
+        if let Some(settings) = &data.settings
+            && settings.account(&event.account_id).is_none()
+        {
+            continue;
+        }
         let converted = convert_event(event);
         // Ensure an event from an account whose prefs were never saved is still visible.
         if !calendars.iter().any(|row| row.id == converted.calendar_id)
@@ -228,7 +247,68 @@ pub fn merge_into(snapshot: &mut DeviceSnapshot) {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
-    use glance_calendar::{AccountSettings, CalendarPref, Event};
+    use glance_calendar::{AccountSettings, AccountStatus};
+    use glance_core::Timestamp;
+    use glance_core::calendar::{CalendarModel, next_meeting};
+
+    fn at(text: &str) -> Timestamp {
+        text.parse().unwrap()
+    }
+
+    fn now() -> Timestamp {
+        at("2026-12-16T12:09:00Z")
+    }
+
+    fn data_with(settings: AppSettings, events: Vec<Event>) -> CacheData {
+        CacheData {
+            events,
+            settings: Some(settings),
+            path: None,
+        }
+    }
+
+    fn provider_event(
+        account_id: &str,
+        calendar_id: &str,
+        uid: &str,
+        title: &str,
+        start: &str,
+        end: &str,
+    ) -> Event {
+        Event {
+            uid: uid.to_owned(),
+            account_id: account_id.to_owned(),
+            calendar_id: calendar_id.to_owned(),
+            title: title.to_owned(),
+            start: at(start),
+            end: at(end),
+            all_day: false,
+            location: None,
+            meeting_link: None,
+            status: ProviderStatus::Accepted,
+        }
+    }
+
+    fn device_event(
+        uid: &str,
+        calendar_id: &str,
+        title: &str,
+        start: &str,
+        end: &str,
+    ) -> CalendarEvent {
+        CalendarEvent {
+            uid: uid.to_owned(),
+            account_id: "phone:one".to_owned(),
+            calendar_id: calendar_id.to_owned(),
+            title: title.to_owned(),
+            start: at(start),
+            end: at(end),
+            all_day: false,
+            location: "Room 1".to_owned(),
+            meeting_link: String::new(),
+            status: EventStatus::Confirmed,
+        }
+    }
 
     #[test]
     fn cache_applies_hidden_and_color_preferences_to_device_calendar() {
@@ -258,19 +338,215 @@ mod tests {
         let mut settings = AppSettings::default();
         let account_id = account.id.clone();
         settings.add_account(account).unwrap();
-        device.accounts[0].id = account_id.clone();
-        device.calendars[0].account_id = account_id;
-        update_settings(&settings);
-        merge_into(&mut device);
+        // Settings hashes phone account ids while the bridge keeps the raw id.
+        assert_ne!(device.calendars[0].account_id, account_id);
+        merge_snapshot(&mut device, &data_with(settings, Vec::new()));
         assert_eq!(device.calendars.len(), 1);
         assert_eq!(device.calendars[0].color, 0x33_44_55);
         assert!(device.calendars[0].hidden);
         assert!(!device.calendars[0].show_in_next_meeting);
-        let _ = CalendarPref::visible(glance_calendar::CalendarInfo {
-            id: "x".to_owned(),
-            name: "X".to_owned(),
-            color: None,
-        });
-        let _ = Event::is_visible;
+    }
+
+    #[test]
+    fn direct_provider_events_and_colours_reach_calendar_and_home() {
+        let mut account = AccountSettings::microsoft("Work", None).unwrap();
+        account
+            .set_calendar_prefs("cal-1", "Work", Some("#112233".to_owned()), false, true)
+            .unwrap();
+        let account_id = account.id.clone();
+        let mut settings = AppSettings::default();
+        settings.add_account(account).unwrap();
+        let data = data_with(
+            settings,
+            vec![provider_event(
+                &account_id,
+                "cal-1",
+                "planning",
+                "Planning",
+                "2026-12-16T13:00:00Z",
+                "2026-12-16T14:00:00Z",
+            )],
+        );
+        let mut snapshot = DeviceSnapshot::default();
+        merge_snapshot(&mut snapshot, &data);
+
+        assert_eq!(snapshot.accounts.len(), 1);
+        assert_eq!(snapshot.accounts[0].provider, Provider::Microsoft);
+        assert_eq!(snapshot.accounts[0].state, SignInState::Connected);
+        assert_eq!(snapshot.calendars.len(), 1);
+        assert_eq!(snapshot.calendars[0].name, "Work");
+        assert_eq!(snapshot.calendars[0].color, 0x11_22_33);
+
+        let model =
+            CalendarModel::build(now(), "UTC", &snapshot.calendars, &snapshot.events).unwrap();
+        let hero = model.hero.unwrap();
+        assert_eq!(hero.title, "Planning");
+        assert_eq!(hero.color, 0x11_22_33);
+        let home = next_meeting(now(), "UTC", &snapshot.calendars, &snapshot.events)
+            .unwrap()
+            .unwrap();
+        assert_eq!(home.title, "Planning");
+        assert_eq!(home.color, 0x11_22_33);
+    }
+
+    #[test]
+    fn hidden_direct_calendar_is_left_out_of_both_pages() {
+        let mut account =
+            AccountSettings::caldav("iCloud", "https://caldav.example.test/", "me@example.test")
+                .unwrap();
+        account
+            .set_calendar_prefs("hidden", "Hidden", Some("#445566".to_owned()), true, true)
+            .unwrap();
+        account
+            .set_calendar_prefs("shown", "Shown", Some("#778899".to_owned()), false, true)
+            .unwrap();
+        let account_id = account.id.clone();
+        let mut settings = AppSettings::default();
+        settings.add_account(account).unwrap();
+        let data = data_with(
+            settings,
+            vec![
+                provider_event(
+                    &account_id,
+                    "hidden",
+                    "secret",
+                    "Secret",
+                    "2026-12-16T13:00:00Z",
+                    "2026-12-16T14:00:00Z",
+                ),
+                provider_event(
+                    &account_id,
+                    "shown",
+                    "visible",
+                    "Visible",
+                    "2026-12-16T14:00:00Z",
+                    "2026-12-16T15:00:00Z",
+                ),
+            ],
+        );
+        let mut snapshot = DeviceSnapshot::default();
+        merge_snapshot(&mut snapshot, &data);
+
+        let model =
+            CalendarModel::build(now(), "UTC", &snapshot.calendars, &snapshot.events).unwrap();
+        assert!(model.agenda.iter().all(|row| row.title != "Secret"));
+        assert_eq!(model.hero.unwrap().title, "Visible");
+        let home = next_meeting(now(), "UTC", &snapshot.calendars, &snapshot.events)
+            .unwrap()
+            .unwrap();
+        assert_eq!(home.title, "Visible");
+    }
+
+    #[test]
+    fn duplicate_meeting_from_device_and_direct_provider_is_shown_once() {
+        let account =
+            AccountSettings::ics("Holidays", "https://example.test/holidays.ics").unwrap();
+        let account_id = account.id.clone();
+        let mut settings = AppSettings::default();
+        settings.add_account(account).unwrap();
+        let mut snapshot = DeviceSnapshot {
+            permission: crate::calendar_source::PermissionState::Granted,
+            accounts: vec![Account {
+                id: "phone:one".to_owned(),
+                provider: Provider::Google,
+                label: "Phone".to_owned(),
+                detail: String::new(),
+                state: SignInState::Connected,
+            }],
+            calendars: vec![Calendar {
+                id: "42".to_owned(),
+                account_id: "phone:one".to_owned(),
+                name: "Phone".to_owned(),
+                color: 0x11_11_11,
+                hidden: false,
+                show_in_next_meeting: true,
+            }],
+            events: vec![device_event(
+                "dup",
+                "42",
+                "Shared meeting",
+                "2026-12-16T13:00:00Z",
+                "2026-12-16T14:00:00Z",
+            )],
+        };
+        let data = data_with(
+            settings,
+            vec![provider_event(
+                &account_id,
+                "ics-1",
+                "dup",
+                "",
+                "2026-12-16T13:00:00Z",
+                "2026-12-16T14:00:00Z",
+            )],
+        );
+        merge_snapshot(&mut snapshot, &data);
+        assert_eq!(snapshot.events.len(), 2);
+
+        let model =
+            CalendarModel::build(now(), "UTC", &snapshot.calendars, &snapshot.events).unwrap();
+        assert_eq!(model.total_agenda_rows, 1);
+        assert_eq!(model.hero.unwrap().title, "Shared meeting");
+    }
+
+    #[test]
+    fn expired_direct_account_needs_sign_in_and_gets_a_default_colour() {
+        let mut account =
+            AccountSettings::ics("Holidays", "https://example.test/holidays.ics").unwrap();
+        account.status = AccountStatus::SignInAgain {
+            reason: Some("token expired".to_owned()),
+        };
+        let account_id = account.id.clone();
+        let mut settings = AppSettings::default();
+        settings.add_account(account).unwrap();
+        let data = data_with(
+            settings,
+            vec![provider_event(
+                &account_id,
+                "ics-cal",
+                "holiday",
+                "Holiday",
+                "2026-12-16T13:00:00Z",
+                "2026-12-16T14:00:00Z",
+            )],
+        );
+        let mut snapshot = DeviceSnapshot::default();
+        merge_snapshot(&mut snapshot, &data);
+
+        assert_eq!(snapshot.accounts[0].provider, Provider::Ics);
+        assert_eq!(snapshot.accounts[0].state, SignInState::NeedsSignIn);
+        assert_eq!(snapshot.calendars[0].color, 0xd9_77_06);
+        assert!(snapshot.calendars[0].show_in_next_meeting);
+    }
+
+    #[test]
+    fn cached_events_from_removed_accounts_are_dropped() {
+        let stale = provider_event(
+            "gone-account",
+            "cal-1",
+            "stale",
+            "Stale",
+            "2026-12-16T13:00:00Z",
+            "2026-12-16T14:00:00Z",
+        );
+        let mut snapshot = DeviceSnapshot::default();
+        merge_snapshot(
+            &mut snapshot,
+            &data_with(AppSettings::default(), vec![stale.clone()]),
+        );
+        assert!(snapshot.events.is_empty());
+        assert!(snapshot.calendars.is_empty());
+
+        // Before settings load, cached events stay usable.
+        let mut early = DeviceSnapshot::default();
+        merge_snapshot(
+            &mut early,
+            &CacheData {
+                events: vec![stale],
+                settings: None,
+                path: None,
+            },
+        );
+        assert_eq!(early.events.len(), 1);
     }
 }

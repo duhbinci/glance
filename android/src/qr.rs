@@ -79,10 +79,9 @@ mod tests {
         assert_eq!(decode_luma(5000, 5000, &[]), None);
     }
 
-    #[test]
-    fn decodes_a_generated_pairing_qr_code() {
-        let uri = "glance://pair?v=1&id=h0123456789abcdef&n=Test%20helper&a=192.0.2.10:47800&fp=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&c=0123456789AB";
-        let code = qrcode::QrCode::new(uri.as_bytes()).unwrap();
+    /// Renders `text` as a QR code into a greyscale frame with a quiet border.
+    fn render_qr(text: &str) -> (usize, usize, Vec<u8>) {
+        let code = qrcode::QrCode::new(text.as_bytes()).unwrap();
         let width = code.width();
         let colors = code.to_colors();
         let scale = 4usize;
@@ -105,14 +104,38 @@ mod tests {
                 }
             }
         }
-        let decoded = decode_luma(side, side, &luma).unwrap();
+        (side, side, luma)
+    }
+
+    #[test]
+    fn decodes_a_generated_pairing_qr_code() {
+        let uri = "glance://pair?v=1&id=h0123456789abcdef&n=Test%20helper&a=192.0.2.10:47800&fp=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&c=0123456789AB";
+        let (width, height, luma) = render_qr(uri);
+        let decoded = decode_luma(width, height, &luma).unwrap();
         assert_eq!(decoded, uri);
+    }
+
+    #[test]
+    fn ignores_qr_codes_that_are_not_pairing_offers() {
+        for text in [
+            "https://example.com/",
+            "glance://oauth?code=1",
+            "plain text",
+        ] {
+            let (width, height, luma) = render_qr(text);
+            assert_eq!(decode_luma(width, height, &luma), None, "decoded {text}");
+        }
     }
 
     #[test]
     fn dispatch_reaches_listener_or_reports_missing() {
         set_uri_listener(None);
         assert!(!dispatch_uri("glance://pair".to_owned()));
+        let first = Arc::new(AtomicBool::new(false));
+        let first_clone = Arc::clone(&first);
+        set_uri_listener(Some(Box::new(move |_| {
+            first_clone.store(true, Ordering::SeqCst);
+        })));
         let seen = Arc::new(AtomicBool::new(false));
         let seen_clone = Arc::clone(&seen);
         set_uri_listener(Some(Box::new(move |uri| {
@@ -122,6 +145,11 @@ mod tests {
         })));
         assert!(dispatch_uri("glance://pair".to_owned()));
         assert!(seen.load(Ordering::SeqCst));
+        assert!(
+            !first.load(Ordering::SeqCst),
+            "old listener was not replaced"
+        );
         set_uri_listener(None);
+        assert!(!dispatch_uri("glance://pair".to_owned()));
     }
 }

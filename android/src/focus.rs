@@ -176,12 +176,16 @@ pub fn focus_view(timer: &FocusTimer, now_ms: i64, zone: &str) -> FocusView {
         .iter()
         .rev()
         .take(3)
-        .map(|session| FocusSessionRow {
-            title: SharedString::from(format!("Focus · {} min", session.minutes)),
-            subtitle: SharedString::from(format!(
-                "Finished {}",
-                format_session_time(session.ended_at_ms, zone)
-            )),
+        .map(|session| {
+            let finished = format_session_time(session.ended_at_ms, zone);
+            FocusSessionRow {
+                title: SharedString::from(format!("Focus · {} min", session.minutes)),
+                subtitle: SharedString::from(if finished.is_empty() {
+                    "Finished".to_owned()
+                } else {
+                    format!("Finished {finished}")
+                }),
+            }
         })
         .collect();
     FocusView {

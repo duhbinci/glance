@@ -393,4 +393,89 @@ mod tests {
         assert!(loaded.helpers.is_empty());
         assert_eq!(loaded.selected, None);
     }
+
+    #[test]
+    fn clear_removes_metadata_and_credentials_and_is_idempotent() {
+        let dir = TempDir::new();
+        let store = PairingStore::new(
+            &dir.0,
+            Box::new(PlainFileSecretStore::new(dir.0.join("secrets.json"))),
+        );
+        store.save(&[sample()], Some("h0123456789abcdef")).unwrap();
+        assert!(dir.0.join("helpers.json").exists());
+
+        store.clear().unwrap();
+        assert!(!dir.0.join("helpers.json").exists());
+        let loaded = store.load().unwrap();
+        assert!(loaded.helpers.is_empty());
+        assert!(loaded.missing_credentials.is_empty());
+        assert_eq!(loaded.selected, None);
+
+        store.clear().unwrap();
+    }
+
+    #[test]
+    fn selected_id_that_is_no_longer_paired_is_dropped() {
+        let dir = TempDir::new();
+        let store = PairingStore::new(
+            &dir.0,
+            Box::new(PlainFileSecretStore::new(dir.0.join("secrets.json"))),
+        );
+        store.save(&[sample()], Some("hfedcba9876543210")).unwrap();
+        let loaded = store.load().unwrap();
+        assert_eq!(loaded.helpers.len(), 1);
+        assert_eq!(loaded.selected, None);
+    }
+
+    #[test]
+    fn damaged_metadata_is_reported_as_a_format_error() {
+        let dir = TempDir::new();
+        let store = PairingStore::new(
+            &dir.0,
+            Box::new(PlainFileSecretStore::new(dir.0.join("secrets.json"))),
+        );
+        let metadata = dir.0.join("helpers.json");
+
+        std::fs::write(&metadata, "{not json").unwrap();
+        assert!(matches!(
+            store.load(),
+            Err(StoreError::Format("metadata JSON"))
+        ));
+
+        std::fs::write(&metadata, r#"{"format":2,"selected":null,"helpers":[]}"#).unwrap();
+        assert!(matches!(
+            store.load(),
+            Err(StoreError::Format("unsupported metadata format"))
+        ));
+
+        std::fs::write(
+            &metadata,
+            r#"{"format":1,"selected":null,"helpers":[{"id":"h0123456789abcdef","name":"x","version":"","fingerprint":"zz","addresses":[],"permissions":{}}]}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            store.load(),
+            Err(StoreError::Format("fingerprint"))
+        ));
+
+        std::fs::write(
+            &metadata,
+            r#"{"format":1,"selected":null,"helpers":[{"id":"BAD","name":"x","version":"","fingerprint":"5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a","addresses":[],"permissions":{}}]}"#,
+        )
+        .unwrap();
+        assert!(matches!(store.load(), Err(StoreError::Format("helper id"))));
+    }
+
+    #[test]
+    fn damaged_credential_json_is_reported_as_a_format_error() {
+        let dir = TempDir::new();
+        let secret = dir.0.join("secrets.json");
+        let store = PairingStore::new(&dir.0, Box::new(PlainFileSecretStore::new(&secret)));
+        store.save(&[sample()], None).unwrap();
+        std::fs::write(&secret, "{not json").unwrap();
+        assert!(matches!(
+            store.load(),
+            Err(StoreError::Format("credential JSON"))
+        ));
+    }
 }

@@ -106,6 +106,7 @@ struct AppState {
     focus_path: Option<PathBuf>,
     custom: crate::custom_ui::CustomState,
     calendar: crate::calendar_page::CalendarRuntime,
+    theme_phase: Option<&'static str>,
 }
 
 /// Keeps the minute timer and shared state alive while the UI runs.
@@ -115,6 +116,7 @@ pub struct AppRuntime {
     _ticker: Option<slint::Timer>,
     _accounts: crate::accounts::AccountRuntime,
     _server: Rc<crate::server_ui::ServerRuntime>,
+    _settings: crate::settings_ui::SettingsHandle,
 }
 
 #[cfg(target_os = "android")]
@@ -327,14 +329,7 @@ fn world_model(state: &AppState) -> Result<WorldModel, WorldError> {
 }
 
 fn home_clock(state: &AppState) -> Result<ClockModel, ClockError> {
-    ClockModel::from_instant(
-        state.instant,
-        &state.home_place.zone,
-        ClockOptions {
-            twelve_hour: true,
-            nepali_digits: true,
-        },
-    )
+    ClockModel::from_instant(state.instant, &state.home_place.zone, state.world_options)
 }
 
 fn world_clock(state: &AppState) -> Result<ClockModel, ClockError> {
@@ -384,6 +379,27 @@ fn localize_temperature(value: i32, nepali: bool) -> String {
     format!("{}°", localize_digits(&value.to_string(), nepali))
 }
 
+/// Reloads Home, saved places, clock options and theme after a Config edit.
+fn apply_settings(state: &mut AppState, settings: &glance_core::settings::AppSettings) {
+    state.home_place = places::home_place_from_saved(&settings.effective_home());
+    let saved: Vec<Place> = settings.places.iter().map(places::from_saved).collect();
+    if !saved.is_empty() {
+        state.places = saved;
+    }
+    state.cities = state.places.iter().map(Place::city).collect();
+    if state
+        .selected_city
+        .is_some_and(|index| index >= state.places.len())
+    {
+        state.selected_city = None;
+    }
+    state.world_options = ClockOptions {
+        twelve_hour: settings.clock.twelve_hour,
+        nepali_digits: settings.clock.nepali_digits,
+    };
+    state.theme_phase = settings.theme.phase();
+}
+
 fn refresh_all(ui: &GlanceApp, state: &AppState) {
     let now_seconds = now_secs(state);
     if let Ok(clock) = home_clock(state) {
@@ -415,11 +431,20 @@ fn refresh_all(ui: &GlanceApp, state: &AppState) {
             }
             line
         };
+        ui.set_config_weather_status(slint::SharedString::from(if home_weather.missing {
+            "No weather yet".to_owned()
+        } else if home_weather.stale {
+            format!("{temp} {} (old)", home_weather.cond)
+        } else {
+            format!("{temp} {}", home_weather.cond)
+        }));
         ui.set_home_temp(slint::SharedString::from(temp));
         ui.set_home_cond(slint::SharedString::from(home_weather.cond));
         ui.set_home_mood(slint::SharedString::from(home_weather.mood));
         ui.set_home_detail(slint::SharedString::from(detail));
-        ui.set_home_phase(slint::SharedString::from(clock.phase.as_str()));
+        ui.set_home_phase(slint::SharedString::from(
+            state.theme_phase.unwrap_or(clock.phase.as_str()),
+        ));
     }
     if let (Ok(world), Ok(clock), Ok(hub)) =
         (world_model(state), world_clock(state), hub_time(state))
@@ -452,13 +477,18 @@ fn refresh_all(ui: &GlanceApp, state: &AppState) {
         ui.set_dial_labels(ModelRc::new(VecModel::from(view.labels)));
         ui.set_dial_rotation(view.rotation);
         ui.set_home_selected(view.home_selected);
-        ui.set_world_phase(slint::SharedString::from(clock.phase.as_str()));
+        ui.set_world_phase(slint::SharedString::from(
+            state.theme_phase.unwrap_or(clock.phase.as_str()),
+        ));
         ui.set_world_scene(view.scene);
         ui.set_world_stale(view.stale);
         ui.set_world_missing(view.missing);
         ui.set_world_age(view.age);
     }
-    let phase = home_clock(state).map_or_else(|_| "day".to_owned(), |clock| clock.phase);
+    let phase = state.theme_phase.map_or_else(
+        || home_clock(state).map_or_else(|_| "day".to_owned(), |clock| clock.phase),
+        str::to_owned,
+    );
     let focus_view = focus_ui::focus_view(&state.focus, now_ms(state), &state.home_place.zone);
     ui.set_focus_time(focus_view.time);
     ui.set_focus_hint(focus_view.hint);
@@ -694,6 +724,8 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
     ui.set_page_position(page_index(options.page) as f32);
     ui.set_calendar_accounts_open(options.calendar_accounts);
     let accounts_runtime = crate::accounts::attach(ui, options);
+    crate::permissions_ui::attach(ui);
+    let settings_handle = crate::settings_ui::SettingsHandle::open(options);
     let server_runtime = Rc::new(crate::server_ui::ServerRuntime::start(options));
     server_runtime.bind_callbacks(ui);
     server_runtime.sync_to_ui(ui);
@@ -733,11 +765,17 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
         weather_rx: None,
         weather_path,
         weather_last_attempt: 0,
+        theme_phase: None,
         focus,
         focus_path,
         custom,
         calendar,
     }));
+
+    if options.at.is_none() {
+        let initial = settings_handle.settings();
+        apply_settings(&mut state.borrow_mut(), &initial);
+    }
 
     if initial_focus.day_changed || initial_focus.completed.is_some() {
         let state_ref = state.borrow();
@@ -759,7 +797,8 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
     }
 
     pages::apply_to_ui(ui, options.empty, false, 0.0);
-    crate::settings_ui::attach(ui, crate::settings_ui::SettingsHandle::open(options));
+    crate::settings_ui::attach(ui, settings_handle.clone());
+    crate::config_ui::attach(ui, settings_handle.clone());
     {
         let state_ref = state.borrow();
         refresh_all(ui, &state_ref);
@@ -774,6 +813,7 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
                 && !ui.get_calendar_accounts_open()
                 && !ui.get_server_open()
                 && !ui.get_pairing_open()
+                && !ui.get_permissions_open()
                 && let Ok(mut state_ref) = state.try_borrow_mut()
             {
                 handle_down(&ui, &mut state_ref, x, y);
@@ -788,6 +828,7 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
                 && !ui.get_calendar_accounts_open()
                 && !ui.get_server_open()
                 && !ui.get_pairing_open()
+                && !ui.get_permissions_open()
                 && let Ok(mut state_ref) = state.try_borrow_mut()
             {
                 handle_move(&ui, &mut state_ref, x, y);
@@ -802,6 +843,7 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
                 && !ui.get_calendar_accounts_open()
                 && !ui.get_server_open()
                 && !ui.get_pairing_open()
+                && !ui.get_permissions_open()
                 && let Ok(mut state_ref) = state.try_borrow_mut()
             {
                 handle_up(&ui, &mut state_ref, x, y);
@@ -979,6 +1021,7 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
     let ticker = if options.at.is_none() {
         let state = state.clone();
         let server = server_runtime.clone();
+        let settings_handle = settings_handle.clone();
         let weak = weak.clone();
         let timer = slint::Timer::default();
         timer.start(
@@ -987,6 +1030,14 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
             move || {
                 if let Some(ui) = weak.upgrade() {
                     server.sync_to_ui(&ui);
+                    if settings_handle.take_dirty()
+                        && let Ok(mut state_ref) = state.try_borrow_mut()
+                    {
+                        apply_settings(&mut state_ref, &settings_handle.settings());
+                        let now_seconds = Timestamp::now().as_second();
+                        start_weather_fetch(&mut state_ref, now_seconds);
+                        refresh_all(&ui, &state_ref);
+                    }
                 }
                 if let Some(ui) = weak.upgrade()
                     && let Ok(mut state_ref) = state.try_borrow_mut()
@@ -1039,6 +1090,7 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
         _ticker: ticker,
         _accounts: accounts_runtime,
         _server: server_runtime,
+        _settings: settings_handle,
     })
 }
 

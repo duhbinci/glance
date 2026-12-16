@@ -1,11 +1,12 @@
-//! Standalone sample data and small view helpers for the Music, System and Shortcuts pages.
+//! Standalone data and small view helpers for the Music, System and Shortcuts pages.
 
 use slint::{ModelRc, SharedString, VecModel};
 
 use crate::GlanceApp;
+use crate::server_model::ServerView;
 use crate::ui::ShortcutItem;
 
-/// Slint-ready values for the System page when no helper is paired.
+/// Slint-ready values for the System page.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SystemViewModel {
     /// CPU load without the percent sign.
@@ -52,7 +53,8 @@ pub struct SystemViewModel {
     pub upload_sub: SharedString,
 }
 
-/// Sample System figures shown in the standalone app until a helper reports live values.
+/// Sample System figures used by the view tests.
+#[cfg(test)]
 pub fn sample_system() -> SystemViewModel {
     let text = |value: &str| SharedString::from(value);
     SystemViewModel {
@@ -108,6 +110,104 @@ pub fn placeholder_system() -> SystemViewModel {
     }
 }
 
+/// Splits a Server page percentage such as `75%` or `95% · data` into value,
+/// unit and trailing detail.
+fn percent_parts(text: &str) -> (String, String, String) {
+    let (head, detail) = text.split_once(" \u{00b7} ").unwrap_or((text, ""));
+    match head.strip_suffix('%') {
+        Some(value) => (value.to_owned(), "%".to_owned(), detail.to_owned()),
+        None => (head.to_owned(), String::new(), detail.to_owned()),
+    }
+}
+
+/// Splits a Server page rate such as `5.0 MB/s` into value and unit.
+fn rate_parts(text: &str) -> (String, String) {
+    match text.split_once(' ') {
+        Some((value, unit)) if !value.is_empty() => (value.to_owned(), unit.to_owned()),
+        _ => (text.to_owned(), String::new()),
+    }
+}
+
+/// Builds System page values from the selected helper. Figures the helper does
+/// not report (GPU and video memory) stay as dashes.
+pub fn helper_system(server: &ServerView) -> SystemViewModel {
+    let text = |value: &str| SharedString::from(value);
+    let (cpu_value, cpu_unit, _) = percent_parts(&server.cpu);
+    let (memory_value, memory_unit, _) = percent_parts(&server.memory);
+    let (disk_value, disk_unit, disk_detail) = percent_parts(&server.disk);
+    let (download_value, download_unit) = rate_parts(&server.download);
+    let (upload_value, upload_unit) = rate_parts(&server.upload);
+    let cpu_sub = if server.temperature == "\u{2013}" {
+        String::new()
+    } else {
+        server.temperature.clone()
+    };
+    SystemViewModel {
+        cpu_value: text(&cpu_value),
+        cpu_unit: text(if cpu_unit.is_empty() {
+            "%"
+        } else {
+            cpu_unit.as_str()
+        }),
+        cpu_sub: text(&cpu_sub),
+        gpu_value: text("\u{2013}"),
+        gpu_unit: text("%"),
+        gpu_sub: text("Not reported"),
+        memory_value: text(&memory_value),
+        memory_unit: text(if memory_unit.is_empty() {
+            "%"
+        } else {
+            memory_unit.as_str()
+        }),
+        memory_sub: text(""),
+        vram_value: text("\u{2013}"),
+        vram_unit: text(""),
+        vram_sub: text("Not reported"),
+        disk_value: text(&disk_value),
+        disk_unit: text(if disk_unit.is_empty() {
+            "%"
+        } else {
+            disk_unit.as_str()
+        }),
+        disk_sub: text(&disk_detail),
+        download_value: text(&download_value),
+        download_unit: text(&download_unit),
+        download_sub: text(""),
+        upload_value: text(&upload_value),
+        upload_unit: text(&upload_unit),
+        upload_sub: text(""),
+    }
+}
+
+fn apply_system(ui: &GlanceApp, system: &SystemViewModel) {
+    ui.set_system_cpu_value(system.cpu_value.clone());
+    ui.set_system_cpu_unit(system.cpu_unit.clone());
+    ui.set_system_cpu_sub(system.cpu_sub.clone());
+    ui.set_system_gpu_value(system.gpu_value.clone());
+    ui.set_system_gpu_unit(system.gpu_unit.clone());
+    ui.set_system_gpu_sub(system.gpu_sub.clone());
+    ui.set_system_memory_value(system.memory_value.clone());
+    ui.set_system_memory_unit(system.memory_unit.clone());
+    ui.set_system_memory_sub(system.memory_sub.clone());
+    ui.set_system_vram_value(system.vram_value.clone());
+    ui.set_system_vram_unit(system.vram_unit.clone());
+    ui.set_system_vram_sub(system.vram_sub.clone());
+    ui.set_system_disk_value(system.disk_value.clone());
+    ui.set_system_disk_unit(system.disk_unit.clone());
+    ui.set_system_disk_sub(system.disk_sub.clone());
+    ui.set_system_download_value(system.download_value.clone());
+    ui.set_system_download_unit(system.download_unit.clone());
+    ui.set_system_download_sub(system.download_sub.clone());
+    ui.set_system_upload_value(system.upload_value.clone());
+    ui.set_system_upload_unit(system.upload_unit.clone());
+    ui.set_system_upload_sub(system.upload_sub.clone());
+}
+
+/// Copies the selected helper's System figures into the page.
+pub fn apply_system_to_ui(ui: &GlanceApp, server: &ServerView) {
+    apply_system(ui, &helper_system(server));
+}
+
 /// Sample helper actions laid out in the 4 by 3 Shortcuts grid.
 pub fn sample_shortcuts() -> Vec<ShortcutItem> {
     const ACTIONS: [(&str, &str, &str); 12] = [
@@ -140,32 +240,9 @@ pub fn sample_shortcuts() -> Vec<ShortcutItem> {
 
 /// Applies the standalone Music, System and Shortcuts properties to the UI.
 pub fn apply_to_ui(ui: &GlanceApp, empty: bool, playing: bool, volume: f32) {
-    let system = if empty {
-        placeholder_system()
-    } else {
-        sample_system()
-    };
-    ui.set_system_cpu_value(system.cpu_value);
-    ui.set_system_cpu_unit(system.cpu_unit);
-    ui.set_system_cpu_sub(system.cpu_sub);
-    ui.set_system_gpu_value(system.gpu_value);
-    ui.set_system_gpu_unit(system.gpu_unit);
-    ui.set_system_gpu_sub(system.gpu_sub);
-    ui.set_system_memory_value(system.memory_value);
-    ui.set_system_memory_unit(system.memory_unit);
-    ui.set_system_memory_sub(system.memory_sub);
-    ui.set_system_vram_value(system.vram_value);
-    ui.set_system_vram_unit(system.vram_unit);
-    ui.set_system_vram_sub(system.vram_sub);
-    ui.set_system_disk_value(system.disk_value);
-    ui.set_system_disk_unit(system.disk_unit);
-    ui.set_system_disk_sub(system.disk_sub);
-    ui.set_system_download_value(system.download_value);
-    ui.set_system_download_unit(system.download_unit);
-    ui.set_system_download_sub(system.download_sub);
-    ui.set_system_upload_value(system.upload_value);
-    ui.set_system_upload_unit(system.upload_unit);
-    ui.set_system_upload_sub(system.upload_sub);
+    // Helper figures arrive through `apply_system_to_ui`; until then the page
+    // shows dashes instead of demo numbers.
+    apply_system(ui, &placeholder_system());
     let shortcuts = if empty {
         Vec::new()
     } else {
@@ -207,6 +284,36 @@ mod tests {
         assert_eq!(view.memory_unit.as_str(), "GB");
         assert_eq!(view.disk_sub.as_str(), "of 1.8 TB");
         assert_eq!(view.download_unit.as_str(), "MB/s");
+    }
+
+    #[test]
+    fn helper_system_splits_real_server_figures_and_keeps_unknowns_empty() {
+        let mut server = crate::server_model::placeholder_server_view();
+        let plain = helper_system(&server);
+        assert_eq!(plain.cpu_value.as_str(), "–");
+        assert_eq!(plain.cpu_unit.as_str(), "%");
+        assert_eq!(plain.download_value.as_str(), "–");
+        assert!(plain.download_unit.is_empty());
+        assert_eq!(plain.gpu_value.as_str(), "–");
+
+        server.cpu = "37%".to_owned();
+        server.memory = "75%".to_owned();
+        server.disk = "95% · data".to_owned();
+        server.temperature = "52°C".to_owned();
+        server.download = "5.0 MB/s".to_owned();
+        server.upload = "2.0 KB/s".to_owned();
+        let view = helper_system(&server);
+        assert_eq!(view.cpu_value.as_str(), "37");
+        assert_eq!(view.cpu_unit.as_str(), "%");
+        assert_eq!(view.cpu_sub.as_str(), "52°C");
+        assert_eq!(view.memory_value.as_str(), "75");
+        assert_eq!(view.disk_value.as_str(), "95");
+        assert_eq!(view.disk_sub.as_str(), "data");
+        assert_eq!(view.download_value.as_str(), "5.0");
+        assert_eq!(view.download_unit.as_str(), "MB/s");
+        assert_eq!(view.upload_value.as_str(), "2.0");
+        assert_eq!(view.upload_unit.as_str(), "KB/s");
+        assert_eq!(view.vram_value.as_str(), "–");
     }
 
     #[test]

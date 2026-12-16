@@ -11,6 +11,8 @@ use thiserror::Error;
 use super::page::{CustomPages, PAGE_FORMAT, PageError};
 
 const STORE_FILE: &str = "custom_pages.json";
+/// Largest catalog file read; a valid set of pages stays far below this.
+pub const MAX_STORE_BYTES: usize = 4 * 1024 * 1024;
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Errors while loading or saving custom pages.
@@ -22,6 +24,9 @@ pub enum StoreError {
     /// The stored JSON is damaged.
     #[error("custom page store is damaged")]
     Damaged,
+    /// The stored file is larger than any valid catalog.
+    #[error("custom page store is too large")]
+    TooLarge,
     /// The file uses a newer format.
     #[error("custom page store format {0} is not supported")]
     UnsupportedFormat(u32),
@@ -64,14 +69,18 @@ impl CustomPageStore {
 
     /// Loads all pages; a missing file means no custom pages yet.
     pub fn load(&self) -> Result<CustomPages, StoreError> {
-        let text = match fs::read_to_string(&self.file) {
-            Ok(text) => text,
+        let bytes = match fs::read(&self.file) {
+            Ok(bytes) => bytes,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 return Ok(CustomPages::new());
             }
             Err(error) => return Err(error.into()),
         };
-        let stored: StoredCatalog = serde_json::from_str(&text).map_err(|_| StoreError::Damaged)?;
+        if bytes.len() > MAX_STORE_BYTES {
+            return Err(StoreError::TooLarge);
+        }
+        let stored: StoredCatalog =
+            serde_json::from_slice(&bytes).map_err(|_| StoreError::Damaged)?;
         if stored.format != PAGE_FORMAT {
             return Err(StoreError::UnsupportedFormat(stored.format));
         }
@@ -179,6 +188,16 @@ unit = "%"
         assert_eq!(store.load().unwrap_err(), StoreError::Damaged);
         fs::write(store.path(), "{\"format\": 2, \"pages\": []}").unwrap();
         assert_eq!(store.load().unwrap_err(), StoreError::UnsupportedFormat(2));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn oversized_store_is_refused_before_parsing() {
+        let dir = temp_dir();
+        let store = CustomPageStore::new(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(store.path(), vec![b' '; MAX_STORE_BYTES + 1]).unwrap();
+        assert_eq!(store.load().unwrap_err(), StoreError::TooLarge);
         let _ = fs::remove_dir_all(&dir);
     }
 }
