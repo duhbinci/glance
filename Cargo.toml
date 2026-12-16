@@ -1,0 +1,24 @@
+[workspace]
+resolver = "3"
+members = ["shared/core", "android"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+license = "MIT"
+
+[workspace.dependencies]
+glance-core = { path = "shared/core" }
+jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-fat", "tzdb-bundle-always"] }
+png = "0.18.1"
+slint = { version = "1.19.1", features = ["backend-android-activity-06"] }
+slint-build = "1.19.1"
+thiserror = "2.0.21"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"

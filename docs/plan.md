@@ -205,12 +205,12 @@ The helper owns a list of named actions, such as *Lock* or *Open VS Code*. The p
 
 1. On a tray helper, choose *Pair a phone*. It opens a page on `127.0.0.1`, reachable only from that computer.
 2. On a server, run `docker compose exec helper glance-helper pair`, which prints the QR code in the terminal. A web page is optional and needs an admin password, because anyone who can see a pairing page can pair.
-3. The code holds the helper's id and name, its addresses, its certificate fingerprint and a one-time secret. It works once and expires after 2 minutes.
+3. The code holds the helper's id and name, its addresses, its certificate fingerprint and a one-time code. It works once and expires after 2 minutes.
 4. The app scans it, connects, and accepts only a certificate with that fingerprint.
 5. The helper creates a 256-bit credential for this phone. The app keeps it in `SecretStore`; the helper keeps only its hash.
 6. The helper shows the phone's name and the permissions given: *view*, *media*, *actions*.
 
-A phone fixed to the wall may not be able to point its camera at a screen, so there is also a typed route: address plus a short code. Short codes need strict limits: 5 tries, then the code is void.
+A phone fixed to the wall may not be able to point its camera at a screen, so there is also a typed route: address plus a code of 12 characters. The same code is inside the QR code. It is never sent: each side proves that it knows the code for the certificate it sees, so nobody in between can use it. After 5 wrong tries the helper ignores that device until a new code is opened. The code itself stays valid, so a stranger cannot spoil a pairing.
 
 ### Connection
 

@@ -104,9 +104,10 @@ Decides whether Slint stays.
 - [ ] Secret storage behind the Android Keystore.
 - [ ] Pairing by QR code and by typed code.
 - [ ] Connection to several helpers, with reconnect and helper list.
+- [ ] Helpers announce themselves on the network, and the phone finds a paired one again after its address changed.
 - [ ] Server page with a server picker, and alerts on Home.
 
-**Done when:** the phone pairs by QR code and reconnects by itself after a reboot.
+**Done when:** the phone pairs by QR code, and reconnects by itself after a reboot and after the helper's address changed.
 
 ### A8: Music, System, Shortcuts (needs W1 or M1)
 
