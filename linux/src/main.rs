@@ -965,7 +965,7 @@ mod integration_tests {
 
         let (_r, status) = send_control(&socket, &json!({"cmd": "status"})).await;
         assert_eq!(status["ok"], json!(true));
-        assert_eq!(status["version"], json!("0.1.0"));
+        assert_eq!(status["version"], json!(env!("CARGO_PKG_VERSION")));
         assert_eq!(status["connectedPhones"], json!(0));
 
         // Pair request: first line offer, then outcome after a phone pairs.
@@ -1199,7 +1199,7 @@ mod integration_tests {
             .unwrap();
         assert!(status_output.status.success());
         let status_text = String::from_utf8_lossy(&status_output.stdout).to_string();
-        assert!(status_text.contains("Version: 0.1.0"));
+        assert!(status_text.contains(&format!("Version: {}", env!("CARGO_PKG_VERSION"))));
         assert!(status_text.contains("Module system:"));
         assert!(status_text.contains("system:"));
 
@@ -1250,7 +1250,7 @@ mod integration_tests {
         assert_eq!(help.status.code(), Some(0));
         let version = Command::new(&bin).arg("--version").output().unwrap();
         assert_eq!(version.status.code(), Some(0));
-        assert!(String::from_utf8_lossy(&version.stdout).contains("0.1.0"));
+        assert!(String::from_utf8_lossy(&version.stdout).contains(env!("CARGO_PKG_VERSION")));
         let missing = Command::new(&bin).arg("revoke").output().unwrap();
         assert_eq!(missing.status.code(), Some(1));
         let stdout = missing.stdout.clone();
