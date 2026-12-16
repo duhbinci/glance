@@ -14,8 +14,12 @@ permissions:
   - { action: external_directory, resource: "~/.cargo/registry/src/*", effect: allow }
   - { action: edit, resource: "Cargo.toml", effect: allow }
   - { action: edit, resource: "protocol/*", effect: allow }
-  - { action: edit, resource: "helper/*", effect: allow }
-  - { action: edit, resource: "app/*", effect: allow }
+  - { action: edit, resource: "shared/*", effect: allow }
+  - { action: edit, resource: "android/*", effect: allow }
+  - { action: edit, resource: "ios/*", effect: allow }
+  - { action: edit, resource: "mac/*", effect: allow }
+  - { action: edit, resource: "windows/*", effect: allow }
+  - { action: edit, resource: "linux/*", effect: allow }
   - { action: webfetch, resource: "https://docs.rs/*", effect: allow }
   - { action: shell, resource: "cargo build *", effect: allow }
   - { action: shell, resource: "cargo check *", effect: allow }
@@ -38,6 +42,7 @@ Rules:
 - No commits. The reviewer commits.
 - If a command is refused, do not look for another way to run it. Report it.
 - No personal values anywhere, tests and examples included: no real IP addresses, host names, people or places. Use `192.0.2.x`, `helper.example`, "Test helper".
+- `shared/` is the Rust backend: every network call and rule lives there, and it never depends on a platform folder. Platform folders only draw, take input and use system features.
 - Secrets never appear in `Debug`, `Display`, logs or error text.
 - Edition 2024. No `unsafe`, no `unwrap`/`expect`/`panic!` outside tests. Errors are enums with readable messages.
 - Input from the network is untrusted: bound every length and count, and return an error instead of panicking.

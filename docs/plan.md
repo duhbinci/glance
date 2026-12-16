@@ -25,7 +25,8 @@ Not in this plan: use outside the home network, Play Store or App Store listing,
 | Topic | Decision | Reason |
 |---|---|---|
 | Android UI | [Slint](https://docs.slint.dev/latest/docs/slint/guide/platforms/mobile/general/), gated by a test on the POCO (phase 0) | Keeps Android in Rust, compiled, with no web view |
-| iOS UI | SwiftUI on the same Rust core, through [UniFFI](https://github.com/mozilla/uniffi-rs) | Apple's own toolkit, and the code can later move into the SpringBoard tweak (phase 11) |
+| iOS and Mac UI | SwiftUI on the same Rust backend, through [UniFFI](https://github.com/mozilla/uniffi-rs) | Apple's own toolkit, and the code can later move into the SpringBoard tweak (phase 11) |
+| Windows UI | Win32 from Rust, through the `windows` crate | Small, no extra runtime. The tray menu and a few simple windows need no larger toolkit |
 | If Slint fails the test | Jetpack Compose on Android, through the same UniFFI layer | Only the Android drawing code is lost |
 | System features | Rust core, plus a small Kotlin layer on Android and Swift on iOS | Android delivers permissions, broadcasts and camera frames to Java classes. 100% Rust is not possible there |
 | Data path | The app connects to each helper directly | The server being down no longer stops the music controls of another computer |
@@ -34,7 +35,7 @@ Not in this plan: use outside the home network, Play Store or App Store listing,
 | Calendar | Accounts on the phone, plus direct Microsoft and iCloud sign-in | Covers several accounts per provider with the least OAuth work (section 8) |
 | Claude usage | Collected by helpers, several accounts; **no Claude login in the app** | Anthropic does not allow that login (section 3) |
 | Custom pages | Pages are data, drawn by native widgets, edited in the app | No rebuild, and no downloaded code to run |
-| Repository | New, as one Cargo workspace for the apps and helpers | Starts with a clean history. The old PhoneBox setup stays in its own private repository, and its collectors are ported from there |
+| Repository | New, one folder per platform and a `shared/` Rust backend | Starts with a clean history. The old PhoneBox setup stays in its own private repository, and its collectors are ported from there |
 | Licence | MIT (planned) | Simple, matches the PhoneBox code we reuse, and works with Slint's royalty-free licence |
 
 **The price of two UIs:** each built-in page is drawn twice, once in Slint and once in SwiftUI. To keep that small, everything except drawing lives in Rust (section 5). Slint draws its own controls instead of Android's, which suits a wall display with its own look.
@@ -77,8 +78,8 @@ Screen rules: full screen, notch respected, no text on art, readable at 3 m, one
 flowchart LR
   subgraph Phone
     UI[Slint pages on Android, SwiftUI on iOS]
-    Core[glance-core: state, accounts, sync]
-    Plat[glance-platform: Android or iOS]
+    Core[Rust backend: state, accounts, sync]
+    Plat[System features of Android or iOS]
     UI --- Core --- Plat
   end
   Server[Docker helper on a server]
@@ -91,26 +92,31 @@ flowchart LR
   Core --> Net
 ```
 
-### Workspace
+### Repository layout
+
+One folder per platform, plus `shared/` for everything that is not tied to one:
 
 ```
-app/
-  glance-core/       state, storage, sync, weather, calendar, pages. No UI, no platform code
-  glance-ui/         Android: Slint components and pages
-  glance-ffi/        UniFFI layer that gives Swift the core
-  glance-platform/   one trait set, implemented in Rust and Kotlin on Android, in Swift on iOS, plus a desktop fake
-  glance-app/        entry points
-  android/           Gradle project and the Kotlin layer
-  ios/               SwiftUI app (XcodeGen project)
-  desktop/           development build: the app in a 1600x720 window
-helper/
-  helper-core/       server, pairing, modules, actions
-  helper-docker/     headless binary
-  helper-tray/       Windows and macOS tray app
-protocol/            message types shared by the app and the helpers
+shared/              Rust only, no interface
+  protocol/          messages and pairing between app and helper
+  core/              app backend: storage, sync, page models, custom pages
+  calendar/          accounts, sign-in and the calendar providers
+  weather/           Open-Meteo, places, sun, moon and sky
+  helper/            helper backend: server, pairing, modules, actions
+  ffi/               UniFFI layer that gives Swift and Kotlin the backend
+  design/            colour, size and spacing tokens, fonts, scenes
+android/             the app and launcher: Slint interface, Kotlin layer, Gradle project
+ios/                 the app: SwiftUI interface, later the SpringBoard tweak
+mac/                 menu bar helper: SwiftUI interface, media control
+windows/             tray helper: Win32 interface in Rust, media control, installer
+linux/               headless helper and its Docker image, and the app in a 1600x720 window for development
 ```
 
-`protocol` is one crate used by both sides, so the wire format is no longer mirrored by hand in two files as `relay.rs` is now.
+- **The backend is Rust.** Every network call, sign-in, token refresh, cache and rule lives in `shared/`. Platform folders never call a web service themselves.
+- **Each platform has its own interface** and does not share interface code with the others. It may only draw, take input and use system features.
+- A platform folder may depend on `shared/`, never on another platform folder, and `shared/` never depends on a platform folder.
+- System features such as the camera, secret storage or player control are traits in `shared/`, implemented in the platform folder.
+- CI builds only the platforms a change touches. A change in `shared/` builds all of them.
 
 ### Page models
 
@@ -139,8 +145,8 @@ Each is small and has a desktop fake, so most of the app can be developed and te
 
 On iOS, Glance starts as an app and is later meant to become a jailbreak tweak that changes SpringBoard, the iOS home screen. Three rules keep that possible without a rewrite:
 
-- `glance-core` is a plain library. It does not own the process, the main loop or the app lifecycle: whoever hosts it starts it, stops it and passes it a data folder.
-- Only `glance-platform` and `glance-app` know that they run inside an app. A tweak is one more host beside them.
+- The `shared/` crates are plain libraries. They do not own the process, the main loop or the app lifecycle: whoever hosts them starts them, stops them and passes them a data folder.
+- Only the code in `ios/` knows that it runs inside an app. A tweak is one more host beside it.
 - Nothing that can crash or use much memory is designed to run inside SpringBoard, because a crash there takes down the whole home screen.
 
 ### State and storage
@@ -350,8 +356,8 @@ Throwaway code on the real POCO C31.
 
 ### Phase 1: workspace and protocol
 
-- [ ] Workspace, `protocol` crate, CI for Linux, Windows, macOS and Android.
-- [ ] `helper-core`: TLS server, certificate creation, pairing, credentials, topics, commands.
+- [ ] Workspace, `shared/protocol`, CI for Linux, Windows, macOS and Android.
+- [ ] `shared/helper`: TLS server, certificate creation, pairing, credentials, topics, commands.
 - [ ] Move `system`, `docker`, `downloads`, `media-library` and `github` from `feeder-rs` with their tests.
 - [ ] Docker build on its own port beside the current helper.
 
@@ -380,7 +386,7 @@ From here on, the core and the UniFFI layer are also built for iOS in every phas
 
 ### Phase 4: tray helper and Music
 
-- [ ] Tray app on the shared helper core, with media control for Windows and macOS.
+- [ ] Windows tray helper (Win32, Rust) and Mac menu bar helper (SwiftUI over UniFFI) on the shared backend, with media control.
 - [ ] Music page, System page with GPU figures, Shortcuts with actions.
 - [ ] Installers and self-update.
 
@@ -535,3 +541,4 @@ Made on 2026-12-16:
 6. The apps and helpers live in this repository, apart from the old PhoneBox setup.
 7. Every release publishes all installers, and updates install over the previous version.
 8. The iOS interface is SwiftUI. Android stays in Slint, and both share the Rust core.
+9. One folder per platform (`mac/`, `ios/`, `android/`, `windows/`, `linux/`) and a Rust backend in `shared/`. All service calls are in the backend, and each platform has its own interface: SwiftUI on iPhone and Mac, Win32 in Rust on Windows, Slint on Android.
