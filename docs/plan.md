@@ -27,6 +27,7 @@ Not in this plan: use outside the home network, Play Store or App Store listing,
 | Android UI | [Slint](https://docs.slint.dev/latest/docs/slint/guide/platforms/mobile/general/), gated by a test on the POCO (phase 0) | Keeps Android in Rust, compiled, with no web view |
 | iOS and Mac UI | SwiftUI on the same Rust backend, through [UniFFI](https://github.com/mozilla/uniffi-rs) | Apple's own toolkit, and the code can later move into the SpringBoard tweak (phase 11) |
 | Windows UI | Win32 from Rust, through the `windows` crate | Small, no extra runtime. The tray menu and a few simple windows need no larger toolkit |
+| Linux | Command line only: `glance-helper run`, `pair`, `devices`, `revoke`, `status` | Servers have no screen. A graphical interface is deferred |
 | If Slint fails the test | Jetpack Compose on Android, through the same UniFFI layer | Only the Android drawing code is lost |
 | System features | Rust core, plus a small Kotlin layer on Android and Swift on iOS | Android delivers permissions, broadcasts and camera frames to Java classes. 100% Rust is not possible there |
 | Data path | The app connects to each helper directly | The server being down no longer stops the music controls of another computer |
@@ -109,7 +110,7 @@ android/             the app and launcher: Slint interface, Kotlin layer, Gradle
 ios/                 the app: SwiftUI interface, later the SpringBoard tweak
 mac/                 menu bar helper: SwiftUI interface, media control
 windows/             tray helper: Win32 interface in Rust, media control, installer
-linux/               headless helper and its Docker image, and the app in a 1600x720 window for development
+linux/               command-line helper and its Docker image, and the app in a 1600x720 window for development
 ```
 
 - **The backend is Rust.** Every network call, sign-in, token refresh, cache and rule lives in `shared/`. Platform folders never call a web service themselves.
@@ -541,4 +542,4 @@ Made on 2026-12-16:
 6. The apps and helpers live in this repository, apart from the old PhoneBox setup.
 7. Every release publishes all installers, and updates install over the previous version.
 8. The iOS interface is SwiftUI. Android stays in Slint, and both share the Rust core.
-9. One folder per platform (`mac/`, `ios/`, `android/`, `windows/`, `linux/`) and a Rust backend in `shared/`. All service calls are in the backend, and each platform has its own interface: SwiftUI on iPhone and Mac, Win32 in Rust on Windows, Slint on Android.
+9. One folder per platform (`mac/`, `ios/`, `android/`, `windows/`, `linux/`) and a Rust backend in `shared/`. All service calls are in the backend, and each platform has its own interface: SwiftUI on iPhone and Mac, Win32 in Rust on Windows, Slint on Android, and a command line on Linux. A Linux interface is deferred.
