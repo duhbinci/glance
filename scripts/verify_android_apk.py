@@ -33,7 +33,7 @@ def parse_badging(text: str) -> dict[str, object]:
     )
     if not package_match:
         fail("aapt2 badging is missing the package line")
-    min_match = re.search(r"^sdkVersion:'([^']+)'", text, re.MULTILINE)
+    min_match = re.search(r"^(?:minSdkVersion|sdkVersion):'([^']+)'", text, re.MULTILINE)
     target_match = re.search(r"^targetSdkVersion:'([^']+)'", text, re.MULTILINE)
     if not min_match or not target_match:
         fail("aapt2 badging is missing sdkVersion or targetSdkVersion")

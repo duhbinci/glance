@@ -189,13 +189,13 @@ mod imp {
         height: jint,
     ) -> jni::errors::Result<jboolean> {
         if width <= 0 || height <= 0 {
-            return Ok(0);
+            return Ok(false);
         }
         let bytes = env.convert_byte_array(&data)?;
         let found = crate::qr::decode_luma(width as usize, height as usize, &bytes)
             .map(|text| crate::qr::dispatch_uri(text))
             .unwrap_or(false);
-        Ok(if found { 1 } else { 0 })
+        Ok(found)
     }
 
     fn native_network_changed_impl<'local>(
@@ -212,7 +212,7 @@ mod imp {
         static = true,
         export = true,
         fn = native_qr_frame_impl,
-        sig = (data: JByteArray, width: jint, height: jint) -> jboolean,
+        sig = (data: jbyte[], width: jint, height: jint) -> jboolean,
     };
 
     const _: jni::NativeMethod = jni::native_method! {

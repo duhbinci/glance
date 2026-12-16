@@ -155,7 +155,7 @@ jobs:
             badging="$RUNNER_TEMP/badging-$abi.txt"
             "$AAPT2" dump badging "$apk" > "$badging"
             grep -Fq "package: name='dev.duhbinci.glance'" "$badging"
-            grep -Fq "sdkVersion:'24'" "$badging"
+            grep -Eq "^(minSdkVersion|sdkVersion):'24'" "$badging"
             grep -Fq "targetSdkVersion:'36'" "$badging"
             grep -Fq "native-code: '$abi'" "$badging"
             for permission in \

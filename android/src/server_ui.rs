@@ -150,7 +150,7 @@ fn scan_qr(handle: &ManagerHandle) {
         crate::permissions::request_permission(
             crate::permissions::Permission::Camera,
             move |outcome| {
-                if !outcome.granted {
+                if !outcome.granted() {
                     let _ = handle.note("Camera permission is needed to scan the QR code");
                     return;
                 }

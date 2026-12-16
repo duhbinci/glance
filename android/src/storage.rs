@@ -64,8 +64,8 @@ pub fn platform_data_dir() -> Option<PathBuf> {
         Ok(if text.is_empty() { None } else { Some(text) })
     });
     match result {
-        Ok(Ok(Some(path))) => Some(PathBuf::from(path)),
-        Ok(Ok(None)) | Ok(Err(_)) => None,
+        Ok(Some(path)) => Some(PathBuf::from(path)),
+        Ok(None) => None,
         Err(error) => {
             eprintln!("Glance: data directory lookup failed: {error}");
             None
