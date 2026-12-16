@@ -4,7 +4,7 @@ Status: 2026-12-16. Early development. The phases in section 14 are the to-do li
 
 ## 1. Goal
 
-Replace PhoneBox with our own app, **Glance**, written in Rust for Android and iOS. It is the launcher on the POCO C31, talks directly to our helpers over Wi-Fi, signs in to calendars itself, and has every page the PhoneBox setup has today.
+Replace PhoneBox with our own app, **Glance**, written in Rust for Android and jailbroken iPhones. It is the launcher on the POCO C31, talks directly to our helpers over Wi-Fi, signs in to calendars itself, and has every page the PhoneBox setup has today.
 
 Done means:
 
@@ -13,10 +13,10 @@ Done means:
 - A helper is added by scanning a QR code. No secret is ever copied by hand.
 - Calendars come from several signed-in accounts, with no shared ICS links needed.
 - New pages can be made on the phone without a rebuild.
-- The same code runs on an iPhone 6s Plus, within the limits in section 3.
+- The same code runs on a jailbroken iPhone 6s Plus, within the limits in section 3.
 - The app is generic and open source: no personal address, name, place or account is in this repository (section 17).
 
-Devices that must work: **POCO C31** (Android 10 or 11) and **iPhone 6s Plus** (iOS 15). Both are slow by today's standards, so they set the performance budget. Newer phones should work too, but these two decide.
+Devices that must work: **POCO C31** (Android 10 or 11) and a **jailbroken iPhone 6s Plus** (iOS 15). Both are slow by today's standards, so they set the performance budget. Newer phones should work too, but these two decide.
 
 Not in this plan: use outside the home network, Play Store or App Store listing, tablets and several phones at once (the protocol allows more than one phone, but nothing is tuned for it).
 
@@ -41,10 +41,11 @@ Slint draws its own controls. "Native" here means compiled and GPU-drawn, not An
 ## 3. Limits that change the request
 
 1. **Claude login inside the app is not allowed.** Anthropic's [legal page](https://code.claude.com/docs/en/legal-and-compliance) says it "does not permit third-party developers to offer Claude.ai login into their own applications". We keep today's method (the Claude Code status line reports usage to the helper) and extend it to several accounts per computer. See section 10.
-2. **iOS cannot replace the launcher**, list installed apps, or start arbitrary ones. On iPhone, Glance is a full-screen app. Guided Access can keep it in front. It can open other apps only through their URL schemes.
+2. **iOS cannot replace the launcher**, list installed apps, or start arbitrary ones. On iPhone, Glance is a full-screen app. Guided Access can keep it in front. It can open other apps only through their URL schemes. A jailbreak could lift some of this, but the plan does not rely on it.
 3. **Google sign-in has no simple cross-platform route.** Google [no longer supports](https://developers.google.com/identity/protocols/oauth2/native-app) custom URI redirects on Android and has deprecated loopback redirects for mobile clients. Its [device-code flow](https://developers.google.com/identity/protocols/oauth2/limited-input-device) has no calendar scope. Reading the phone's own Google accounts avoids all of this.
 4. **A work Outlook account may need approval** from the company's administrator, whatever we build. Test this early with the real account.
-5. **iOS builds need the Mac and Xcode.** Installed through AltStore, the app has to be re-signed every 7 days. The 6s Plus is jailbroken, which may avoid that; to be tested.
+5. **iOS means a jailbroken iPhone.** That is the only supported way to install Glance on iOS, and every public document says so. Installing on a jailbroken phone should avoid Apple's 7-day signing limit; phase 0 confirms it and picks the method. Building still needs a Mac and Xcode.
+   - A jailbreak that has to be started again from a computer after each reboot also affects Glance: until then the app may not open. The documents must mention it.
    - The 6s Plus stops at iOS 15, and iOS 15 is reported as the [oldest version Xcode 26 and 27 can target](https://developer.apple.com/forums/thread/838591). A later Xcode may drop it, so the Xcode version is pinned.
    - Newer system calls need an iOS 15 alternative, for example the calendar permission request, which changed in iOS 17.
 6. **The POCO may run 32-bit Android.** Some phones with this class of chip do, and then we need `armv7-linux-androideabi` instead of `aarch64-linux-android`. This is unverified, as no phone was attached while planning. It is the first check of phase 0.
@@ -323,7 +324,7 @@ Throwaway code on the real POCO C31.
 - [ ] Works as the home app under MIUI, through a reboot.
 - [ ] Kotlin bridge: one permission request and one camera frame decoded in Rust.
 - [ ] The same page runs on the iPhone 6s Plus, with a build that targets iOS 15.
-- [ ] Find out how the 6s Plus keeps the app installed beyond 7 days.
+- [ ] Install the unsigned `.ipa` on the jailbroken 6s Plus, choose the supported method, and check that it still opens after 7 days and after a reboot.
 - [ ] Work Outlook account: is consent for calendar reading granted?
 
 **Gate, on both phones:** the dial follows the finger without visible stutter (95% of frames under 20 ms), idle CPU stays under 3%, memory stays under 250 MB, and it runs for 24 hours without a crash. If Slint fails, use Compose and SwiftUI over the same core.
@@ -398,7 +399,7 @@ From here on, every phase also runs on the 6s Plus before it closes, so iOS prob
 
 - [ ] iOS platform layer: Keychain, location, camera, EventKit, sign-in.
 - [ ] Portrait layout, background and return behaviour, local-network permission.
-- [ ] Distribution through AltStore.
+- [ ] Installing and updating on a jailbroken iPhone with the method chosen in phase 0, with a guide.
 
 **Gate:** pairing, Home, Music and Calendar work for a week on the iPhone 6s Plus.
 
@@ -422,7 +423,7 @@ Every release is built from a version tag by CI and publishes everything togethe
 | File | For |
 |---|---|
 | `.apk` | Android, one per ABI that phase 0 shows is needed |
-| `.ipa` | iOS, unsigned, for AltStore and similar installers, which sign it themselves |
+| `.ipa` | Jailbroken iPhones only, unsigned. The release notes say so next to the file |
 | `.exe` | Tray helper for Windows, installed per user |
 | `.dmg` | Tray helper for macOS, Apple silicon and Intel |
 | Docker image, `amd64` and `arm64` | Server helper, on GHCR |
@@ -447,7 +448,7 @@ Two requirements. The first is never optional; the second saves download size.
 | Android | A patch from the installed APK to the new one. The app rebuilds the full APK, checks its hash and signature, and Android asks for confirmation |
 | Tray helpers | A patch from the installed version, checked the same way |
 | Docker | Image layers: dependencies and the binary sit in separate layers |
-| iOS | Not possible: AltStore downloads the whole `.ipa`. It still installs over the old version |
+| iOS (jailbroken) | The whole `.ipa`, installed over the old version. Patches only if the method chosen in phase 0 allows them |
 
 - CI makes patches from the last three releases. From an older version, or if a patch fails its check, the updater downloads the full file.
 - A patch is never trusted by itself. Only the finished file's signature counts.
@@ -482,6 +483,7 @@ Before switching to public:
 - [ ] Scan the full history again for secrets and personal values.
 - [ ] Read through old workflow logs and releases, which become public too.
 - [ ] Licence file, the MIT notice for the media code taken from PhoneBox, and *About Slint* in the app.
+- [ ] The README, release notes and install guide state that iOS needs a jailbroken device.
 - [ ] Public documents: install, pair, modules, custom pages, building, contributing, reporting a security problem.
 - [ ] Workflows from outside pull requests run without access to signing keys.
 
@@ -491,7 +493,7 @@ Made on 2026-12-16:
 
 1. Claude usage comes through the helpers. There is no Claude login in the app.
 2. The project is a generic open-source app and becomes public once finished.
-3. It must run at least on the iPhone 6s Plus and the POCO C31.
+3. It must run at least on a jailbroken iPhone 6s Plus and the POCO C31. On iOS, only jailbroken devices are supported.
 4. Work calendars depend on the company's approval, tested in phase 0.
 5. No F-Droid. Android users install the signed APK from GitHub Releases.
 6. The apps and helpers live in this repository, apart from the old PhoneBox setup.
