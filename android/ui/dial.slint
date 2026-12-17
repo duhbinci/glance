@@ -1,225 +1,151 @@
-// PhoneBox compass dial: rim, ticks, bearings, city labels, home hub and red pointer.
+// World clock dial: disc, marks, city lines, pointer and city labels.
+// Rust hands over every position and path string; this file only draws them.
 
 import { Tokens } from "tokens.slint";
-import { DialLabel } from "types.slint";
-
-component DialLabelView inherits Rectangle {
-    in property <DialLabel> label;
-    in property <length> scale-height: 360px;
-    in property <string> phase: "day";
-
-    background: transparent;
-    width: Tokens.cqh(root.scale-height, 11.6);
-    height: Tokens.cqh(root.scale-height, 7.4);
-
-    Text {
-        x: 0;
-        y: 0;
-        width: parent.width;
-        height: Tokens.cqh(root.scale-height, 4.0);
-        text: root.label.code;
-        font-family: Tokens.font-mono;
-        font-size: Tokens.dial-label-size(root.scale-height);
-        font-weight: 700;
-        letter-spacing: Tokens.cqh(root.scale-height, 0.25);
-        color: root.label.selected ? Tokens.ink-for(root.phase) : Tokens.soft-for(root.phase);
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        wrap: no-wrap;
-        overflow: clip;
-    }
-    Text {
-        x: 0;
-        y: Tokens.cqh(root.scale-height, 4.0);
-        width: parent.width;
-        height: Tokens.cqh(root.scale-height, 3.4);
-        text: root.label.time;
-        font-family: Tokens.font-sans;
-        font-size: Tokens.dial-time-size(root.scale-height);
-        font-weight: root.label.selected ? 700 : 600;
-        color: Tokens.ink-for(root.phase);
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        wrap: no-wrap;
-        overflow: clip;
-    }
-}
+import { WorldCityLabel } from "types.slint";
 
 export component Dial inherits Rectangle {
-    in property <length> scale-height: 360px;
-    in property <string> phase: "day";
-    in property <[DialLabel]> labels;
-    in property <float> rotation: 0;
-    in property <string> hub-time: "";
-    in property <bool> home-selected: true;
+    in property <float> disc-cx: 400;
+    in property <float> disc-cy: -660;
+    in property <float> disc-r: 782;
+    in property <float> disc-glass: 0.82;
+    in property <string> marks-quarter: "";
+    in property <string> marks-hour: "";
+    in property <string> city-lines: "";
+    in property <string> pointer: "";
+    in property <[WorldCityLabel]> cities: [];
+    // world-scale: geometry is already scaled by Rust; text uses max(1, scale).
+    in property <float> scale: 1.0;
 
     background: transparent;
-    private property <length> mid: root.width / 2;
-    private property <length> radius: root.width / 2;
-    private property <length> card-r: root.radius * 0.8;
-    private property <length> cu: Tokens.cqh(root.scale-height, 4.0);
 
+    private property <length> radius: root.disc-r * 1px;
+    private property <float> text-scale: max(1.0, root.scale);
+
+    // Disc fill: #05070C at the glass opacity.
     Rectangle {
-        x: Tokens.dial-ring-width(root.scale-height) / 2;
-        y: Tokens.dial-ring-width(root.scale-height) / 2;
-        width: root.width - Tokens.dial-ring-width(root.scale-height) * 2;
-        height: root.height - Tokens.dial-ring-width(root.scale-height) * 2;
-        border-radius: root.width / 2;
-        background: transparent;
-        border-width: Tokens.dial-ring-width(root.scale-height);
-        border-color: Tokens.rim-for(root.phase);
+        x: root.disc-cx * 1px - root.radius;
+        y: root.disc-cy * 1px - root.radius;
+        width: root.radius * 2;
+        height: root.radius * 2;
+        border-radius: root.radius;
+        background: #05070c;
+        opacity: root.disc-glass;
     }
 
+    // Disc outline: 1 px white at 10%.
+    Rectangle {
+        x: root.disc-cx * 1px - root.radius;
+        y: root.disc-cy * 1px - root.radius;
+        width: root.radius * 2;
+        height: root.radius * 2;
+        border-radius: root.radius;
+        background: transparent;
+        border-width: 1px;
+        border-color: #ffffff1a;
+    }
+
+    // Marks fade towards both edges. City lines and the pointer do not.
     Path {
         x: 0;
         y: 0;
-        width: root.width;
-        height: root.height;
-        viewbox-x: -100;
-        viewbox-y: -100;
-        viewbox-width: 200;
-        viewbox-height: 200;
-        fill: transparent;
-        stroke: Tokens.tick-for(root.phase);
-        stroke-width: Tokens.dial-tick-width(root.scale-height);
-        stroke-line-cap: round;
-        commands: "M0.00 -100.00L0.00 -91.00M8.72 -99.62L8.45 -96.63M17.36 -98.48L16.84 -95.53M25.88 -96.59L24.59 -91.76M34.20 -93.97L33.18 -91.15M42.26 -90.63L40.99 -87.91M50.00 -86.60L47.50 -82.27M57.36 -81.92L55.64 -79.46M64.28 -76.60L62.35 -74.31M70.71 -70.71L65.76 -65.76M76.60 -64.28L74.31 -62.35M81.92 -57.36L79.46 -55.64M86.60 -50.00L82.27 -47.50M90.63 -42.26L87.91 -40.99M93.97 -34.20L91.15 -33.18M96.59 -25.88L91.76 -24.59M98.48 -17.36L95.53 -16.84M99.62 -8.72L96.63 -8.45M100.00 -0.00L91.00 -0.00M99.62 8.72L96.63 8.45M98.48 17.36L95.53 16.84M96.59 25.88L91.76 24.59M93.97 34.20L91.15 33.18M90.63 42.26L87.91 40.99M86.60 50.00L82.27 47.50M81.92 57.36L79.46 55.64M76.60 64.28L74.31 62.35M70.71 70.71L65.76 65.76M64.28 76.60L62.35 74.31M57.36 81.92L55.64 79.46M50.00 86.60L47.50 82.27M42.26 90.63L40.99 87.91M34.20 93.97L33.18 91.15M25.88 96.59L24.59 91.76M17.36 98.48L16.84 95.53M8.72 99.62L8.45 96.63M0.00 100.00L0.00 91.00M-8.72 99.62L-8.45 96.63M-17.36 98.48L-16.84 95.53M-25.88 96.59L-24.59 91.76M-34.20 93.97L-33.18 91.15M-42.26 90.63L-40.99 87.91M-50.00 86.60L-47.50 82.27M-57.36 81.92L-55.64 79.46M-64.28 76.60L-62.35 74.31M-70.71 70.71L-65.76 65.76M-76.60 64.28L-74.31 62.35M-81.92 57.36L-79.46 55.64M-86.60 50.00L-82.27 47.50M-90.63 42.26L-87.91 40.99M-93.97 34.20L-91.15 33.18M-96.59 25.88L-91.76 24.59M-98.48 17.36L-95.53 16.84M-99.62 8.72L-96.63 8.45M-100.00 0.00L-91.00 0.00M-99.62 -8.72L-96.63 -8.45M-98.48 -17.36L-95.53 -16.84M-96.59 -25.88L-91.76 -24.59M-93.97 -34.20L-91.15 -33.18M-90.63 -42.26L-87.91 -40.99M-86.60 -50.00L-82.27 -47.50M-81.92 -57.36L-79.46 -55.64M-76.60 -64.28L-74.31 -62.35M-70.71 -70.71L-65.76 -65.76M-64.28 -76.60L-62.35 -74.31M-57.36 -81.92L-55.64 -79.46M-50.00 -86.60L-47.50 -82.27M-42.26 -90.63L-40.99 -87.91M-34.20 -93.97L-33.18 -91.15M-25.88 -96.59L-24.59 -91.76M-17.36 -98.48L-16.84 -95.53M-8.72 -99.62L-8.45 -96.63";
-    }
-
-    for label[i] in root.labels : Path {
-        x: 0;
-        y: 0;
-        width: root.width;
-        height: root.height;
-        viewbox-x: -100;
-        viewbox-y: -100;
-        viewbox-width: 200;
-        viewbox-height: 200;
-        fill: transparent;
-        stroke: label.selected ? Tokens.ink-for(root.phase) : Tokens.rim-for(root.phase);
-        stroke-width: label.selected ? Tokens.cqh(root.scale-height, 0.61) : Tokens.cqh(root.scale-height, 0.39);
-        stroke-line-cap: round;
-        MoveTo {
-            x: 100 * sin(label.angle * 1deg);
-            y: -100 * cos(label.angle * 1deg);
-        }
-        LineTo {
-            x: 84 * sin(label.angle * 1deg);
-            y: -84 * cos(label.angle * 1deg);
-        }
-    }
-
-    Text {
-        x: root.mid + root.card-r * sin(root.rotation * 1deg) - root.cu / 2;
-        y: root.mid - root.card-r * cos(root.rotation * 1deg) - root.cu / 2;
-        width: root.cu;
-        height: root.cu;
-        text: "N";
-        font-family: Tokens.font-mono;
-        font-size: Tokens.dial-label-size(root.scale-height);
-        font-weight: 700;
-        color: Tokens.soft-for(root.phase);
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-    Text {
-        x: root.mid + root.card-r * sin((root.rotation + 90) * 1deg) - root.cu / 2;
-        y: root.mid - root.card-r * cos((root.rotation + 90) * 1deg) - root.cu / 2;
-        width: root.cu;
-        height: root.cu;
-        text: "E";
-        font-family: Tokens.font-mono;
-        font-size: Tokens.dial-label-size(root.scale-height);
-        font-weight: 700;
-        color: Tokens.soft-for(root.phase);
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-    Text {
-        x: root.mid + root.card-r * sin((root.rotation + 180) * 1deg) - root.cu / 2;
-        y: root.mid - root.card-r * cos((root.rotation + 180) * 1deg) - root.cu / 2;
-        width: root.cu;
-        height: root.cu;
-        text: "S";
-        font-family: Tokens.font-mono;
-        font-size: Tokens.dial-label-size(root.scale-height);
-        font-weight: 700;
-        color: Tokens.soft-for(root.phase);
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-    Text {
-        x: root.mid + root.card-r * sin((root.rotation + 270) * 1deg) - root.cu / 2;
-        y: root.mid - root.card-r * cos((root.rotation + 270) * 1deg) - root.cu / 2;
-        width: root.cu;
-        height: root.cu;
-        text: "W";
-        font-family: Tokens.font-mono;
-        font-size: Tokens.dial-label-size(root.scale-height);
-        font-weight: 700;
-        color: Tokens.soft-for(root.phase);
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-
-    for label[i] in root.labels : DialLabelView {
-        x: root.mid + label.x * root.radius - self.width / 2;
-        y: root.mid + label.y * root.radius - self.height / 2;
-        label: label;
-        scale-height: root.scale-height;
-        phase: root.phase;
-    }
-
-    Rectangle {
-        x: root.mid - Tokens.dial-hub-size(root.scale-height) / 2;
-        y: root.mid - Tokens.dial-hub-size(root.scale-height) / 2;
-        width: Tokens.dial-hub-size(root.scale-height);
-        height: Tokens.dial-hub-size(root.scale-height);
-        border-radius: root.width * 0.11607;
-        background: transparent;
-        border-width: Tokens.dial-hub-border(root.scale-height);
-        border-color: root.home-selected ? Tokens.ink-for(root.phase) : Tokens.ink-30-for(root.phase);
-
-        Text {
-            x: 0;
-            y: Tokens.cqh(root.scale-height, 1.8);
-            width: parent.width;
-            height: Tokens.dial-label-size(root.scale-height) * 1.2;
-            text: "HOME";
-            font-family: Tokens.font-mono;
-            font-size: Tokens.dial-label-size(root.scale-height);
-            font-weight: 700;
-            letter-spacing: Tokens.cqh(root.scale-height, 0.25);
-            color: root.home-selected ? Tokens.ink-for(root.phase) : Tokens.soft-for(root.phase);
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-        Text {
-            x: 0;
-            y: Tokens.cqh(root.scale-height, 4.7);
-            width: parent.width;
-            height: Tokens.cqh(root.scale-height, 6.0);
-            text: root.hub-time;
-            font-family: Tokens.font-sans;
-            font-size: Tokens.text-key(root.scale-height);
-            font-weight: 600;
-            color: Tokens.ink-for(root.phase);
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-    }
-
-    Path {
-        x: root.mid - Tokens.dial-ptr-size(root.scale-height) / 2;
-        y: Tokens.dial-ptr-top(root.scale-height);
-        width: Tokens.dial-ptr-size(root.scale-height);
-        height: Tokens.dial-ptr-size(root.scale-height);
+        width: 100%;
+        height: 100%;
         viewbox-x: 0;
         viewbox-y: 0;
-        viewbox-width: 1;
-        viewbox-height: 1;
-        fill: Tokens.red-for(root.phase);
+        viewbox-width: root.width / 1px;
+        viewbox-height: root.height / 1px;
+        fill: transparent;
+        stroke: @linear-gradient(90deg, #ffffff00 0%, #ffffff 16%, #ffffff 84%, #ffffff00 100%);
+        stroke-width: 1.25px;
+        opacity: 0.38;
+        commands: root.marks-quarter;
+    }
+    Path {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: root.width / 1px;
+        viewbox-height: root.height / 1px;
+        fill: transparent;
+        stroke: @linear-gradient(90deg, #ffffff00 0%, #ffffff 16%, #ffffff 84%, #ffffff00 100%);
+        stroke-width: 1.75px;
+        commands: root.marks-hour;
+    }
+    Path {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: root.width / 1px;
+        viewbox-height: root.height / 1px;
+        fill: transparent;
+        stroke: #ffffff;
+        stroke-width: 3px;
+        commands: root.city-lines;
+    }
+    Path {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: root.width / 1px;
+        viewbox-height: root.height / 1px;
+        fill: #ffd60a;
         stroke: transparent;
-        commands: "M 0 0 L 1 0 L 0.5 1 Z";
+        commands: root.pointer;
+    }
+
+    // City labels: a column centred on (x, y), turned by its angle around its centre.
+    for city[i] in root.cities : Rectangle {
+        x: city.x * 1px - self.width / 2;
+        y: city.y * 1px - self.height / 2;
+        width: 50px * root.text-scale;
+        height: 44px * root.text-scale;
+        background: transparent;
+        opacity: city.opacity;
+        transform-origin: { x: self.width / 2, y: self.height / 2 };
+        transform-rotation: city.angle * 1deg;
+
+        VerticalLayout {
+            width: 100%;
+            height: 100%;
+            alignment: center;
+
+            Text {
+                text: city.code;
+                width: 100%;
+                height: 20px * root.text-scale;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                font-family: Tokens.font-sans;
+                font-size: 17px * root.text-scale;
+                font-weight: 600;
+                color: city.selected ? #ffd60a : #ffffff;
+                wrap: no-wrap;
+                overflow: clip;
+            }
+            Text {
+                text: city.time;
+                width: 100%;
+                height: 15px * root.text-scale;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                font-family: Tokens.font-mono;
+                font-size: 12px * root.text-scale;
+                font-weight: 500;
+                letter-spacing: -0.3px * root.text-scale;
+                color: city.selected ? #ffd60a : #b4b8c0;
+                wrap: no-wrap;
+                overflow: clip;
+            }
+        }
     }
 }

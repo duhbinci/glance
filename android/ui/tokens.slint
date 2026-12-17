@@ -125,4 +125,12 @@ export global Tokens {
     public pure function dial-drag-threshold(w: length, h: length) -> length {
         is-portrait(w, h) ? cqw(w, 2.5) : cqh(h, 1.1);
     }
+
+    // Responsive UI scale for the settings-style screens: 1.0 on a 640x360 (landscape) or
+    // 360-wide (portrait) screen, growing with the screen up to 1.8.
+    public pure function ui-scale(w: length, h: length) -> float {
+        clamp(is-portrait(w, h) ? w / 360px : min(h / 360px, w / 640px), 1.0, 1.8)
+    }
+    // Minimum comfortable touch target (44 logical px at scale 1).
+    public pure function touch-size(s: float) -> length { 44px * s; }
 }

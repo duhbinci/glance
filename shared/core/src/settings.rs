@@ -321,7 +321,7 @@ impl AppSettings {
                 id: "current-location".to_owned(),
                 name: "Current location".to_owned(),
                 region: format!("Approx. {}", point.detail()),
-                timezone: self.home_place.timezone.clone(),
+                timezone: phone_timezone(),
                 latitude: point.latitude,
                 longitude: point.longitude,
             },
@@ -385,6 +385,16 @@ impl AppSettings {
         self.location_mode = LocationMode::Fixed;
         true
     }
+}
+
+/// The phone's IANA time zone, used when Home follows the approximate location.
+fn phone_timezone() -> String {
+    let zone = jiff::tz::TimeZone::system();
+    zone.iana_name()
+        .or_else(|| zone.primary_iana_name())
+        .filter(|name| !name.is_empty())
+        .unwrap_or("UTC")
+        .to_owned()
 }
 
 /// Errors while loading, migrating or saving settings.
@@ -882,6 +892,21 @@ mod tests {
         assert!(!dir.join(SETTINGS_FILE).exists());
         assert_eq!(store.settings(), &AppSettings::default());
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn current_location_home_uses_the_phone_timezone_not_the_saved_place() {
+        let settings = AppSettings {
+            home_place: SavedPlace::new("saved", "Saved home", "", "Nowhere/Saved", -15.0, -47.0),
+            location_mode: LocationMode::Current,
+            current_location: Some(GeoPoint::rounded(51.5, -0.1)),
+            ..AppSettings::default()
+        };
+        let home = settings.effective_home();
+        assert_eq!(home.timezone, phone_timezone());
+        assert_ne!(home.timezone, "Nowhere/Saved");
+        assert_eq!(home.latitude, 51.5);
+        assert_eq!(home.longitude, -0.1);
     }
 
     #[test]

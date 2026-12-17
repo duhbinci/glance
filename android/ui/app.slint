@@ -1,7 +1,7 @@
 // Glance main window: PhoneBox Home and World clock pages, compass dial and swipe gestures.
 
 import { Tokens } from "tokens.slint";
-import { DialLabel } from "types.slint";
+import { WorldCityLabel } from "types.slint";
 import { FocusSessionRow } from "focus-types.slint";
 import { ClaudeAccountView, InsightRowData } from "work-types.slint";
 import { HomePage } from "home.slint";
@@ -13,7 +13,7 @@ import { ShipPage } from "ship.slint";
 import { MusicPage } from "music.slint";
 import { SystemPage } from "system.slint";
 import { ShortcutItem, ShortcutsPage } from "shortcuts.slint";
-import { SettingsPage } from "settings.slint";
+import { ConfigScreen } from "config.slint";
 import { CustomShape, CustomText, EditorPageRow, EditorWidgetRow } from "custom_types.slint";
 import { CustomPageScreen } from "custom.slint";
 import { AccountRowData, CalendarAccountsPage, CalendarRowData } from "calendar-accounts.slint";
@@ -51,23 +51,10 @@ export component GlanceApp inherits Window {
     in property <string> world-mm: "54";
     in property <string> world-ampm: "PM";
     in property <string> world-weekday: "WEDNESDAY";
-    in property <string> world-day: "16";
-    in property <string> world-month: "DECEMBER";
     in property <string> world-city: "Home";
-    in property <string> world-temp: "–";
-    in property <string> world-cond: "No data";
     in property <string> world-mood: "";
-    in property <string> world-region: "Local time";
-    in property <string> world-sun: "Sunrise – · sunset –";
-    in property <string> world-hub-time: "05:54";
-    in property <[DialLabel]> dial-labels: [];
-    in property <float> dial-rotation: 0;
-    in property <bool> home-selected: true;
     in property <string> world-phase: "day";
     in property <string> world-scene: "generic";
-    in property <bool> world-stale: false;
-    in property <bool> world-missing: true;
-    in property <string> world-age: "";
 
     in property <string> focus-time: "25:00";
     in property <string> focus-hint: "Tap to start";
@@ -130,6 +117,11 @@ export component GlanceApp inherits Window {
     in property <[ShortcutItem]> shortcut-items: [];
 
     in property <int> page-index: 0;
+    // Configuration screen (opened from the app icon or Home's Settings pill); covers every page.
+    in-out property <bool> config-open: false;
+    in property <bool> is-default-home: false;
+    callback config-close();
+    callback set-default-home();
     in-out property <float> page-position: 0.0;
     in property <bool> page-dragging: false;
     in property <int> highlighted-dot: 0;
@@ -247,6 +239,30 @@ export component GlanceApp inherits Window {
     callback config-search(string);
     callback config-add-result(int);
     callback config-open-permissions();
+    // World clock dial contract (see docs/design/world-clock/contract.md).
+    out property <float> world-scale: (root.width / 1px) / (root.width < root.height ? 360.0 : 800.0);
+    out property <bool> world-portrait: root.width < root.height;
+    in property <float> world-disc-cx: 400;
+    in property <float> world-disc-cy: -660;
+    in property <float> world-disc-r: 782;
+    in property <float> world-disc-glass: 0.82;
+    in property <string> world-marks-quarter: "";
+    in property <string> world-marks-hour: "";
+    in property <string> world-city-lines: "";
+    in property <string> world-pointer: "";
+    in property <[WorldCityLabel]> world-cities: [];
+    in property <string> world-readout: "Home";
+    in property <float> world-readout-x: 400;
+    in property <float> world-readout-y: 0;
+    in property <color> world-readout-ink: #B4B8C0;
+    in property <bool> world-readout-away: false;
+    in property <string> world-date: "";
+    in property <string> world-weather-line: "";
+    in property <string> world-diff: "Local time";
+    in property <color> world-ink: #141414;
+    in property <color> world-red: #C3262E;
+    in property <color> world-sky: #6FA5DF;
+    in property <color> world-scene-accent: #7A8CA8;
     in-out property <bool> server-open: false;
     in-out property <bool> pairing-open: false;
     in-out property <bool> permissions-open: false;
@@ -349,12 +365,6 @@ export component GlanceApp inherits Window {
     private property <length> safe-t: root.safe-area-insets.top;
     private property <length> safe-b: root.safe-area-insets.bottom;
 
-    private property <length> dial-size: Tokens.page-dial-size(root.width, root.height);
-    out property <length> layout-dial-cx: Tokens.page-dial-x(root.width, root.height, root.safe-r)
-        + root.dial-size / 2;
-    out property <length> layout-dial-cy: Tokens.page-dial-y(root.width, root.height, root.safe-t)
-        + root.dial-size / 2;
-    out property <length> layout-dial-hit: root.dial-size / 2;
     out property <length> layout-swipe-decide: Tokens.swipe-decide(root.width, root.height);
     out property <length> layout-swipe-commit: Tokens.swipe-commit(root.width, root.height);
     out property <length> layout-drag-threshold: Tokens.dial-drag-threshold(root.width, root.height);
@@ -387,7 +397,7 @@ export component GlanceApp inherits Window {
         y: 0;
         width: 100%;
         height: 100%;
-        visible: root.page-index != 11;
+        visible: root.page-index != 10 && !root.config-open;
         pointer-event(event) => {
             if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
                 root.pointer-down(self.mouse-x, self.mouse-y);
@@ -423,6 +433,7 @@ export component GlanceApp inherits Window {
         home-mood: root.home-mood;
         home-detail: root.home-detail;
         phase: root.home-phase;
+        open-settings => { root.config-open = true; }
     }
 
     WorldPage {
@@ -439,23 +450,33 @@ export component GlanceApp inherits Window {
         world-mm: root.world-mm;
         world-ampm: root.world-ampm;
         world-weekday: root.world-weekday;
-        world-day: root.world-day;
-        world-month: root.world-month;
         world-city: root.world-city;
-        world-temp: root.world-temp;
-        world-cond: root.world-cond;
         world-mood: root.world-mood;
-        world-region: root.world-region;
-        world-sun: root.world-sun;
-        world-hub-time: root.world-hub-time;
-        dial-labels: root.dial-labels;
-        dial-rotation: root.dial-rotation;
-        home-selected: root.home-selected;
-        phase: root.world-phase;
-        scene: root.world-scene;
-        world-stale: root.world-stale;
-        world-missing: root.world-missing;
-        world-age: root.world-age;
+        world-phase: root.world-phase;
+        world-scene: root.world-scene;
+        world-scale: root.world-scale;
+        world-portrait: root.world-portrait;
+        world-date: root.world-date;
+        world-weather-line: root.world-weather-line;
+        world-diff: root.world-diff;
+        world-ink: root.world-ink;
+        world-red: root.world-red;
+        world-sky: root.world-sky;
+        world-scene-accent: root.world-scene-accent;
+        world-readout: root.world-readout;
+        world-readout-x: root.world-readout-x;
+        world-readout-y: root.world-readout-y;
+        world-readout-ink: root.world-readout-ink;
+        world-readout-away: root.world-readout-away;
+        world-disc-cx: root.world-disc-cx;
+        world-disc-cy: root.world-disc-cy;
+        world-disc-r: root.world-disc-r;
+        world-disc-glass: root.world-disc-glass;
+        world-marks-quarter: root.world-marks-quarter;
+        world-marks-hour: root.world-marks-hour;
+        world-city-lines: root.world-city-lines;
+        world-pointer: root.world-pointer;
+        world-cities: root.world-cities;
     }
 
     focus-page := FocusPage {
@@ -613,70 +634,12 @@ export component GlanceApp inherits Window {
         pointer-cancel => { root.pointer-cancel(); }
     }
 
-    SettingsPage {
+    CalendarPage {
         x: (9.0 - root.page-position) * root.width;
         y: 0;
         width: 100%;
         height: 100%;
         visible: root.page-position > 8.0 && root.page-position < 10.0;
-        inset-left: root.safe-l;
-        inset-top: root.safe-t;
-        inset-right: root.safe-r;
-        inset-bottom: root.safe-b;
-        app-version: root.settings-app-version;
-        licence-text: root.settings-licence-text;
-        slint-notice: root.settings-slint-notice;
-        font-notice: root.settings-font-notice;
-        update-status: root.settings-update-status;
-        update-detail: root.settings-update-detail;
-        can-download: root.settings-can-download;
-        can-install: root.settings-can-install;
-        busy: root.settings-busy;
-        auto-check: root.settings-auto-check;
-        reset-confirm: root.settings-reset-confirm;
-        storage-status: root.settings-storage-status;
-        check-updates => { root.settings-check-updates(); }
-        download-update => { root.settings-download-update(); }
-        install-update => { root.settings-install-update(); }
-        toggle-auto-check => { root.settings-toggle-auto-check(); }
-        config-home-name: root.config-home-name;
-        config-home-detail: root.config-home-detail;
-        config-location-mode: root.config-location-mode;
-        config-location-status: root.config-location-status;
-        config-permission-summary: root.config-permission-summary;
-        config-weather-status: root.config-weather-status;
-        config-location-message: root.config-location-message;
-        config-search-status: root.config-search-status;
-        config-busy: root.config-busy;
-        config-twelve-hour: root.config-twelve-hour;
-        config-nepali-digits: root.config-nepali-digits;
-        config-theme: root.config-theme;
-        config-places: root.config-places;
-        config-results: root.config-results;
-        config-toggle-clock => { root.config-toggle-clock(); }
-        config-toggle-nepali => { root.config-toggle-nepali(); }
-        config-cycle-theme => { root.config-cycle-theme(); }
-        config-use-current => { root.config-use-current(); }
-        config-use-fixed => { root.config-use-fixed(); }
-        config-refresh-weather => { root.config-refresh-weather(); }
-        config-place-home(i) => { root.config-place-home(i); }
-        config-place-up(i) => { root.config-place-up(i); }
-        config-place-down(i) => { root.config-place-down(i); }
-        config-place-delete(i) => { root.config-place-delete(i); }
-        config-search(q) => { root.config-search(q); }
-        config-add-result(i) => { root.config-add-result(i); }
-        config-open-permissions => { root.permissions-open = true; root.config-open-permissions(); }
-        reset-requested => { root.settings-reset-requested(); }
-        calendar-accounts-requested => { root.calendar-accounts-open = true; }
-        close-requested => { root.settings-close(); }
-    }
-
-    CalendarPage {
-        x: (10.0 - root.page-position) * root.width;
-        y: 0;
-        width: 100%;
-        height: 100%;
-        visible: root.page-position > 9.0 && root.page-position < 11.0;
         inset-left: root.safe-l;
         inset-top: root.safe-t;
         inset-right: root.safe-r;
@@ -700,6 +663,68 @@ export component GlanceApp inherits Window {
         pointer-move(x, y) => { root.pointer-move(x, y); }
         pointer-up(x, y) => { root.pointer-up(x, y); }
         pointer-cancel => { root.pointer-cancel(); }
+    }
+
+    ConfigScreen {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        visible: root.config-open;
+        inset-left: root.safe-l;
+        inset-top: root.safe-t;
+        inset-right: root.safe-r;
+        inset-bottom: root.safe-b;
+        is-default-home: root.is-default-home;
+        home-name: root.config-home-name;
+        home-detail: root.config-home-detail;
+        location-mode: root.config-location-mode;
+        location-status: root.config-location-status;
+        permission-summary: root.config-permission-summary;
+        weather-status: root.config-weather-status;
+        location-message: root.config-location-message;
+        search-status: root.config-search-status;
+        busy: root.config-busy;
+        twelve-hour: root.config-twelve-hour;
+        nepali-digits: root.config-nepali-digits;
+        theme: root.config-theme;
+        places: root.config-places;
+        results: root.config-results;
+        app-version: root.settings-app-version;
+        licence-text: root.settings-licence-text;
+        slint-notice: root.settings-slint-notice;
+        font-notice: root.settings-font-notice;
+        update-status: root.settings-update-status;
+        update-detail: root.settings-update-detail;
+        can-download: root.settings-can-download;
+        can-install: root.settings-can-install;
+        update-busy: root.settings-busy;
+        auto-check: root.settings-auto-check;
+        reset-confirm: root.settings-reset-confirm;
+        storage-status: root.settings-storage-status;
+        close-requested => { root.config-close(); }
+        set-default-home => { root.set-default-home(); }
+        toggle-clock => { root.config-toggle-clock(); }
+        toggle-nepali => { root.config-toggle-nepali(); }
+        cycle-theme => { root.config-cycle-theme(); }
+        use-current => { root.config-use-current(); }
+        use-fixed => { root.config-use-fixed(); }
+        refresh-weather => { root.config-refresh-weather(); }
+        place-home(i) => { root.config-place-home(i); }
+        place-up(i) => { root.config-place-up(i); }
+        place-down(i) => { root.config-place-down(i); }
+        place-delete(i) => { root.config-place-delete(i); }
+        search(q) => { root.config-search(q); }
+        add-result(i) => { root.config-add-result(i); }
+        open-permissions => { root.permissions-open = true; root.config-open-permissions(); }
+        open-calendars => { root.calendar-accounts-open = true; }
+        open-server => { root.server-open = true; }
+        open-pairing => { root.pairing-open = true; }
+        check-updates => { root.settings-check-updates(); }
+        download-update => { root.settings-download-update(); }
+        install-update => { root.settings-install-update(); }
+        toggle-auto-check => { root.settings-toggle-auto-check(); }
+        reset-requested => { root.settings-reset-requested(); }
     }
 
     CalendarAccountsPage {
@@ -862,7 +887,7 @@ export component GlanceApp inherits Window {
         y: 0;
         width: 100%;
         height: 100%;
-        visible: root.page-index == 11;
+        visible: root.page-index == 10;
         inset-left: root.safe-l;
         inset-top: root.safe-t;
         inset-right: root.safe-r;

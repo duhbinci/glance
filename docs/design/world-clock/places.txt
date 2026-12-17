@@ -1,0 +1,9 @@
+# Glance places v2: name|zone|code|region|bearing|scene|latitude|longitude
+# Preview places matching docs/design/world-clock/design.png.
+Kathmandu|Asia/Kathmandu|KTM|Nepal|0|generic|27.7172|85.324
+Delhi|Asia/Kolkata|DEL|India|0|generic|28.6|77.2
+London|Europe/London|LON|United Kingdom|0|london|51.5|-0.1
+New York|America/New_York|NYC|United States|0|generic|40.7|-74.0
+Hong Kong|Asia/Hong_Kong|HKG|Hong Kong|0|generic|22.3|114.2
+Tokyo|Asia/Tokyo|TYO|Japan|0|generic|35.7|139.7
+Sydney|Australia/Sydney|SYD|Australia|0|sydney|-33.9|151.2

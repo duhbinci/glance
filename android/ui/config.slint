@@ -1,39 +1,50 @@
-// Settings/Config page: Home place and current location, live weather, clock format,
-// digits, theme, saved places and permission summary.
+// Glance configuration screen: opened from the app icon (and Home's Settings pill).
+// One scrolling list of sections: world clock places, Home location and weather, calendars,
+// clock and theme, computer connection, permissions, updates and About.
+// Sizes scale with the window through Tokens.ui-scale so it fits phones and tablets alike.
 
 import { Tokens } from "tokens.slint";
+import { AboutSlint } from "std-widgets.slint";
 import { SettingsPlace } from "settings-types.slint";
 
 component ConfigButton inherits Rectangle {
     in property <string> label;
     in property <bool> active: true;
     in property <bool> primary: false;
-    in property <length> text-size: 13px;
+    in property <float> s: 1.0;
+    in property <length> pad: 14px;
     callback clicked();
 
+    min-height: Tokens.touch-size(root.s);
+    min-width: Tokens.touch-size(root.s);
+    preferred-width: label-text.preferred-width + root.pad * 2 * root.s;
+    horizontal-stretch: 0;
     background: !root.active
         ? #27303a
-        : (root.primary ? #c3262e : #2d3946);
-    border-radius: 8px;
+        : (touch.pressed
+            ? (root.primary ? #9d1f26 : #1f2933)
+            : (root.primary ? #c3262e : #2d3946));
+    border-radius: 8px * root.s;
     border-width: 1px;
     border-color: root.active ? #ffffff22 : #ffffff12;
+    animate background { duration: 120ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
 
-    Text {
-        x: 4px;
-        width: parent.width - 8px;
+    label-text := Text {
+        x: 4px * root.s;
+        width: parent.width - 8px * root.s;
         height: parent.height;
         text: root.label;
         font-family: Tokens.font-sans;
-        font-size: root.text-size;
+        font-size: 14px * root.s;
         font-weight: 600;
         color: root.active ? #eef2f8 : #7d8794;
         horizontal-alignment: center;
         vertical-alignment: center;
         wrap: no-wrap;
-        overflow: clip;
+        overflow: elide;
     }
 
-    TouchArea {
+    touch := TouchArea {
         clicked => {
             if (root.active) {
                 root.clicked();
@@ -42,24 +53,61 @@ component ConfigButton inherits Rectangle {
     }
 }
 
-component ConfigCard inherits Rectangle {
+component ConfigSection inherits Rectangle {
+    in property <string> title;
+    in property <float> s: 1.0;
     background: #18222d;
-    border-radius: 10px;
+    border-radius: 10px * root.s;
     border-width: 1px;
     border-color: #ffffff14;
+
+    VerticalLayout {
+        padding: 14px * root.s;
+        spacing: 10px * root.s;
+
+        Text {
+            text: root.title;
+            font-family: Tokens.font-mono;
+            font-size: 12px * root.s;
+            font-weight: 700;
+            letter-spacing: 1px;
+            color: #aab4c0;
+            wrap: no-wrap;
+            overflow: elide;
+        }
+        @children
+    }
 }
 
-export component SettingsConfigPanel inherits Rectangle {
+component BodyText inherits Text {
+    in property <float> s: 1.0;
+    in property <bool> strong: false;
+    in property <bool> muted: false;
+    font-family: Tokens.font-sans;
+    font-size: (root.strong ? 16px : 14px) * root.s;
+    font-weight: root.strong ? 600 : 500;
+    color: root.muted ? #aab4c0 : #eef2f8;
+    wrap: word-wrap;
+    overflow: elide;
+}
+
+component ConfigRow inherits HorizontalLayout {
+    in property <float> s: 1.0;
+    spacing: 8px * root.s;
+    alignment: stretch;
+}
+
+export component ConfigScreen inherits Rectangle {
     in property <length> inset-left: 0px;
     in property <length> inset-top: 0px;
     in property <length> inset-right: 0px;
     in property <length> inset-bottom: 0px;
 
+    in property <bool> is-default-home: false;
     in property <string> home-name: "Kathmandu";
     in property <string> home-detail: "";
     in property <string> location-mode: "fixed";
     in property <string> location-status: "Not asked";
-    in property <string> location-granted: "false";
     in property <string> permission-summary: "Permissions: not checked";
     in property <string> weather-status: "No weather yet";
     in property <string> location-message: "";
@@ -72,7 +120,21 @@ export component SettingsConfigPanel inherits Rectangle {
     in property <[SettingsPlace]> results: [];
     in-out property <string> search-query: "";
 
+    in property <string> app-version: "0.1.0";
+    in property <string> licence-text: "";
+    in property <string> slint-notice: "";
+    in property <string> font-notice: "";
+    in property <string> update-status: "Not checked yet";
+    in property <string> update-detail: "";
+    in property <bool> can-download: false;
+    in property <bool> can-install: false;
+    in property <bool> update-busy: false;
+    in property <bool> auto-check: true;
+    in property <bool> reset-confirm: false;
+    in property <string> storage-status: "";
+
     callback close-requested();
+    callback set-default-home();
     callback toggle-clock();
     callback toggle-nepali();
     callback cycle-theme();
@@ -86,532 +148,491 @@ export component SettingsConfigPanel inherits Rectangle {
     callback search(string);
     callback add-result(int);
     callback open-permissions();
-    callback open-about();
+    callback open-calendars();
+    callback open-server();
+    callback open-pairing();
+    callback check-updates();
+    callback download-update();
+    callback install-update();
+    callback toggle-auto-check();
+    callback reset-requested();
 
     background: #101418;
 
-    private property <bool> portrait: Tokens.is-portrait(root.width, root.height);
-    private property <length> gutter: root.portrait ? 20px : Tokens.gutter(root.width);
-    private property <length> left-x: root.inset-left + root.gutter;
-    private property <length> content-w: root.width - root.left-x - root.inset-right - root.gutter;
-    private property <length> gap: root.portrait ? 8px : 12px;
-    private property <length> col-w: root.portrait ? root.content-w : (root.content-w - root.gap) / 2;
-    private property <length> content-top: root.inset-top + 62px;
-    private property <length> home-h: root.portrait ? 104px : 94px;
-    private property <length> weather-h: root.portrait ? 66px : 58px;
-    private property <length> display-h: root.portrait ? 112px : 98px;
-    private property <length> weather-y: root.content-top + root.home-h + root.gap;
-    private property <length> display-y: root.weather-y + root.weather-h + root.gap;
-    private property <length> right-x: root.portrait ? root.left-x : root.left-x + root.col-w + root.gap;
-    private property <length> right-y: root.portrait ? root.display-y + root.display-h + root.gap : root.content-top;
-    private property <length> right-h: root.height - root.right-y - root.inset-bottom - 12px;
-    private property <length> list-y: root.right-y + 28px;
-    private property <length> add-row-h: 32px;
-    private property <length> search-status-h: 16px;
-    private property <length> list-h: max(36px, root.right-h - 28px - root.add-row-h - root.search-status-h - 16px);
-    private property <length> row-h: 30px;
-    private property <length> row-text: root.portrait ? 12px : 11px;
+    private property <float> s: Tokens.ui-scale(root.width, root.height);
+    private property <length> gutter: root.s * 16px;
+    private property <length> avail-w: root.width - root.inset-left - root.inset-right - 2 * root.gutter;
+    private property <length> content-w: min(root.avail-w, 760px * root.s);
+    private property <length> content-x: root.inset-left + root.gutter + (root.avail-w - root.content-w) / 2;
+    private property <length> header-h: 56px * root.s;
+    private property <length> head-y: root.inset-top;
+    private property <length> list-y: root.head-y + root.header-h;
+    private property <length> gap: 12px * root.s;
+
+    // Swallow touches so the page swipe underneath never sees them.
+    TouchArea { }
 
     // Header.
     Text {
-        x: root.left-x;
-        y: root.inset-top + 8px;
-        height: 24px;
-        text: "SETTINGS";
+        x: root.content-x;
+        y: root.head-y;
+        height: root.header-h;
+        width: root.content-w - 96px * root.s;
+        text: "GLANCE SETTINGS";
         font-family: Tokens.font-mono;
-        font-size: root.portrait ? 18px : 20px;
+        font-size: 18px * root.s;
         font-weight: 700;
         letter-spacing: 1px;
         color: #eef2f8;
         vertical-alignment: center;
-    }
-    Text {
-        x: root.left-x;
-        y: root.inset-top + 32px;
-        width: root.content-w - 240px;
-        height: 16px;
-        text: root.permission-summary;
-        font-family: Tokens.font-sans;
-        font-size: 11px;
-        font-weight: 500;
-        color: #aab4c0;
-        vertical-alignment: center;
         wrap: no-wrap;
         overflow: elide;
     }
-    private property <length> back-w: root.portrait ? 58px : 68px;
-    private property <length> perm-w: root.portrait ? 82px : 96px;
-    private property <length> about-w: root.portrait ? 54px : 60px;
-    private property <length> buttons-right: root.width - root.inset-right - root.gutter;
     ConfigButton {
-        x: root.buttons-right - root.perm-w - 6px - root.about-w;
-        y: root.inset-top + 8px;
-        width: root.about-w;
-        height: 40px;
-        label: "About";
-        clicked => { root.open-about(); }
-    }
-    ConfigButton {
-        x: root.buttons-right - root.back-w - 6px - root.perm-w;
-        y: root.inset-top + 8px;
-        width: root.perm-w;
-        height: 40px;
-        label: "Permissions";
-        clicked => { root.open-permissions(); }
-    }
-    ConfigButton {
-        x: root.buttons-right - root.back-w;
-        y: root.inset-top + 8px;
-        width: root.back-w;
-        height: 40px;
-        label: "Back";
+        x: root.content-x + root.content-w - self.width;
+        y: root.head-y + (root.header-h - self.height) / 2;
+        width: 88px * root.s;
+        height: Tokens.touch-size(root.s);
+        s: root.s;
+        label: "Done";
         primary: true;
         clicked => { root.close-requested(); }
     }
     Rectangle {
-        x: root.left-x;
-        y: root.inset-top + 54px;
+        x: root.content-x;
+        y: root.list-y - 1px;
         width: root.content-w;
         height: 1px;
         background: #ffffff1f;
     }
 
-    // Home place + current location.
-    ConfigCard {
-        x: root.left-x;
-        y: root.content-top;
-        width: root.col-w;
-        height: root.home-h;
+    Flickable {
+        x: 0;
+        y: root.list-y;
+        width: root.width;
+        height: root.height - root.list-y;
+        content-width: self.width;
+        content-height: column.preferred-height + root.gap + root.inset-bottom + 8px * root.s;
+        interactive: true;
 
-        Text {
-            x: 10px;
-            y: 6px;
-            width: parent.width - 20px;
-            height: 14px;
-            text: "HOME LOCATION";
-            font-family: Tokens.font-mono;
-            font-size: 10px;
-            font-weight: 700;
-            letter-spacing: 1px;
-            color: #aab4c0;
-            vertical-alignment: center;
-        }
-        Text {
-            x: 10px;
-            y: 20px;
-            width: parent.width - 20px;
-            height: 20px;
-            text: root.home-name;
-            font-family: Tokens.font-sans;
-            font-size: 15px;
-            font-weight: 600;
-            color: #eef2f8;
-            vertical-alignment: center;
-            wrap: no-wrap;
-            overflow: elide;
-        }
-        Text {
-            x: 10px;
-            y: 38px;
-            width: parent.width - 20px;
-            height: 14px;
-            text: root.home-detail;
-            font-family: Tokens.font-sans;
-            font-size: 11px;
-            font-weight: 500;
-            color: #aab4c0;
-            vertical-alignment: center;
-            wrap: no-wrap;
-            overflow: elide;
-        }
-        ConfigButton {
-            x: 10px;
-            y: 56px;
-            width: min(parent.width - 118px, 166px);
-            height: 30px;
-            label: root.busy ? "Locating…" : "Use current location";
-            primary: true;
-            active: !root.busy;
-            text-size: 12px;
-            clicked => { root.use-current(); }
-        }
-        ConfigButton {
-            x: parent.width - 102px;
-            y: 56px;
-            width: 92px;
-            height: 30px;
-            label: "Fixed place";
-            active: root.location-mode != "fixed";
-            text-size: 12px;
-            clicked => { root.use-fixed(); }
-        }
-        Text {
-            x: 10px;
-            y: root.home-h - 22px;
-            width: parent.width - 20px;
-            height: 16px;
-            text: root.location-message != ""
-                ? root.location-message
-                : "Location permission: " + root.location-status + " · " + root.location-mode;
-            font-family: Tokens.font-sans;
-            font-size: 10px;
-            font-weight: 500;
-            color: root.location-status == "Granted" ? #68d391 : #c9d2dc;
-            vertical-alignment: center;
-            wrap: no-wrap;
-            overflow: elide;
-        }
-    }
+        column := VerticalLayout {
+            x: root.content-x;
+            y: root.gap;
+            width: root.content-w;
+            spacing: root.gap;
+            alignment: start;
 
-    // Live Open-Meteo weather status.
-    ConfigCard {
-        x: root.left-x;
-        y: root.weather-y;
-        width: root.col-w;
-        height: root.weather-h;
-
-        Text {
-            x: 10px;
-            y: 6px;
-            width: parent.width - 20px;
-            height: 14px;
-            text: "WEATHER";
-            font-family: Tokens.font-mono;
-            font-size: 10px;
-            font-weight: 700;
-            letter-spacing: 1px;
-            color: #aab4c0;
-            vertical-alignment: center;
-        }
-        Text {
-            x: 10px;
-            y: 21px;
-            width: parent.width - 100px;
-            height: root.weather-h - 27px;
-            text: root.weather-status;
-            font-family: Tokens.font-sans;
-            font-size: 11px;
-            font-weight: 500;
-            color: #c9d2dc;
-            vertical-alignment: center;
-            wrap: word-wrap;
-            overflow: elide;
-        }
-        ConfigButton {
-            x: parent.width - 86px;
-            y: (parent.height - 30px) / 2;
-            width: 76px;
-            height: 30px;
-            label: "Refresh";
-            active: !root.busy;
-            text-size: 12px;
-            clicked => { root.refresh-weather(); }
-        }
-    }
-
-    // Clock, digits and theme.
-    ConfigCard {
-        x: root.left-x;
-        y: root.display-y;
-        width: root.col-w;
-        height: root.display-h;
-
-        Text {
-            x: 10px;
-            y: 6px;
-            width: parent.width - 20px;
-            height: 14px;
-            text: "CLOCK & THEME";
-            font-family: Tokens.font-mono;
-            font-size: 10px;
-            font-weight: 700;
-            letter-spacing: 1px;
-            color: #aab4c0;
-            vertical-alignment: center;
-        }
-        Text {
-            x: 10px;
-            y: 24px;
-            width: parent.width - 130px;
-            height: 26px;
-            text: "Clock";
-            font-family: Tokens.font-sans;
-            font-size: 12px;
-            font-weight: 500;
-            color: #eef2f8;
-            vertical-alignment: center;
-        }
-        ConfigButton {
-            x: parent.width - 118px;
-            y: 23px;
-            width: 108px;
-            height: 28px;
-            label: root.twelve-hour ? "12-hour" : "24-hour";
-            text-size: 12px;
-            clicked => { root.toggle-clock(); }
-        }
-        Text {
-            x: 10px;
-            y: 54px;
-            width: parent.width - 130px;
-            height: 26px;
-            text: "Digits";
-            font-family: Tokens.font-sans;
-            font-size: 12px;
-            font-weight: 500;
-            color: #eef2f8;
-            vertical-alignment: center;
-        }
-        ConfigButton {
-            x: parent.width - 118px;
-            y: 53px;
-            width: 108px;
-            height: 28px;
-            label: root.nepali-digits ? "Nepali" : "Latin";
-            text-size: 12px;
-            clicked => { root.toggle-nepali(); }
-        }
-        Text {
-            x: 10px;
-            y: 84px;
-            width: parent.width - 130px;
-            height: 26px;
-            text: "Theme";
-            font-family: Tokens.font-sans;
-            font-size: 12px;
-            font-weight: 500;
-            color: #eef2f8;
-            vertical-alignment: center;
-        }
-        ConfigButton {
-            x: parent.width - 118px;
-            y: 83px;
-            width: 108px;
-            height: 28px;
-            label: root.theme;
-            text-size: 12px;
-            clicked => { root.cycle-theme(); }
-        }
-    }
-
-    // Saved places, search and add.
-    ConfigCard {
-        x: root.right-x;
-        y: root.right-y;
-        width: root.col-w;
-        height: root.right-h;
-
-        Text {
-            x: 10px;
-            y: 6px;
-            width: parent.width - 20px;
-            height: 16px;
-            text: root.results.length > 0 ? "SEARCH RESULTS" : "SAVED PLACES";
-            font-family: Tokens.font-mono;
-            font-size: 10px;
-            font-weight: 700;
-            letter-spacing: 1px;
-            color: #aab4c0;
-            vertical-alignment: center;
-        }
-
-        Flickable {
-            x: 0;
-            y: 26px;
-            width: parent.width;
-            height: root.list-h;
-            content-width: self.width;
-            content-height: max(self.height,
-                (root.results.length > 255 ? 255 : root.results.length) * root.row-h);
-            interactive: true;
-
-            if (root.results.length > 0) : Rectangle {
-                x: 0;
-                y: 0;
-                width: parent.width;
-                height: (root.results.length > 255 ? 255 : root.results.length) * root.row-h;
-                background: transparent;
-
-                for place[idx] in root.results : Rectangle {
-                    x: 0;
-                    y: idx * root.row-h;
-                    width: parent.width;
-                    height: root.row-h;
-                    background: transparent;
-
-                    Text {
-                        x: 10px;
-                        y: 1px;
-                        width: parent.width - 72px;
-                        height: 16px;
-                        text: place.name;
-                        font-family: Tokens.font-sans;
-                        font-size: 12px;
-                        font-weight: 600;
-                        color: #eef2f8;
+            // Launcher hint.
+            if !root.is-default-home : ConfigSection {
+                s: root.s;
+                title: "HOME APP";
+                ConfigRow {
+                    s: root.s;
+                    BodyText {
+                        s: root.s;
+                        text: "Glance's screens appear when it is your home app.";
                         vertical-alignment: center;
-                        wrap: no-wrap;
-                        overflow: elide;
-                    }
-                    Text {
-                        x: 10px;
-                        y: 15px;
-                        width: parent.width - 72px;
-                        height: 13px;
-                        text: place.detail;
-                        font-family: Tokens.font-sans;
-                        font-size: 10px;
-                        font-weight: 500;
-                        color: #aab4c0;
-                        vertical-alignment: center;
-                        wrap: no-wrap;
-                        overflow: elide;
+                        horizontal-stretch: 1;
                     }
                     ConfigButton {
-                        x: parent.width - 58px;
-                        y: 3px;
-                        width: 48px;
-                        height: 24px;
-                        label: "Add";
+                        s: root.s;
+                        label: "Set as home app";
                         primary: true;
-                        text-size: 11px;
-                        clicked => { root.add-result(idx); }
+                        clicked => { root.set-default-home(); }
                     }
                 }
             }
 
-            if (root.results.length == 0) : Rectangle {
-                x: 0;
-                y: 0;
-                width: parent.width;
-                height: max(root.list-h, root.places.length * root.row-h);
-                background: transparent;
+            // World clock places.
+            ConfigSection {
+                s: root.s;
+                title: root.results.length > 0 ? "SEARCH RESULTS" : "WORLD CLOCK PLACES";
 
-                if (root.places.length == 0) : Text {
-                    x: 10px;
-                    y: 4px;
-                    width: parent.width - 20px;
-                    height: 22px;
+                if root.results.length == 0 && root.places.length == 0 : BodyText {
+                    s: root.s;
+                    muted: true;
                     text: "No saved places. Search below to add one.";
-                    font-family: Tokens.font-sans;
-                    font-size: 11px;
-                    color: #aab4c0;
-                    vertical-alignment: center;
+                }
+                if root.results.length == 0 : VerticalLayout {
+                    spacing: 4px * root.s;
+                    for place[idx] in root.places : Rectangle {
+                        min-height: Tokens.touch-size(root.s);
+                        background: place.is-home ? #ffffff0e : transparent;
+                        border-radius: 6px * root.s;
+                        HorizontalLayout {
+                            spacing: 4px * root.s;
+                            padding-left: 6px * root.s;
+                            BodyText {
+                                s: root.s;
+                                text: place.name;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                                wrap: no-wrap;
+                                color: place.is-home ? #ffca85 : #eef2f8;
+                                horizontal-stretch: 1;
+                            }
+                            ConfigButton {
+                                s: root.s;
+                                width: 52px * root.s;
+                                label: place.is-home ? "Home" : "Set";
+                                primary: place.is-home;
+                                pad: 6px;
+                                clicked => { root.place-home(idx); }
+                            }
+                            ConfigButton {
+                                s: root.s;
+                                label: "↑";
+                                pad: 6px;
+                                clicked => { root.place-up(idx); }
+                            }
+                            ConfigButton {
+                                s: root.s;
+                                label: "↓";
+                                pad: 6px;
+                                clicked => { root.place-down(idx); }
+                            }
+                            ConfigButton {
+                                s: root.s;
+                                label: "×";
+                                pad: 6px;
+                                clicked => { root.place-delete(idx); }
+                            }
+                        }
+                    }
+                }
+                if root.results.length > 0 : VerticalLayout {
+                    spacing: 4px * root.s;
+                    for place[idx] in root.results : Rectangle {
+                        min-height: Tokens.touch-size(root.s);
+                        HorizontalLayout {
+                            spacing: 8px * root.s;
+                            padding-left: 8px * root.s;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                BodyText {
+                                    s: root.s;
+                                    text: place.name;
+                                    strong: true;
+                                    wrap: no-wrap;
+                                }
+                                BodyText {
+                                    s: root.s;
+                                    text: place.detail;
+                                    muted: true;
+                                    wrap: no-wrap;
+                                    font-size: 12px * root.s;
+                                }
+                            }
+                            ConfigButton {
+                                s: root.s;
+                                width: 64px * root.s;
+                                label: "Add";
+                                primary: true;
+                                clicked => { root.add-result(idx); }
+                            }
+                        }
+                    }
                 }
 
-                for place[idx] in root.places : Rectangle {
-                    x: 0;
-                    y: idx * root.row-h;
-                    width: parent.width;
-                    height: root.row-h;
-                    background: place.is-home ? #ffffff0e : transparent;
-                    border-radius: 4px;
+                // Search row.
+                HorizontalLayout {
+                    spacing: 8px * root.s;
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        min-height: Tokens.touch-size(root.s);
+                        border-radius: 8px * root.s;
+                        background: #0e151d;
+                        border-width: 1px;
+                        border-color: #ffffff1f;
+                        clip: true;
 
-                    Text {
-                        x: 10px;
-                        y: 0;
-                        width: parent.width - 154px;
-                        height: root.row-h;
-                        text: place.name;
-                        font-family: Tokens.font-sans;
-                        font-size: root.row-text;
-                        font-weight: place.is-home ? 700 : 600;
-                        color: place.is-home ? #ffca85 : #eef2f8;
+                        if root.search-query == "" : Text {
+                            x: 12px * root.s;
+                            width: parent.width - 24px * root.s;
+                            height: parent.height;
+                            text: "Search a city to add";
+                            font-family: Tokens.font-sans;
+                            font-size: 14px * root.s;
+                            color: #7d8794;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        TextInput {
+                            x: 12px * root.s;
+                            width: parent.width - 24px * root.s;
+                            height: parent.height;
+                            text <=> root.search-query;
+                            font-family: Tokens.font-sans;
+                            font-size: 14px * root.s;
+                            color: #eef2f8;
+                            vertical-alignment: center;
+                            single-line: true;
+                            accepted => { root.search(root.search-query); }
+                        }
+                    }
+                    ConfigButton {
+                        s: root.s;
+                        label: "Search";
+                        primary: true;
+                        active: !root.busy;
+                        clicked => { root.search(root.search-query); }
+                    }
+                }
+                if root.search-status != "" : BodyText {
+                    s: root.s;
+                    muted: true;
+                    text: root.search-status;
+                    font-size: 12px * root.s;
+                }
+            }
+
+            // Home location and weather.
+            ConfigSection {
+                s: root.s;
+                title: "HOME LOCATION & WEATHER";
+                BodyText { s: root.s; strong: true; text: root.home-name; wrap: no-wrap; }
+                if root.home-detail != "" : BodyText {
+                    s: root.s;
+                    muted: true;
+                    text: root.home-detail;
+                    font-size: 12px * root.s;
+                }
+                BodyText {
+                    s: root.s;
+                    muted: true;
+                    font-size: 12px * root.s;
+                    text: root.location-message != ""
+                        ? root.location-message
+                        : "Location permission: " + root.location-status + " · " + root.location-mode;
+                }
+                ConfigRow {
+                    s: root.s;
+                    ConfigButton {
+                        s: root.s;
+                        label: root.busy ? "Locating…" : "Use current location";
+                        primary: true;
+                        active: !root.busy;
+                        clicked => { root.use-current(); }
+                    }
+                    ConfigButton {
+                        s: root.s;
+                        label: "Fixed place";
+                        active: root.location-mode != "fixed";
+                        clicked => { root.use-fixed(); }
+                    }
+                }
+                ConfigRow {
+                    s: root.s;
+                    BodyText {
+                        s: root.s;
+                        text: root.weather-status;
                         vertical-alignment: center;
-                        wrap: no-wrap;
-                        overflow: elide;
+                        horizontal-stretch: 1;
                     }
                     ConfigButton {
-                        x: parent.width - 144px;
-                        y: 3px;
-                        width: 42px;
-                        height: 24px;
-                        label: place.is-home ? "Home" : "Set";
-                        primary: place.is-home;
-                        active: true;
-                        text-size: 10px;
-                        clicked => { root.place-home(idx); }
-                    }
-                    ConfigButton {
-                        x: parent.width - 100px;
-                        y: 3px;
-                        width: 22px;
-                        height: 24px;
-                        label: "↑";
-                        text-size: 11px;
-                        clicked => { root.place-up(idx); }
-                    }
-                    ConfigButton {
-                        x: parent.width - 76px;
-                        y: 3px;
-                        width: 22px;
-                        height: 24px;
-                        label: "↓";
-                        text-size: 11px;
-                        clicked => { root.place-down(idx); }
-                    }
-                    ConfigButton {
-                        x: parent.width - 52px;
-                        y: 3px;
-                        width: 24px;
-                        height: 24px;
-                        label: "×";
-                        text-size: 12px;
-                        clicked => { root.place-delete(idx); }
+                        s: root.s;
+                        label: "Refresh";
+                        active: !root.busy;
+                        clicked => { root.refresh-weather(); }
                     }
                 }
             }
-        }
 
-        // Search row.
-        Rectangle {
-            x: 10px;
-            y: parent.height - root.add-row-h - root.search-status-h - 8px;
-            width: parent.width - 20px;
-            height: root.add-row-h;
-            border-radius: 7px;
-            background: #0e151d;
-            border-width: 1px;
-            border-color: #ffffff1f;
-
-            TextInput {
-                x: 8px;
-                y: 0;
-                width: parent.width - 82px;
-                height: parent.height;
-                text <=> root.search-query;
-                font-family: Tokens.font-sans;
-                font-size: 12px;
-                color: #eef2f8;
-                vertical-alignment: center;
-                single-line: true;
-                accepted => { root.search(root.search-query); }
+            // Calendars.
+            ConfigSection {
+                s: root.s;
+                title: "CALENDARS";
+                BodyText {
+                    s: root.s;
+                    muted: true;
+                    text: "Phone calendars, Google, Microsoft sign-in, CalDAV or iCloud, or an ICS link.";
+                }
+                ConfigRow {
+                    s: root.s;
+                    Rectangle { horizontal-stretch: 1; }
+                    ConfigButton {
+                        s: root.s;
+                        label: "Calendar accounts";
+                        primary: true;
+                        clicked => { root.open-calendars(); }
+                    }
+                }
             }
-        }
-        ConfigButton {
-            x: parent.width - 78px;
-            y: parent.height - root.add-row-h - root.search-status-h - 8px;
-            width: 68px;
-            height: root.add-row-h;
-            label: "Search";
-            active: !root.busy;
-            primary: true;
-            text-size: 12px;
-            clicked => { root.search(root.search-query); }
-        }
-        Text {
-            x: 10px;
-            y: parent.height - root.search-status-h - 6px;
-            width: parent.width - 20px;
-            height: root.search-status-h;
-            text: root.search-status;
-            font-family: Tokens.font-sans;
-            font-size: 10px;
-            font-weight: 500;
-            color: #aab4c0;
-            vertical-alignment: center;
-            wrap: no-wrap;
-            overflow: elide;
+
+            // Clock and theme.
+            ConfigSection {
+                s: root.s;
+                title: "CLOCK & THEME";
+                ConfigRow {
+                    s: root.s;
+                    BodyText { s: root.s; text: "Clock"; vertical-alignment: center; horizontal-stretch: 1; }
+                    ConfigButton {
+                        s: root.s;
+                        width: 112px * root.s;
+                        label: root.twelve-hour ? "12-hour" : "24-hour";
+                        clicked => { root.toggle-clock(); }
+                    }
+                }
+                ConfigRow {
+                    s: root.s;
+                    BodyText { s: root.s; text: "Digits"; vertical-alignment: center; horizontal-stretch: 1; }
+                    ConfigButton {
+                        s: root.s;
+                        width: 112px * root.s;
+                        label: root.nepali-digits ? "Nepali" : "Latin";
+                        clicked => { root.toggle-nepali(); }
+                    }
+                }
+                ConfigRow {
+                    s: root.s;
+                    BodyText { s: root.s; text: "Theme"; vertical-alignment: center; horizontal-stretch: 1; }
+                    ConfigButton {
+                        s: root.s;
+                        width: 112px * root.s;
+                        label: root.theme;
+                        clicked => { root.cycle-theme(); }
+                    }
+                }
+            }
+
+            // Computer connection.
+            ConfigSection {
+                s: root.s;
+                title: "COMPUTER CONNECTION";
+                BodyText {
+                    s: root.s;
+                    muted: true;
+                    text: "Pair a helper on your computer to see server figures and Docker status.";
+                }
+                ConfigRow {
+                    s: root.s;
+                    ConfigButton {
+                        s: root.s;
+                        label: "Server status";
+                        clicked => { root.open-server(); }
+                    }
+                    ConfigButton {
+                        s: root.s;
+                        label: "Pair helper";
+                        primary: true;
+                        clicked => { root.open-pairing(); }
+                    }
+                }
+            }
+
+            // Permissions.
+            ConfigSection {
+                s: root.s;
+                title: "PERMISSIONS";
+                BodyText { s: root.s; muted: true; text: root.permission-summary; }
+                ConfigRow {
+                    s: root.s;
+                    Rectangle { horizontal-stretch: 1; }
+                    ConfigButton {
+                        s: root.s;
+                        label: "Permissions";
+                        clicked => { root.open-permissions(); }
+                    }
+                }
+            }
+
+            // Updates.
+            ConfigSection {
+                s: root.s;
+                title: "UPDATES";
+                BodyText { s: root.s; strong: true; text: root.update-status; }
+                BodyText { s: root.s; muted: true; text: root.update-detail; font-size: 12px * root.s; }
+                ConfigRow {
+                    s: root.s;
+                    ConfigButton {
+                        s: root.s;
+                        label: "Check";
+                        primary: true;
+                        active: !root.update-busy;
+                        clicked => { root.check-updates(); }
+                    }
+                    ConfigButton {
+                        s: root.s;
+                        label: "Download";
+                        active: root.can-download;
+                        clicked => { root.download-update(); }
+                    }
+                    ConfigButton {
+                        s: root.s;
+                        label: "Install";
+                        active: root.can-install;
+                        clicked => { root.install-update(); }
+                    }
+                }
+                Rectangle {
+                    min-height: Tokens.touch-size(root.s);
+                    border-radius: 8px * root.s;
+                    background: #ffffff0d;
+                    border-width: 1px;
+                    border-color: #ffffff14;
+                    HorizontalLayout {
+                        padding-left: 12px * root.s;
+                        padding-right: 12px * root.s;
+                        spacing: 8px * root.s;
+                        BodyText {
+                            s: root.s;
+                            text: "Check for updates automatically";
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        Rectangle {
+                            width: 42px * root.s;
+                            height: 26px * root.s;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: self.height / 2;
+                            background: root.auto-check ? #ff5a62 : #3b4654;
+                            animate background { duration: 120ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+                            Rectangle {
+                                x: root.auto-check ? parent.width - self.width - 3px * root.s : 3px * root.s;
+                                y: 3px * root.s;
+                                width: 20px * root.s;
+                                height: 20px * root.s;
+                                border-radius: self.height / 2;
+                                background: #ffffff;
+                                animate x { duration: 120ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+                            }
+                        }
+                    }
+                    TouchArea { clicked => { root.toggle-auto-check(); } }
+                }
+                ConfigRow {
+                    s: root.s;
+                    ConfigButton {
+                        s: root.s;
+                        label: root.reset-confirm ? "Tap again to reset" : "Reset updates";
+                        active: !root.update-busy;
+                        clicked => { root.reset-requested(); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                if root.storage-status != "" : BodyText {
+                    s: root.s;
+                    muted: true;
+                    text: root.storage-status;
+                    font-size: 12px * root.s;
+                }
+            }
+
+            // About.
+            ConfigSection {
+                s: root.s;
+                title: "ABOUT";
+                BodyText { s: root.s; strong: true; text: "Glance " + root.app-version; wrap: no-wrap; }
+                BodyText { s: root.s; muted: true; text: root.licence-text; font-size: 12px * root.s; }
+                AboutSlint {
+                    height: 96px * root.s;
+                    horizontal-stretch: 0;
+                    width: 240px * root.s;
+                }
+                BodyText { s: root.s; muted: true; text: root.slint-notice; font-size: 12px * root.s; }
+                BodyText { s: root.s; muted: true; text: root.font-notice; font-size: 12px * root.s; }
+            }
         }
     }
 }

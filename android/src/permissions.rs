@@ -298,6 +298,7 @@ pub fn first_launch_done() -> bool {
 }
 
 /// Marks the first-launch permission pass as shown and persists it.
+#[cfg(any(target_os = "android", test))]
 pub fn mark_first_launch_started() {
     let changed = {
         let mut stored = lock(state());
@@ -355,6 +356,17 @@ pub fn request_permission(
     permission: Permission,
     callback: impl FnOnce(PermissionOutcome) + Send + 'static,
 ) {
+    let _ = request_permission_inner(permission, callback, true);
+}
+
+/// Shared by [`request_permission`] and the first-launch pass. Returns false when the
+/// request never reached the activity (so no dialog can have appeared). In that case
+/// the callback runs with `Denied` only when `deny_on_fail` is set, otherwise it is dropped.
+fn request_permission_inner(
+    permission: Permission,
+    callback: impl FnOnce(PermissionOutcome) + Send + 'static,
+    deny_on_fail: bool,
+) -> bool {
     if permission == Permission::Notifications && platform_sdk_int() < 33 {
         let mut updated = current_state();
         updated.set(permission, PermissionStatus::NotRequired);
@@ -363,13 +375,19 @@ pub fn request_permission(
             permission,
             status: PermissionStatus::NotRequired,
         });
-        return;
+        return true;
     }
     let id = next_request_id();
     register(id, permission, Box::new(callback));
-    if !platform_request(id, permission) {
-        complete_permission(id, false);
+    let queued = platform_request(id, permission);
+    if !queued {
+        if deny_on_fail {
+            complete_permission(id, false);
+        } else {
+            lock(pending()).remove(&id);
+        }
     }
+    queued
 }
 
 /// Requests the current coarse location, asking for location permission first when needed.
@@ -418,7 +436,6 @@ pub fn start_first_launch(on_change: Arc<dyn Fn(PermissionSnapshot) + Send + Syn
         if first_launch_done() || FIRST_LAUNCH_RUNNING.swap(true, Ordering::SeqCst) {
             return;
         }
-        mark_first_launch_started();
         let sdk = platform_sdk_int();
         let queue: Vec<Permission> = Permission::ALL
             .into_iter()
@@ -442,10 +459,26 @@ fn request_next_first_launch(
         on_change(snapshot());
         return;
     };
-    request_permission(permission, move |_outcome| {
-        on_change(snapshot());
-        request_next_first_launch(queue, index + 1, on_change);
-    });
+    let queued = request_permission_inner(
+        permission,
+        move |_outcome| {
+            on_change(snapshot());
+            request_next_first_launch(queue, index + 1, on_change);
+        },
+        false,
+    );
+    if queued {
+        // A dialog was handed to the activity, so the pass counts as shown.
+        mark_first_launch_started();
+    } else if index == 0 {
+        // The activity was not ready: nothing was shown, so allow a later retry.
+        FIRST_LAUNCH_RUNNING.store(false, Ordering::SeqCst);
+    } else {
+        eprintln!(
+            "Glance: first-launch pass stopped before {}",
+            permission.label()
+        );
+    }
 }
 
 /// Opens this app's page in Android system settings so refused permissions can be changed.

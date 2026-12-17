@@ -210,23 +210,18 @@ pub fn attach(ui: &GlanceApp, handle: SettingsHandle) {
             let weak = weak.clone();
             let handle = handle.clone();
             let shared = Arc::clone(&shared);
-            permissions::request_location(move |result| {
+            crate::location_sync::fetch_point(true, move |result| {
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(ui) = weak.upgrade() else {
                         return;
                     };
                     lock(&shared).busy = false;
                     match result {
-                        Ok(fix) => {
-                            let point = glance_core::settings::GeoPoint::rounded(
-                                fix.latitude,
-                                fix.longitude,
-                            );
+                        Ok(point) => {
                             lock(&shared).location_message =
                                 format!("Using approx. {}", point.detail());
                             edit(&ui, &handle, &shared, |settings| {
-                                settings.current_location = Some(point);
-                                settings.location_mode = LocationMode::Current;
+                                crate::location_sync::apply_point(settings, point, true);
                             });
                         }
                         Err(message) => {

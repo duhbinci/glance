@@ -11,6 +11,8 @@ pub mod custom_ui;
 pub mod discovery;
 pub mod focus;
 pub mod helper_manager;
+pub mod launch_ui;
+pub mod location_sync;
 pub mod model;
 pub mod pages;
 pub mod pairing_store;
@@ -31,6 +33,7 @@ pub mod timer;
 pub mod update;
 pub mod weather;
 pub mod work;
+pub mod world_dial;
 pub mod world_page;
 
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -40,8 +43,8 @@ pub mod ui {
 
 pub use ui::GlanceApp;
 
-/// Page index used by the custom-pages screen; built-in pages keep 0 to 10.
-pub const CUSTOM_PAGE_INDEX: i32 = 11;
+/// Page index used by the custom-pages screen; built-in pages keep 0 to 9.
+pub const CUSTOM_PAGE_INDEX: i32 = 10;
 
 #[cfg(target_os = "android")]
 use slint::ComponentHandle;

@@ -58,7 +58,7 @@ Not in this plan: use outside the home network, Play Store or App Store listing,
 | Page today | Data today | Source in Glance |
 |---|---|---|
 | Home: clock, Nepali digits, Bikram Sambat date, sky, weather, next meeting | `wx`, `npDate`, `cal` | App: Open-Meteo, `nepdate`, calendar accounts |
-| World clock: compass dial, city scenes, weather per city | `wx`, `places.json`, `worldCity` | App: places saved on the phone |
+| World clock: hanging city dial, city scenes, weather per city | `wx`, `places.json`, `worldCity` | App: places saved on the phone |
 | Calendar: current or next event, agenda | `cal` | App: calendar accounts |
 | Focus: Pomodoro, today's events | page state, `cal` | App. The timer now survives a restart, which PhoneBox prevented |
 | Music: track, cover, progress, buttons, volume | `nowPlaying`, `nowPlayingCover`, PhoneBox media | Helper on the computer that plays |
@@ -291,6 +291,7 @@ Details that need care:
 - Keeps the screen awake on power, hides the system bars and starts after a reboot.
 - Optional, off by default: notification badges, which need notification access.
 - **Recovery:** three crashes within a minute start a plain safe screen with the app list, settings and *Use the old launcher*. The stock launcher stays installed. Without this, a bad update could lock us out of the phone.
+- **Two entry points, one activity.** Opened as the home app (Home button, boot) Glance shows the dashboard pages. Opened from its app icon it shows only the configuration screen, including world clock places. Back or Done on that screen leaves the app, unless Glance is the default home app or the screen was opened from the Home Settings pill, in which case it shows the dashboard. The Settings screen is no longer a swipe page. The configuration screen can ask Android to make Glance the default home app, only when the user taps it.
 - To test on the POCO: whether MIUI keeps Glance as default, whether gesture navigation works with another launcher, and whether its battery saver stops the app.
 
 ## 12. Pages and the page editor

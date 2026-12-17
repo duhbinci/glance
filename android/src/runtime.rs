@@ -7,24 +7,24 @@ use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::TryRecvError;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use glance_core::Timestamp;
 use glance_core::clock::{ClockError, ClockModel, ClockOptions, localize_digits};
 use glance_core::focus::{FocusTimer, day_key};
-use glance_core::world::{City, WorldError, WorldModel};
 use glance_weather::CachedWeather;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::GlanceApp;
 use crate::cli::{Options, Page};
 use crate::focus as focus_ui;
-use crate::model::{clock_parts, home_view};
+use crate::model::home_view;
 use crate::pages;
 use crate::places::{self, Place};
 use crate::sample;
 use crate::timer::MinuteTimer;
 use crate::weather::{self, WeatherUpdate};
+use crate::world_dial::{DialError, DialGeometry, DialRender, DialSession, DialTrack};
 use crate::world_page;
 
 /// Errors while starting the runtime.
@@ -33,7 +33,7 @@ pub enum RuntimeError {
     /// The clock model could not be built.
     Clock(ClockError),
     /// The world clock model could not be built.
-    World(WorldError),
+    World(DialError),
 }
 
 impl fmt::Display for RuntimeError {
@@ -53,8 +53,8 @@ impl From<ClockError> for RuntimeError {
     }
 }
 
-impl From<WorldError> for RuntimeError {
-    fn from(error: WorldError) -> Self {
+impl From<DialError> for RuntimeError {
+    fn from(error: DialError) -> Self {
         Self::World(error)
     }
 }
@@ -69,11 +69,7 @@ enum Decision {
 #[derive(Clone, Copy, Debug)]
 enum Gesture {
     None,
-    Compass {
-        start_x: f32,
-        start_rotation: f32,
-        dragging: bool,
-    },
+    Dial,
     Swipe {
         start_x: f32,
         start_y: f32,
@@ -85,14 +81,12 @@ enum Gesture {
 struct AppState {
     fixed: bool,
     instant: Timestamp,
+    started: Instant,
     world_options: ClockOptions,
     places: Vec<Place>,
     home_place: Place,
-    cities: Vec<City>,
-    offset_minutes: i32,
     page: Page,
-    selected_city: Option<usize>,
-    dial_rotation: f32,
+    dial: DialSession,
     highlighted_dot: i32,
     gesture: Gesture,
     empty: bool,
@@ -117,6 +111,8 @@ pub struct AppRuntime {
     _accounts: crate::accounts::AccountRuntime,
     _server: Rc<crate::server_ui::ServerRuntime>,
     _settings: crate::settings_ui::SettingsHandle,
+    _launch: crate::launch_ui::LaunchRuntime,
+    _location: crate::location_sync::LocationSync,
 }
 
 #[cfg(target_os = "android")]
@@ -173,12 +169,8 @@ fn launch_app(package: &str, activity: &str) {
 
 #[derive(Clone, Copy, Debug, Default)]
 struct Geometry {
-    dial_cx: f32,
-    dial_cy: f32,
-    dial_hit: f32,
     swipe_decide: f32,
     swipe_commit: f32,
-    drag_threshold: f32,
     swipe_up_start: f32,
     page_width: f32,
     focus_ring_cx: f32,
@@ -197,12 +189,8 @@ struct Geometry {
 
 fn geometry(ui: &GlanceApp) -> Geometry {
     Geometry {
-        dial_cx: ui.get_layout_dial_cx(),
-        dial_cy: ui.get_layout_dial_cy(),
-        dial_hit: ui.get_layout_dial_hit(),
         swipe_decide: ui.get_layout_swipe_decide(),
         swipe_commit: ui.get_layout_swipe_commit(),
-        drag_threshold: ui.get_layout_drag_threshold(),
         swipe_up_start: ui.get_layout_swipe_up_start(),
         page_width: ui.get_layout_page_width(),
         focus_ring_cx: ui.get_layout_focus_ring_cx(),
@@ -222,7 +210,8 @@ fn geometry(ui: &GlanceApp) -> Geometry {
 
 fn page_index(page: Page) -> i32 {
     match page {
-        Page::Home => 0,
+        // Settings is the configuration screen, not a swipe page; it falls back to Home.
+        Page::Home | Page::Settings => 0,
         Page::World => 1,
         Page::Focus => 2,
         Page::Claude => 3,
@@ -231,15 +220,14 @@ fn page_index(page: Page) -> i32 {
         Page::Music => 6,
         Page::System => 7,
         Page::Shortcuts => 8,
-        Page::Settings => 9,
-        Page::Calendar => 10,
+        Page::Calendar => 9,
         Page::Custom => crate::CUSTOM_PAGE_INDEX,
     }
 }
 
 fn next_page(page: Page) -> Option<Page> {
     match page {
-        Page::Home => Some(Page::World),
+        Page::Home | Page::Settings => Some(Page::World),
         Page::World => Some(Page::Focus),
         Page::Focus => Some(Page::Claude),
         Page::Claude => Some(Page::Sessions),
@@ -247,8 +235,7 @@ fn next_page(page: Page) -> Option<Page> {
         Page::Ship => Some(Page::Music),
         Page::Music => Some(Page::System),
         Page::System => Some(Page::Shortcuts),
-        Page::Shortcuts => Some(Page::Settings),
-        Page::Settings => Some(Page::Calendar),
+        Page::Shortcuts => Some(Page::Calendar),
         Page::Calendar => Some(Page::Custom),
         Page::Custom => None,
     }
@@ -256,7 +243,7 @@ fn next_page(page: Page) -> Option<Page> {
 
 fn previous_page(page: Page) -> Option<Page> {
     match page {
-        Page::Home => None,
+        Page::Home | Page::Settings => None,
         Page::World => Some(Page::Home),
         Page::Focus => Some(Page::World),
         Page::Claude => Some(Page::Focus),
@@ -265,8 +252,7 @@ fn previous_page(page: Page) -> Option<Page> {
         Page::Music => Some(Page::Ship),
         Page::System => Some(Page::Music),
         Page::Shortcuts => Some(Page::System),
-        Page::Settings => Some(Page::Shortcuts),
-        Page::Calendar => Some(Page::Settings),
+        Page::Calendar => Some(Page::Shortcuts),
         Page::Custom => Some(Page::Calendar),
     }
 }
@@ -313,42 +299,40 @@ fn set_page_now(ui: &GlanceApp, state: &mut AppState, page: Page) {
     ui.set_highlighted_dot(index);
 }
 
-fn shown_world_instant(state: &AppState) -> Timestamp {
-    let shift = i64::from(state.offset_minutes) * 60;
-    Timestamp::from_second(state.instant.as_second().saturating_add(shift)).unwrap_or(state.instant)
-}
-
-fn world_model(state: &AppState) -> Result<WorldModel, WorldError> {
-    WorldModel::from_instant(
-        state.instant,
-        &state.home_place.zone,
-        &state.cities,
-        state.world_options,
-        state.offset_minutes,
-    )
-}
-
 fn home_clock(state: &AppState) -> Result<ClockModel, ClockError> {
     ClockModel::from_instant(state.instant, &state.home_place.zone, state.world_options)
 }
 
-fn world_clock(state: &AppState) -> Result<ClockModel, ClockError> {
-    let instant = shown_world_instant(state);
-    let zone = state
-        .selected_city
-        .and_then(|index| state.cities.get(index))
-        .map_or(state.home_place.zone.as_str(), |city| city.zone.as_str());
-    ClockModel::from_instant(instant, zone, state.world_options)
+fn mono_ms(state: &AppState) -> f64 {
+    state.started.elapsed().as_secs_f64() * 1000.0
 }
 
-fn hub_time(state: &AppState) -> Result<String, ClockError> {
-    let home = ClockModel::from_instant(
-        shown_world_instant(state),
-        &state.home_place.zone,
+fn world_track(ui: &GlanceApp, state: &AppState) -> Result<DialTrack, DialError> {
+    DialTrack::new(
+        &state.places,
+        &state.home_place,
+        state.instant,
         state.world_options,
-    )?;
-    let parts = clock_parts(&home);
-    Ok(format!("{}:{}", parts.hh, parts.mm))
+        ui.get_world_portrait(),
+        ui.get_world_scale(),
+    )
+}
+
+fn world_render(ui: &GlanceApp, state: &AppState) -> Option<DialRender> {
+    let track = world_track(ui, state).ok()?;
+    let pos = state.dial.current_pos(mono_ms(state));
+    let selected = track.closest_index(pos);
+    let city = track.cities.get(selected)?;
+    let place = if city.is_home {
+        state.home_place.clone()
+    } else {
+        city.place_index
+            .and_then(|index| state.places.get(index))
+            .cloned()
+            .unwrap_or_else(|| state.home_place.clone())
+    };
+    let weather = weather::display_for(&state.weather_cache, &place, now_secs(state));
+    Some(track.render(pos, Some(&weather)))
 }
 
 fn now_instant(state: &AppState) -> Timestamp {
@@ -386,18 +370,12 @@ fn apply_settings(state: &mut AppState, settings: &glance_core::settings::AppSet
     if !saved.is_empty() {
         state.places = saved;
     }
-    state.cities = state.places.iter().map(Place::city).collect();
-    if state
-        .selected_city
-        .is_some_and(|index| index >= state.places.len())
-    {
-        state.selected_city = None;
-    }
     state.world_options = ClockOptions {
         twelve_hour: settings.clock.twelve_hour,
         nepali_digits: settings.clock.nepali_digits,
     };
     state.theme_phase = settings.theme.phase();
+    state.dial = DialSession::new(0.0);
 }
 
 fn refresh_all(ui: &GlanceApp, state: &AppState) {
@@ -446,44 +424,8 @@ fn refresh_all(ui: &GlanceApp, state: &AppState) {
             state.theme_phase.unwrap_or(clock.phase.as_str()),
         ));
     }
-    if let (Ok(world), Ok(clock), Ok(hub)) =
-        (world_model(state), world_clock(state), hub_time(state))
-    {
-        let place = places::place_or_home(&state.places, &state.home_place, state.selected_city);
-        let weather = weather::display_for(&state.weather_cache, &place, now_seconds);
-        let view = world_page::world_view(
-            &clock,
-            &world,
-            &state.places,
-            &state.home_place,
-            &weather,
-            state.selected_city,
-            state.dial_rotation,
-            &hub,
-        );
-        ui.set_world_hh(view.hh);
-        ui.set_world_mm(view.mm);
-        ui.set_world_ampm(view.am_pm);
-        ui.set_world_weekday(view.weekday);
-        ui.set_world_day(view.day);
-        ui.set_world_month(view.month);
-        ui.set_world_city(view.city);
-        ui.set_world_temp(view.temp);
-        ui.set_world_cond(view.cond);
-        ui.set_world_mood(view.mood);
-        ui.set_world_region(view.region);
-        ui.set_world_sun(view.sun);
-        ui.set_world_hub_time(view.hub_time);
-        ui.set_dial_labels(ModelRc::new(VecModel::from(view.labels)));
-        ui.set_dial_rotation(view.rotation);
-        ui.set_home_selected(view.home_selected);
-        ui.set_world_phase(slint::SharedString::from(
-            state.theme_phase.unwrap_or(clock.phase.as_str()),
-        ));
-        ui.set_world_scene(view.scene);
-        ui.set_world_stale(view.stale);
-        ui.set_world_missing(view.missing);
-        ui.set_world_age(view.age);
+    if let Some(render) = world_render(ui, state) {
+        world_page::apply_to_ui(ui, &render);
     }
     let phase = state.theme_phase.map_or_else(
         || home_clock(state).map_or_else(|_| "day".to_owned(), |clock| clock.phase),
@@ -504,69 +446,6 @@ fn refresh_all(ui: &GlanceApp, state: &AppState) {
     state.calendar.apply_to_ui(ui, now_instant(state));
     ui.set_page_index(page_index(state.page));
     ui.set_highlighted_dot(state.highlighted_dot);
-}
-
-fn rest_rotation(places: &[Place], selected: Option<usize>) -> f32 {
-    match selected.and_then(|index| places.get(index)) {
-        Some(place) => (-place.bearing).rem_euclid(360.0),
-        None => 0.0,
-    }
-}
-
-fn wrap_180(angle: f32) -> f32 {
-    ((angle % 360.0) + 540.0) % 360.0 - 180.0
-}
-
-fn nearest_city(rotation: f32, places: &[Place], current: Option<usize>) -> Option<usize> {
-    let mut best: Option<usize> = None;
-    let mut best_distance = f32::MAX;
-    for (index, place) in places.iter().enumerate() {
-        let distance = wrap_180(place.bearing + rotation).abs();
-        let better = distance < best_distance - 0.5
-            || ((distance - best_distance).abs() <= 0.5 && current == Some(index));
-        if better {
-            best = Some(index);
-            best_distance = distance.min(best_distance);
-        }
-    }
-    best
-}
-
-fn select_city(ui: &GlanceApp, state: &mut AppState, selected: Option<usize>) {
-    state.selected_city = selected;
-    state.dial_rotation = rest_rotation(&state.places, selected);
-    refresh_all(ui, state);
-}
-
-fn select_from_label(ui: &GlanceApp, state: &mut AppState, x: f32, y: f32, g: &Geometry) -> bool {
-    let Ok(world) = world_model(state) else {
-        return false;
-    };
-    let radius = g.dial_hit;
-    if radius <= 0.0 {
-        return false;
-    }
-    let dx = x - g.dial_cx;
-    let dy = y - g.dial_cy;
-    if (dx * dx + dy * dy).sqrt() <= radius * 0.233 {
-        select_city(ui, state, None);
-        return true;
-    }
-    let labels = world_page::dial_labels(
-        &world,
-        &state.places,
-        state.dial_rotation,
-        state.selected_city,
-    );
-    for label in labels.into_iter().rev() {
-        let cx = label.x * radius;
-        let cy = label.y * radius;
-        if (dx - cx).abs() <= radius * 0.24 && (dy - cy).abs() <= radius * 0.19 {
-            select_city(ui, state, Some(label.city_index.max(0) as usize));
-            return true;
-        }
-    }
-    false
 }
 
 fn default_places_for_preview(options: &Options) -> Vec<Place> {
@@ -696,6 +575,46 @@ fn poll_weather(state: &mut AppState) -> bool {
     changed
 }
 
+fn ensure_world_timer(
+    timer: &Rc<slint::Timer>,
+    weak: slint::Weak<GlanceApp>,
+    state: Rc<RefCell<AppState>>,
+) {
+    let timer_weak = Rc::downgrade(timer);
+    timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(16),
+        move || {
+            let Some(ui) = weak.upgrade() else {
+                if let Some(timer) = timer_weak.upgrade() {
+                    timer.stop();
+                }
+                return;
+            };
+            let (changed, haptic, still) = {
+                let Ok(mut state_ref) = state.try_borrow_mut() else {
+                    return;
+                };
+                let Ok(track) = world_track(&ui, &state_ref) else {
+                    return;
+                };
+                let now = mono_ms(&state_ref);
+                let result = state_ref.dial.advance(now, &track);
+                (result.changed, result.haptic, state_ref.dial.is_gliding())
+            };
+            if let Some(kind) = haptic {
+                crate::android_bridge::haptic(kind);
+            }
+            if changed && let Ok(state_ref) = state.try_borrow() {
+                refresh_all(&ui, &state_ref);
+            }
+            if !still && let Some(timer) = timer_weak.upgrade() {
+                timer.stop();
+            }
+        },
+    );
+}
+
 /// Builds the initial state, applies it to the UI, wires callbacks and starts the minute timer.
 pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeError> {
     let instant = options.at.unwrap_or_else(Timestamp::now);
@@ -708,20 +627,21 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
         nepali_digits: options.nepali_digits,
     };
     let (places, home_place) = load_places_and_home(options);
-    let cities: Vec<City> = places.iter().map(Place::city).collect();
     ClockModel::from_instant(instant, &home_place.zone, home_options)?;
-    WorldModel::from_instant(
+    DialTrack::new(
+        &places,
+        &home_place,
         instant,
-        &home_place.zone,
-        &cities,
         world_options,
-        options.offset_minutes,
+        ui.get_world_portrait(),
+        ui.get_world_scale(),
     )?;
 
     ui.set_extra_inset_left(options.insets.left);
     ui.set_extra_inset_right(options.insets.right);
-    ui.set_page_dragging(false);
+    ui.set_page_dragging(true);
     ui.set_page_position(page_index(options.page) as f32);
+    ui.set_page_dragging(false);
     ui.set_calendar_accounts_open(options.calendar_accounts);
     let accounts_runtime = crate::accounts::attach(ui, options);
     crate::permissions_ui::attach(ui);
@@ -748,14 +668,16 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
     let state = Rc::new(RefCell::new(AppState {
         fixed: options.at.is_some(),
         instant,
+        started: Instant::now(),
         world_options,
         places,
         home_place,
-        cities,
-        offset_minutes: options.offset_minutes,
-        page: options.page,
-        selected_city: None,
-        dial_rotation: 0.0,
+        page: if options.page == Page::Settings {
+            Page::Home
+        } else {
+            options.page
+        },
+        dial: DialSession::new(0.0),
         highlighted_dot: page_index(options.page),
         gesture: Gesture::None,
         empty: options.empty,
@@ -776,6 +698,13 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
         let initial = settings_handle.settings();
         apply_settings(&mut state.borrow_mut(), &initial);
     }
+    let initial_pos = {
+        let state_ref = state.borrow();
+        world_track(ui, &state_ref)
+            .map(|track| track.start_pos(options.world_start.as_deref()))
+            .unwrap_or(0.0)
+    };
+    state.borrow_mut().dial = DialSession::new(initial_pos);
 
     if initial_focus.day_changed || initial_focus.completed.is_some() {
         let state_ref = state.borrow();
@@ -799,24 +728,32 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
     pages::apply_to_ui(ui, options.empty, false, 0.0);
     crate::settings_ui::attach(ui, settings_handle.clone());
     crate::config_ui::attach(ui, settings_handle.clone());
+    let launch_runtime = crate::launch_ui::attach(ui, options);
+    let location_runtime = crate::location_sync::attach(ui, settings_handle.clone(), options);
     {
         let state_ref = state.borrow();
         refresh_all(ui, &state_ref);
     }
 
     let weak = ui.as_weak();
+    let world_timer = Rc::new(slint::Timer::default());
     {
         let state = state.clone();
         let weak = weak.clone();
+        let world_timer = world_timer.clone();
         ui.on_pointer_down(move |x, y| {
             if let Some(ui) = weak.upgrade()
                 && !ui.get_calendar_accounts_open()
                 && !ui.get_server_open()
                 && !ui.get_pairing_open()
                 && !ui.get_permissions_open()
+                && !ui.get_config_open()
                 && let Ok(mut state_ref) = state.try_borrow_mut()
             {
                 handle_down(&ui, &mut state_ref, x, y);
+                if matches!(state_ref.gesture, Gesture::Dial) {
+                    world_timer.stop();
+                }
             }
         });
     }
@@ -829,6 +766,7 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
                 && !ui.get_server_open()
                 && !ui.get_pairing_open()
                 && !ui.get_permissions_open()
+                && !ui.get_config_open()
                 && let Ok(mut state_ref) = state.try_borrow_mut()
             {
                 handle_move(&ui, &mut state_ref, x, y);
@@ -838,26 +776,40 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
     {
         let state = state.clone();
         let weak = weak.clone();
+        let world_timer = world_timer.clone();
         ui.on_pointer_up(move |x, y| {
             if let Some(ui) = weak.upgrade()
                 && !ui.get_calendar_accounts_open()
                 && !ui.get_server_open()
                 && !ui.get_pairing_open()
                 && !ui.get_permissions_open()
+                && !ui.get_config_open()
                 && let Ok(mut state_ref) = state.try_borrow_mut()
             {
                 handle_up(&ui, &mut state_ref, x, y);
+                if state_ref.dial.is_gliding() {
+                    drop(state_ref);
+                    ensure_world_timer(&world_timer, weak.clone(), state.clone());
+                }
             }
         });
     }
     {
         let state = state.clone();
         let weak = weak.clone();
+        let world_timer = world_timer.clone();
         ui.on_pointer_cancel(move || {
             if let Some(ui) = weak.upgrade()
                 && let Ok(mut state_ref) = state.try_borrow_mut()
             {
+                world_timer.stop();
+                let was_dial = matches!(state_ref.gesture, Gesture::Dial);
                 state_ref.gesture = Gesture::None;
+                if was_dial {
+                    let now = mono_ms(&state_ref);
+                    state_ref.dial.cancel(now);
+                    refresh_all(&ui, &state_ref);
+                }
                 state_ref.highlighted_dot = page_index(state_ref.page);
                 ui.set_highlighted_dot(state_ref.highlighted_dot);
                 ui.set_page_dragging(false);
@@ -869,19 +821,6 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
     ui.on_launch_app(|package, activity| {
         launch_app(package.as_str(), activity.as_str());
     });
-    {
-        let state = state.clone();
-        let weak = weak.clone();
-        ui.on_settings_close(move || {
-            if let Some(ui) = weak.upgrade()
-                && let Ok(mut state_ref) = state.try_borrow_mut()
-            {
-                set_page_now(&ui, &mut state_ref, Page::Shortcuts);
-                state_ref.gesture = Gesture::None;
-                refresh_all(&ui, &state_ref);
-            }
-        });
-    }
     {
         let state = state.clone();
         let weak = weak.clone();
@@ -998,6 +937,7 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
                 && let Ok(state_ref) = state.try_borrow()
             {
                 state_ref.custom.refresh(&ui);
+                refresh_all(&ui, &state_ref);
             }
         });
     }
@@ -1023,6 +963,7 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
         let server = server_runtime.clone();
         let settings_handle = settings_handle.clone();
         let weak = weak.clone();
+        let world_timer = world_timer.clone();
         let timer = slint::Timer::default();
         timer.start(
             slint::TimerMode::Repeated,
@@ -1039,6 +980,7 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
                         refresh_all(&ui, &state_ref);
                     }
                 }
+                let mut start_world_timer = false;
                 if let Some(ui) = weak.upgrade()
                     && let Ok(mut state_ref) = state.try_borrow_mut()
                     && !state_ref.fixed
@@ -1073,9 +1015,33 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
                         || ui.get_calendar_accounts_open()
                         || state_ref.page == Page::Home;
                     let calendar_changed = state_ref.calendar.poll(now, calendar_active);
-                    if focus_changed || running || weather_changed || calendar_changed {
+                    let now_world = mono_ms(&state_ref);
+                    let mut world_changed = false;
+                    if (state_ref.dial.is_gliding()
+                        || state_ref
+                            .dial
+                            .idle_deadline_ms
+                            .is_some_and(|deadline| now_world >= deadline))
+                        && let Ok(track) = world_track(&ui, &state_ref)
+                    {
+                        let step = state_ref.dial.advance(now_world, &track);
+                        if let Some(kind) = step.haptic {
+                            crate::android_bridge::haptic(kind);
+                        }
+                        world_changed = step.changed;
+                    }
+                    start_world_timer = state_ref.dial.is_gliding();
+                    if focus_changed
+                        || running
+                        || weather_changed
+                        || calendar_changed
+                        || world_changed
+                    {
                         refresh_all(&ui, &state_ref);
                     }
+                }
+                if start_world_timer {
+                    ensure_world_timer(&world_timer, weak.clone(), state.clone());
                 }
             },
         );
@@ -1091,66 +1057,54 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
         _accounts: accounts_runtime,
         _server: server_runtime,
         _settings: settings_handle,
+        _launch: launch_runtime,
+        _location: location_runtime,
     })
 }
 
 fn handle_down(ui: &GlanceApp, state: &mut AppState, x: f32, y: f32) {
-    let g = geometry(ui);
     state.gesture = Gesture::None;
     state.highlighted_dot = page_index(state.page);
     ui.set_highlighted_dot(state.highlighted_dot);
     ui.set_page_dragging(false);
 
-    if state.page == Page::World
-        && distance_squared(x, y, g.dial_cx, g.dial_cy) <= g.dial_hit * g.dial_hit
-    {
-        state.gesture = Gesture::Compass {
-            start_x: x,
-            start_rotation: state.dial_rotation,
-            dragging: false,
-        };
-    } else {
-        state.gesture = Gesture::Swipe {
-            start_x: x,
-            start_y: y,
-            start_position: ui.get_page_position(),
-            decision: Decision::Pending,
-        };
+    if state.page == Page::World {
+        let dial_geo = DialGeometry::new(ui.get_world_portrait(), ui.get_world_scale());
+        let band = dial_geo.touch_band_height() as f32;
+        if y >= 0.0 && y <= band {
+            let now = mono_ms(state);
+            let was_gliding = state.dial.is_gliding();
+            state.dial.touch_down(f64::from(x), now);
+            state.gesture = Gesture::Dial;
+            if was_gliding {
+                refresh_all(ui, state);
+            }
+            return;
+        }
     }
+    state.gesture = Gesture::Swipe {
+        start_x: x,
+        start_y: y,
+        start_position: ui.get_page_position(),
+        decision: Decision::Pending,
+    };
 }
 
 fn handle_move(ui: &GlanceApp, state: &mut AppState, x: f32, y: f32) {
     let g = geometry(ui);
     match state.gesture {
         Gesture::None => {}
-        Gesture::Compass {
-            start_x,
-            start_rotation,
-            mut dragging,
-        } => {
-            let dx = x - start_x;
-            if !dragging {
-                if dx.abs() < g.drag_threshold {
-                    return;
+        Gesture::Dial => {
+            if let Ok(track) = world_track(ui, state) {
+                let now = mono_ms(state);
+                let step = state.dial.drag_to(f64::from(x), now, &track);
+                if let Some(kind) = step.haptic {
+                    crate::android_bridge::haptic(kind);
                 }
-                dragging = true;
-            }
-            let radius = g.dial_hit.max(1.0);
-            let rotation = start_rotation + dx / radius * 180.0 / std::f32::consts::PI * 1.4;
-            let rotation = rotation.rem_euclid(360.0);
-            if (rotation - state.dial_rotation).abs() > f32::EPSILON {
-                state.dial_rotation = rotation;
-                let nearest = nearest_city(rotation, &state.places, state.selected_city);
-                if nearest.is_some() {
-                    state.selected_city = nearest;
+                if step.changed {
+                    refresh_all(ui, state);
                 }
-                refresh_all(ui, state);
             }
-            state.gesture = Gesture::Compass {
-                start_x,
-                start_rotation,
-                dragging,
-            };
         }
         Gesture::Swipe {
             start_x,
@@ -1191,28 +1145,29 @@ fn handle_move(ui: &GlanceApp, state: &mut AppState, x: f32, y: f32) {
 }
 
 fn handle_up(ui: &GlanceApp, state: &mut AppState, x: f32, y: f32) {
-    handle_move(ui, state, x, y);
+    if matches!(state.gesture, Gesture::Swipe { .. }) {
+        handle_move(ui, state, x, y);
+    }
     let g = geometry(ui);
     match state.gesture {
         Gesture::None => {}
-        Gesture::Compass {
-            start_x,
-            start_rotation,
-            dragging,
-        } => {
-            let dx = x - start_x;
+        Gesture::Dial => {
             state.gesture = Gesture::None;
-            if dragging {
-                let _ = start_rotation;
-                let rotation =
-                    nearest_city(state.dial_rotation, &state.places, state.selected_city)
-                        .map(|index| rest_rotation(&state.places, Some(index)))
-                        .unwrap_or(0.0);
-                state.dial_rotation = rotation;
-                refresh_all(ui, state);
-            } else if dx.abs() < g.drag_threshold {
-                select_from_label(ui, state, x, y, &g);
+            let Ok(track) = world_track(ui, state) else {
+                return;
+            };
+            let now = mono_ms(state);
+            let result = state.dial.touch_up(now, &track);
+            if !result.dragged {
+                let pos = state.dial.current_pos(now);
+                let render = track.render(pos, None);
+                if let Some(city) = render.hit_label(x, y) {
+                    state.dial.tap_city(city, now, &track);
+                } else if render.hit_readout(x, y) {
+                    state.dial.tap_home(now, &track);
+                }
             }
+            refresh_all(ui, state);
         }
         Gesture::Swipe {
             start_x,
@@ -1272,8 +1227,23 @@ mod tests {
         assert_eq!(page_index(Page::Music), 6);
         assert_eq!(page_index(Page::System), 7);
         assert_eq!(page_index(Page::Shortcuts), 8);
-        assert_eq!(page_index(Page::Settings), 9);
-        assert_eq!(page_index(Page::Calendar), 10);
+        assert_eq!(page_index(Page::Settings), 0);
+        assert_eq!(page_index(Page::Calendar), 9);
+        assert_eq!(page_index(Page::Custom), crate::CUSTOM_PAGE_INDEX);
+    }
+
+    #[test]
+    fn swipe_order_skips_the_configuration_screen() {
+        assert_eq!(next_page(Page::Shortcuts), Some(Page::Calendar));
+        assert_eq!(previous_page(Page::Calendar), Some(Page::Shortcuts));
+        assert_eq!(next_page(Page::Custom), None);
+        let mut page = Page::Home;
+        let mut seen = vec![page_index(page)];
+        while let Some(next) = next_page(page) {
+            page = next;
+            seen.push(page_index(page));
+        }
+        assert_eq!(seen, (0..=10).collect::<Vec<_>>());
     }
 
     #[test]
@@ -1283,19 +1253,5 @@ mod tests {
         let last = crate::CUSTOM_PAGE_INDEX as f32;
         assert!((drag_page_position(last, -80.0, 800.0) - (last + 0.02)).abs() < 1e-5);
         assert!((drag_page_position(1.0, 0.0, 0.0) - 1.0).abs() < 1e-5);
-    }
-
-    #[test]
-    fn wrap_180_keeps_shortest_angle() {
-        assert_eq!(wrap_180(190.0), -170.0);
-        assert_eq!(wrap_180(-190.0), 170.0);
-        assert_eq!(wrap_180(360.0), 0.0);
-    }
-
-    #[test]
-    fn nearest_city_finds_city_under_pointer() {
-        let places = places::default_places();
-        let selected = nearest_city(50.0, &places, Some(0));
-        assert_eq!(selected, Some(0));
     }
 }

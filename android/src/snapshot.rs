@@ -107,7 +107,14 @@ impl Platform for SnapshotPlatform {
 
 /// Renders the page off-screen at 1600x720 or 720x1600 physical pixels and writes a PNG.
 pub fn render_to_png(path: &Path, options: &Options) -> Result<(), SnapshotError> {
-    let (logical_width, logical_height, width, height) = if options.portrait {
+    let (logical_width, logical_height, width, height) = if let Some((w, h)) = options.size {
+        (
+            w as f32,
+            h as f32,
+            (w as f32 * SNAPSHOT_SCALE_FACTOR) as u32,
+            (h as f32 * SNAPSHOT_SCALE_FACTOR) as u32,
+        )
+    } else if options.portrait {
         (
             PORTRAIT_LOGICAL_WIDTH,
             PORTRAIT_LOGICAL_HEIGHT,
@@ -153,6 +160,9 @@ pub fn render_to_png(path: &Path, options: &Options) -> Result<(), SnapshotError
     }
 
     let runtime = runtime::attach(&component, options).map_err(SnapshotError::Runtime)?;
+    if options.page == crate::cli::Page::Settings {
+        component.set_config_open(true);
+    }
 
     api_window.request_redraw();
     let mut buffer = SharedPixelBuffer::<Rgb8Pixel>::new(width, height);
@@ -257,22 +267,20 @@ mod tests {
         assert_eq!(component.get_page_index(), 1);
         assert_eq!(component.get_highlighted_dot(), 1);
 
-        // Dragging the compass dial selects a city and never changes page.
-        let cx = component.get_layout_dial_cx();
-        let cy = component.get_layout_dial_cy();
-        drag(api_window, (cx, cy - 40.0), (cx + 50.0, cy - 40.0));
+        // Dragging in the touch band turns the dial and never changes page.
+        assert_eq!(component.get_world_disc_cx(), 400.0);
+        assert_eq!(component.get_world_disc_cy(), -660.0);
+        assert_eq!(component.get_world_disc_r(), 782.0);
+        press(api_window, 400.0, 90.0);
+        move_to(api_window, 394.0, 90.0);
+        move_to(api_window, 194.0, 90.0);
+        release(api_window, 194.0, 90.0);
         assert_eq!(component.get_page_index(), 1);
-        assert!(!component.get_home_selected());
-        assert_eq!(component.get_world_city().as_str(), "London");
+        assert!(component.get_world_readout_away());
+        assert_eq!(component.get_world_city().as_str(), "Sydney");
 
-        // Tapping the Home hub returns to Home.
-        press(api_window, cx, cy);
-        release(api_window, cx, cy);
-        assert!(component.get_home_selected());
-        assert_eq!(component.get_world_city().as_str(), "Home");
-
-        // Swipe right on World goes back to Home.
-        drag(api_window, (200.0, 300.0), (300.0, 300.0));
+        // Swipe right below the dial band on World goes back to Home.
+        drag(api_window, (200.0, 250.0), (300.0, 250.0));
         assert_eq!(component.get_page_index(), 0);
         assert_eq!(component.get_highlighted_dot(), 0);
     }
@@ -306,8 +314,10 @@ mod tests {
         };
         let _runtime = crate::runtime::attach(&component, &options).unwrap();
 
-        let landscape_cx = component.get_layout_dial_cx();
-        assert!(landscape_cx > 600.0);
+        assert_eq!(component.get_world_disc_cx(), 400.0);
+        assert_eq!(component.get_world_disc_cy(), -660.0);
+        assert_eq!(component.get_world_disc_r(), 782.0);
+        assert_eq!(component.get_world_readout_y(), 0.0);
 
         api_window.set_size(LogicalSize::new(
             PORTRAIT_LOGICAL_WIDTH,
@@ -319,15 +329,10 @@ mod tests {
             renderer.render(buffer.make_mut_slice(), PORTRAIT_WIDTH as usize);
         });
 
-        let cx = component.get_layout_dial_cx();
-        let cy = component.get_layout_dial_cy();
-        let hit = component.get_layout_dial_hit();
-        assert!((cx - 180.0).abs() < 1.0, "dial centre x was {cx}");
-        assert!(
-            cy - hit > 200.0 && cy + hit < 800.0,
-            "dial did not fit vertically"
-        );
-        assert!(hit * 2.0 < 360.0, "dial was wider than the portrait screen");
+        assert!((component.get_world_disc_cx() - 180.0).abs() < 1.0);
+        assert!((component.get_world_disc_cy() + 34.0).abs() < 1.0);
+        assert!((component.get_world_disc_r() - 232.0).abs() < 1.0);
+        assert!((component.get_world_readout_y() - 62.0).abs() < 1.0);
         assert!(component.get_layout_swipe_commit() > 40.0);
     }
 }

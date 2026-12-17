@@ -92,6 +92,21 @@ pub fn stop_qr_scanner() {
     }
 }
 
+/// Plays a haptic tick on Android through the activity view; does nothing elsewhere.
+///
+/// `kind` is `world_dial::HAPTIC_STEP` (0) or `world_dial::HAPTIC_SELECT` (2). The phone's
+/// touch feedback setting decides whether anything is felt.
+pub fn haptic(kind: i32) {
+    #[cfg(target_os = "android")]
+    {
+        let _ = imp::haptic(kind);
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = kind;
+    }
+}
+
 #[cfg(target_os = "android")]
 mod imp {
     use jni::objects::{JByteArray, JClass, JString};
@@ -166,6 +181,18 @@ mod imp {
                 &[],
             )?;
             result.z()
+        })
+    }
+
+    pub(super) fn haptic(kind: i32) -> Result<(), String> {
+        with_env(|env| {
+            env.call_static_method(
+                jni::jni_str!("dev/duhbinci/glance/GlanceActivity"),
+                jni::jni_str!("haptic"),
+                jni::jni_sig!("(I)V"),
+                &[JValue::Int(kind)],
+            )?;
+            Ok(())
         })
     }
 

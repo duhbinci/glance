@@ -1,54 +1,87 @@
-// World clock page styled after the PhoneBox World clock screen, with a portrait arrangement.
+// World clock page: scene, dial, readout and city details.
+// All dial geometry comes from Rust already scaled. Slint only draws and applies
+// world-scale to its own layout (text never goes below its base size).
 
 import { Tokens } from "tokens.slint";
-import { DialLabel } from "types.slint";
-import { WeatherIcon } from "components.slint";
+import { WorldCityLabel } from "types.slint";
 import { Dial } from "dial.slint";
+import { KathmanduScene } from "scene-kathmandu.slint";
+import { GenericScene } from "scene-generic.slint";
+import { WeatherFx } from "weather-fx.slint";
 
 export component WorldPage inherits Rectangle {
     in property <length> inset-left: 0px;
     in property <length> inset-top: 0px;
     in property <length> inset-right: 0px;
     in property <length> inset-bottom: 0px;
+
     in property <string> world-hh: "05";
     in property <string> world-mm: "54";
     in property <string> world-ampm: "PM";
     in property <string> world-weekday: "WEDNESDAY";
-    in property <string> world-day: "16";
-    in property <string> world-month: "DECEMBER";
     in property <string> world-city: "Home";
-    in property <string> world-temp: "18°";
-    in property <string> world-cond: "Haze";
-    in property <string> world-mood: "haze";
-    in property <string> world-region: "Local time";
-    in property <string> world-sun: "Sunrise 06:00 AM · sunset 06:00 PM · 12 h";
-    in property <string> world-hub-time: "05:54";
-    in property <[DialLabel]> dial-labels;
-    in property <float> dial-rotation: 0;
-    in property <bool> home-selected: true;
-    in property <string> phase: "day";
-    in property <string> scene: "generic";
-    in property <bool> world-stale: false;
-    in property <bool> world-missing: true;
-    in property <string> world-age: "";
+    in property <string> world-phase: "day";
+    in property <string> world-scene: "generic";
+    // Weather mood key for the sky effects.
+    in property <string> world-mood: "";
+
+    // Contract values (docs/design/world-clock/contract.md).
+    in property <float> world-scale: 1.0;
+    in property <bool> world-portrait: false;
+    in property <string> world-date: "";
+    in property <string> world-weather-line: "";
+    in property <string> world-diff: "Local time";
+    in property <color> world-ink: #141414;
+    in property <color> world-red: #c3262e;
+    in property <color> world-sky: #6fa5df;
+    in property <color> world-scene-accent: #7a8ca8;
+    in property <string> world-readout: "Home";
+    in property <float> world-readout-x: 400;
+    in property <float> world-readout-y: 0;
+    in property <color> world-readout-ink: #b4b8c0;
+    in property <bool> world-readout-away: false;
+    in property <float> world-disc-cx: 400;
+    in property <float> world-disc-cy: -660;
+    in property <float> world-disc-r: 782;
+    in property <float> world-disc-glass: 0.82;
+    in property <string> world-marks-quarter: "";
+    in property <string> world-marks-hour: "";
+    in property <string> world-city-lines: "";
+    in property <string> world-pointer: "";
+    in property <[WorldCityLabel]> world-cities: [];
 
     background: transparent;
 
-    private property <image> background-image: root.scene == "london"
-        ? (root.phase == "night" ? @image-url("bg-world-london-night.png")
-            : root.phase == "dusk" ? @image-url("bg-world-london-dusk.png")
-            : root.phase == "dawn" ? @image-url("bg-world-london-dawn.png")
-            : @image-url("bg-world-london-day.png"))
-        : root.scene == "sydney"
-            ? (root.phase == "night" ? @image-url("bg-world-sydney-night.png")
-                : root.phase == "dusk" ? @image-url("bg-world-sydney-dusk.png")
-                : root.phase == "dawn" ? @image-url("bg-world-sydney-dawn.png")
-                : @image-url("bg-world-sydney-day.png"))
-            : (root.phase == "night" ? @image-url("bg-world-night.png")
-                : root.phase == "dusk" ? @image-url("bg-world-dusk.png")
-                : root.phase == "dawn" ? @image-url("bg-world-dawn.png")
-                : @image-url("bg-world-day.png"));
+    private property <float> s: root.world-scale;
+    private property <float> ts: max(1.0, root.world-scale);
+    private property <bool> portrait: root.world-portrait;
+    // A day storm flips the info block to light ink and a lighter red, like PhoneBox.
+    private property <bool> storm-day: root.world-phase == "day" && root.world-mood == "storm";
+    private property <color> info-ink: root.storm-day ? #eef2f8 : root.world-ink;
+    private property <color> divider-red: root.storm-day ? #ff5a62 : root.world-red;
 
+    private property <image> background-image: root.world-scene == "london"
+        ? (root.world-phase == "night" ? @image-url("bg-world-london-night.png")
+            : root.world-phase == "dusk" ? @image-url("bg-world-london-dusk.png")
+            : root.world-phase == "dawn" ? @image-url("bg-world-london-dawn.png")
+            : @image-url("bg-world-london-day.png"))
+        : (root.world-phase == "night" ? @image-url("bg-world-sydney-night.png")
+            : root.world-phase == "dusk" ? @image-url("bg-world-sydney-dusk.png")
+            : root.world-phase == "dawn" ? @image-url("bg-world-sydney-dawn.png")
+            : @image-url("bg-world-sydney-day.png"));
+
+    // Sky first, then the scene: Kathmandu vector art for Home, the existing
+    // London and Sydney images, and the generic skyline for every other city.
+    private property <bool> city-image: root.world-scene == "london" || root.world-scene == "sydney";
+    private property <bool> kathmandu: root.world-scene == "kathmandu";
+
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        background: root.world-sky;
+    }
     Image {
         x: 0;
         y: 0;
@@ -56,283 +89,240 @@ export component WorldPage inherits Rectangle {
         height: 100%;
         source: root.background-image;
         image-fit: cover;
+        visible: root.city-image;
+    }
+    KathmanduScene {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        phase: root.world-phase;
+        portrait: root.world-portrait;
+        visible: root.kathmandu;
+    }
+    GenericScene {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        phase: root.world-phase;
+        portrait: root.world-portrait;
+        accent: root.world-scene-accent;
+        visible: !root.city-image && !root.kathmandu;
     }
 
-    private property <bool> portrait: root.width < root.height;
-    private property <length> unit: root.portrait ? root.width : root.height;
-    private property <length> content-left: root.inset-left;
-    private property <length> content-top: root.inset-top;
-
-    private property <length> clock-x: root.content-left
-        + (root.portrait ? Tokens.cqw(root.width, 6.0) : Tokens.time-left(root.width));
-    private property <length> clock-y: root.content-top
-        + (root.portrait ? Tokens.cqw(root.width, 7.0) : Tokens.time-top(root.height));
-    private property <length> clock-size: root.portrait
-        ? Tokens.cqw(root.width, 28.0)
-        : Tokens.clock-size(root.height);
-    private property <length> clock-line: root.portrait
-        ? Tokens.cqw(root.width, 25.8)
-        : Tokens.time-line-height(root.height);
-
-    Text {
-        x: root.clock-x;
-        y: root.clock-y;
-        text: root.world-hh;
-        font-family: Tokens.font-sans;
-        font-size: root.clock-size;
-        font-weight: 600;
-        color: Tokens.ink-for(root.phase);
+    // Weather skies sit over the scene and under the dial and text.
+    WeatherFx {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        phase: root.world-phase;
+        mood: root.world-mood;
     }
-    Text {
-        x: root.clock-x;
-        y: root.clock-y + root.clock-line;
-        text: root.world-mm;
-        font-family: Tokens.font-sans;
-        font-size: root.clock-size;
-        font-weight: 600;
-        color: Tokens.ink-for(root.phase);
-    }
-
-    private property <length> rule-x: root.content-left
-        + (root.portrait ? Tokens.cqw(root.width, 42.0) : Tokens.rule-left(root.width));
-    private property <length> rule-y: root.content-top
-        + (root.portrait ? Tokens.cqw(root.width, 6.5) : Tokens.rule-top(root.height));
-    private property <length> rule-w: root.portrait
-        ? Tokens.cqw(root.width, 0.55)
-        : Tokens.rule-width(root.height);
-    private property <length> rule-h: root.portrait
-        ? Tokens.cqw(root.width, 60.0)
-        : Tokens.rule-height(root.height);
-
-    Rectangle {
-        x: root.rule-x;
-        y: root.rule-y;
-        width: root.rule-w;
-        height: root.rule-h;
-        background: Tokens.red-for(root.phase);
-    }
-
-    private property <length> side-x: root.content-left
-        + (root.portrait ? Tokens.cqw(root.width, 47.0) : Tokens.side-left(root.width));
-    private property <length> side-y: root.content-top
-        + (root.portrait ? Tokens.cqw(root.width, 6.5) : Tokens.side-top-world(root.height));
-    private property <length> day-y: root.side-y
-        + (root.portrait ? Tokens.cqw(root.width, 5.8) : Tokens.cqh(root.height, 4.8));
-    private property <length> day-size: root.portrait
-        ? Tokens.cqw(root.width, 16.0)
-        : Tokens.text-heading(root.height);
-    private property <length> month-y: root.side-y
-        + (root.portrait ? Tokens.cqw(root.width, 28.0) : Tokens.cqh(root.height, 17.8));
-    private property <length> ampm-y: root.side-y
-        + (root.portrait ? Tokens.cqw(root.width, 39.0) : Tokens.cqh(root.height, 26.1));
-    private property <length> weekday-size: root.portrait
-        ? Tokens.cqw(root.width, 4.6)
-        : Tokens.text-key(root.height);
-    private property <length> month-size: root.portrait
-        ? Tokens.cqw(root.width, 4.6)
-        : Tokens.text-key(root.height);
-    private property <length> ampm-size: root.portrait
-        ? Tokens.cqw(root.width, 5.6)
-        : Tokens.text-lead(root.height);
-
-    Text {
-        x: root.side-x;
-        y: root.side-y;
-        text: root.world-weekday;
-        font-family: Tokens.font-mono;
-        font-size: root.weekday-size;
-        font-weight: 700;
-        letter-spacing: Tokens.cqh(root.unit, 0.4);
-        color: Tokens.ink-for(root.phase);
-    }
-    Text {
-        x: root.side-x;
-        y: root.day-y;
-        text: root.world-day;
-        font-family: Tokens.font-sans;
-        font-size: root.day-size;
-        font-weight: 600;
-        color: Tokens.ink-for(root.phase);
-    }
-    Text {
-        x: root.side-x;
-        y: root.month-y;
-        text: root.world-month;
-        font-family: Tokens.font-mono;
-        font-size: root.month-size;
-        font-weight: 700;
-        letter-spacing: Tokens.cqh(root.unit, 0.4);
-        color: Tokens.ink-for(root.phase);
-    }
-    Text {
-        x: root.side-x;
-        y: root.ampm-y;
-        text: root.world-ampm;
-        font-family: Tokens.font-sans;
-        font-size: root.ampm-size;
-        font-weight: 600;
-        color: Tokens.ink-for(root.phase);
-    }
-
-    private property <length> place-x: root.content-left
-        + (root.portrait ? Tokens.cqw(root.width, 6.0) : Tokens.place-left(root.width));
-    private property <length> place-y: root.content-top
-        + (root.portrait ? Tokens.cqw(root.width, 70.0) : Tokens.place-top(root.height));
-    private property <length> place-width: root.portrait
-        ? Tokens.cqw(root.width, 88.0)
-        : Tokens.place-width(root.width);
-    private property <length> head-h: root.portrait
-        ? Tokens.cqw(root.width, 12.0)
-        : Tokens.cqh(root.height, 10.3);
-    private property <length> city-size: root.portrait
-        ? Tokens.cqw(root.width, 6.8)
-        : Tokens.city-size(root.height);
-    private property <length> city-max-width: root.portrait
-        ? Tokens.cqw(root.width, 34.0)
-        : Tokens.cqw(root.width, 26.0);
-    private property <length> temp-size: root.portrait
-        ? Tokens.cqw(root.width, 5.8)
-        : Tokens.text-title(root.height);
-    private property <length> cond-size: root.portrait
-        ? Tokens.cqw(root.width, 4.3)
-        : Tokens.text-key(root.height);
-    private property <length> icon-size: root.portrait
-        ? Tokens.cqw(root.width, 6.0)
-        : Tokens.weather-icon-size(root.height);
-    private property <length> region-size: root.portrait
-        ? Tokens.cqw(root.width, 4.5)
-        : Tokens.text-key(root.height);
-    private property <length> sun-y: root.portrait
-        ? root.place-y + root.head-h + Tokens.cqw(root.width, 6.0)
-        : root.place-y + root.head-h + Tokens.cqh(root.height, 6.5);
-    private property <length> sun-size: root.portrait
-        ? Tokens.cqw(root.width, 3.8)
-        : Tokens.text-small(root.height);
-    private property <length> age-y: root.sun-y
-        + (root.portrait ? Tokens.cqw(root.width, 4.6) : Tokens.cqh(root.height, 7.0));
-
-    HorizontalLayout {
-        x: root.place-x;
-        y: root.place-y;
-        width: root.place-width;
-        height: root.head-h;
-        spacing: Tokens.head-gap(root.width);
-        alignment: root.portrait ? start : center;
-
-        Text {
-            text: root.world-city;
-            width: min(self.preferred-width, root.city-max-width);
-            font-family: Tokens.font-sans;
-            font-size: root.city-size;
-            font-weight: 600;
-            color: Tokens.ink-for(root.phase);
-            vertical-alignment: center;
-            wrap: no-wrap;
-            overflow: clip;
-        }
-        HorizontalLayout {
-            spacing: Tokens.weather-gap(root.width);
-            alignment: center;
-
-            WeatherIcon {
-                mood: root.world-mood;
-                icon-size: root.icon-size;
-                icon-color: root.world-missing ? Tokens.soft-for(root.phase) : Tokens.ink-for(root.phase);
-                opacity: root.world-stale ? 0.72 : 1.0;
-            }
-            Text {
-                text: root.world-temp;
-                font-family: Tokens.font-sans;
-                font-size: root.temp-size;
-                font-weight: 600;
-                color: root.world-missing ? Tokens.soft-for(root.phase) : Tokens.ink-for(root.phase);
-                opacity: root.world-stale ? 0.72 : 1.0;
-                vertical-alignment: center;
-            }
-            Text {
-                text: root.world-cond;
-                font-family: Tokens.font-sans;
-                font-size: root.cond-size;
-                font-weight: 500;
-                color: root.world-missing ? Tokens.soft-for(root.phase) : Tokens.ink-for(root.phase);
-                opacity: root.world-stale ? 0.72 : 1.0;
-                vertical-alignment: center;
-            }
-        }
-    }
-
-    Text {
-        x: root.place-x;
-        y: root.place-y + root.head-h;
-        width: root.place-width;
-        text: root.world-region;
-        font-family: Tokens.font-sans;
-        font-size: root.region-size;
-        font-weight: 500;
-        color: Tokens.ink-for(root.phase);
-        wrap: no-wrap;
-        overflow: clip;
-    }
-    Text {
-        x: root.place-x;
-        y: root.sun-y;
-        width: root.place-width;
-        text: root.world-sun;
-        font-family: Tokens.font-sans;
-        font-size: root.sun-size;
-        font-weight: 500;
-        color: root.world-missing ? Tokens.soft-for(root.phase) : Tokens.ink-for(root.phase);
-        wrap: no-wrap;
-        overflow: clip;
-    }
-    Text {
-        x: root.place-x;
-        y: root.age-y;
-        width: root.place-width;
-        height: root.sun-size * 1.3;
-        visible: root.world-stale;
-        text: root.world-age;
-        font-family: Tokens.font-mono;
-        font-size: Tokens.text-label(root.unit);
-        font-weight: 700;
-        letter-spacing: Tokens.cqh(root.unit, 0.25);
-        color: Tokens.soft-for(root.phase);
-        vertical-alignment: center;
-        wrap: no-wrap;
-        overflow: clip;
-    }
-
-    private property <length> dial-size: Tokens.page-dial-size(root.width, root.height);
 
     Dial {
-        x: Tokens.page-dial-x(root.width, root.height, root.inset-right);
-        y: Tokens.page-dial-y(root.width, root.height, root.inset-top);
-        width: root.dial-size;
-        height: root.dial-size;
-        scale-height: Tokens.dial-scale-height(root.width, root.height);
-        labels: root.dial-labels;
-        rotation: root.dial-rotation;
-        hub-time: root.world-hub-time;
-        home-selected: root.home-selected;
-        phase: root.phase;
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        disc-cx: root.world-disc-cx;
+        disc-cy: root.world-disc-cy;
+        disc-r: root.world-disc-r;
+        disc-glass: root.world-disc-glass;
+        marks-quarter: root.world-marks-quarter;
+        marks-hour: root.world-marks-hour;
+        city-lines: root.world-city-lines;
+        pointer: root.world-pointer;
+        cities: root.world-cities;
+        scale: root.world-scale;
     }
 
-    private property <length> homebar-width: root.portrait
-        ? Tokens.cqw(root.width, 22.0)
-        : Tokens.homebar-width(root.width);
-    private property <length> homebar-height: root.portrait
-        ? Tokens.cqw(root.width, 0.7)
-        : Tokens.homebar-height(root.height);
-    private property <length> homebar-bottom: root.portrait
-        ? Tokens.cqw(root.width, 3.0)
-        : Tokens.homebar-bottom(root.height);
+    // Readout at the top of the dial, 14 px, centred on world-readout-x.
+    private property <length> readout-x: root.world-readout-x * 1px;
+    private property <length> readout-y: root.world-readout-y * 1px;
+    private property <length> readout-size: 14px * root.ts;
+
+    HorizontalLayout {
+        x: root.readout-x - self.preferred-width / 2;
+        y: root.readout-y;
+        width: self.preferred-width;
+        height: self.preferred-height;
+        spacing: 7px * root.ts;
+        alignment: center;
+
+        Text {
+            text: root.world-readout;
+            font-family: Tokens.font-sans;
+            font-size: root.readout-size;
+            font-weight: 600;
+            color: root.world-readout-ink;
+            vertical-alignment: center;
+            wrap: no-wrap;
+            horizontal-stretch: 0;
+        }
+        if root.world-readout-away : Path {
+            width: 15px * root.ts;
+            height: 15px * root.ts;
+            viewbox-x: 0;
+            viewbox-y: 0;
+            viewbox-width: 16;
+            viewbox-height: 16;
+            fill: transparent;
+            stroke: root.world-readout-ink;
+            stroke-width: 2px * root.ts;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+            commands: "M3 3v4h4 M3.5 7a5.2 5.2 0 1 1-.6 3";
+        }
+    }
+
+    // City details. Landscape follows spec section 6; upright follows the
+    // contract's Portrait layout table.
+    private property <length> info-left: (root.portrait ? 24px : 36px) * root.s;
+    private property <length> info-top: (root.portrait ? 236px : 114px) * root.s;
+    private property <length> clock-size: (root.portrait ? 108px : 54px) * root.ts;
+    private property <length> clock-line: root.clock-size * 0.92;
+    private property <length> ampm-size: (root.portrait ? 20px : 18px) * root.ts;
+    private property <length> ampm-line: root.ampm-size * 1.2;
+    private property <length> ampm-gap: 4px * root.s;
+    private property <bool> ampm-shown: root.world-ampm != "";
+
+    hh-text := Text {
+        x: root.info-left;
+        y: root.info-top;
+        text: root.world-hh;
+        height: root.clock-line;
+        vertical-alignment: center;
+        font-family: Tokens.font-sans;
+        font-size: root.clock-size;
+        font-weight: 700;
+        color: root.info-ink;
+        wrap: no-wrap;
+    }
+    mm-text := Text {
+        x: root.info-left;
+        y: root.info-top + root.clock-line;
+        text: root.world-mm;
+        height: root.clock-line;
+        vertical-alignment: center;
+        font-family: Tokens.font-sans;
+        font-size: root.clock-size;
+        font-weight: 700;
+        color: root.info-ink;
+        wrap: no-wrap;
+    }
+    Text {
+        x: root.info-left;
+        y: root.info-top + root.clock-line * 2 + root.ampm-gap;
+        text: root.world-ampm;
+        height: root.ampm-line;
+        vertical-alignment: center;
+        visible: root.ampm-shown;
+        font-family: Tokens.font-sans;
+        font-size: root.ampm-size;
+        font-weight: 700;
+        color: root.info-ink;
+        wrap: no-wrap;
+    }
+
+    private property <length> digit-w: max(hh-text.preferred-width, mm-text.preferred-width);
+    private property <length> divider-x: root.portrait
+        ? 164px * root.s
+        : root.info-left + root.digit-w + 14px * root.s;
+    private property <length> clock-stack: root.clock-line * 2
+        + (root.ampm-shown ? root.ampm-gap + root.ampm-line : 0px);
 
     Rectangle {
-        x: (root.width - root.homebar-width) / 2;
-        y: root.height - root.inset-bottom - root.homebar-bottom - root.homebar-height;
-        width: root.homebar-width;
-        height: root.homebar-height;
-        border-radius: self.height / 2;
-        background: Tokens.homebar-for(root.phase);
+        x: root.divider-x;
+        y: root.portrait ? root.info-top : root.info-top + 6px * root.s;
+        width: 1.5px * root.s;
+        height: root.portrait
+            ? root.clock-stack
+            : root.clock-stack - 12px * root.s;
+        background: root.divider-red;
+    }
+
+    private property <length> right-x: root.portrait
+        ? 178px * root.s
+        : root.divider-x + 1.5px * root.s + 14px * root.s;
+    private property <length> right-y: root.portrait
+        ? 236px * root.s
+        : root.info-top + 4px * root.s;
+    private property <length> right-w: root.portrait
+        ? 166px * root.s
+        : root.width - root.right-x - root.info-left;
+    private property <length> weekday-size: 16px * root.ts;
+    private property <length> date-size: (root.portrait ? 26px : 25px) * root.ts;
+    private property <length> weather-size: (root.portrait ? 18px : 17px) * root.ts;
+    private property <length> diff-size: 15px * root.ts;
+
+    VerticalLayout {
+        x: root.right-x;
+        y: root.right-y;
+        width: root.right-w;
+        height: self.preferred-height;
+        spacing: 5px * root.s;
+
+        Text {
+            text: root.world-weekday;
+            font-family: Tokens.font-mono;
+            font-size: root.weekday-size;
+            font-weight: 700;
+            letter-spacing: 1px * root.ts;
+            line-height-factor: 1.25;
+            color: root.info-ink;
+            wrap: no-wrap;
+            overflow: clip;
+            vertical-stretch: 0;
+        }
+        Text {
+            text: root.world-date;
+            font-family: Tokens.font-sans;
+            font-size: root.date-size;
+            font-weight: 700;
+            line-height-factor: 1.2;
+            color: root.info-ink;
+            wrap: word-wrap;
+            vertical-stretch: 0;
+        }
+        Text {
+            text: root.world-weather-line;
+            visible: root.world-weather-line != "";
+            font-family: Tokens.font-sans;
+            font-size: root.weather-size;
+            font-weight: 600;
+            line-height-factor: 1.4;
+            color: root.info-ink;
+            wrap: word-wrap;
+            vertical-stretch: 0;
+        }
+        Text {
+            text: root.world-diff;
+            font-family: Tokens.font-sans;
+            font-size: root.diff-size;
+            font-weight: 500;
+            line-height-factor: 1.33;
+            min-height: 20px * root.ts;
+            color: root.info-ink;
+            wrap: word-wrap;
+            vertical-stretch: 0;
+        }
+    }
+
+    Text {
+        x: root.info-left;
+        y: root.portrait
+            ? 468px * root.s
+            : root.info-top + root.clock-stack + 2px * root.s;
+        text: root.world-city;
+        height: (root.portrait ? 36px : 32px) * root.ts;
+        vertical-alignment: center;
+        font-family: Tokens.font-sans;
+        font-size: (root.portrait ? 30px : 26px) * root.ts;
+        font-weight: 700;
+        color: root.info-ink;
+        wrap: no-wrap;
+        overflow: clip;
     }
 }

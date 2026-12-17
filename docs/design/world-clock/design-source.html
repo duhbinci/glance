@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>World clock</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@500;600;700&amp;family=Noto+Sans+Mono:wght@500;700&amp;display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<div style="position: relative; width: {{W}}px; height: {{H}}px; overflow: hidden; font-family: 'Noto Sans', sans-serif; color: {{ink}}; background: {{sky}}; user-select: none">
+  <img src="{{scene}}" alt="" draggable="false" style="position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 100%">
+
+  <div ref="{{dialRef}}" onPointerDown="{{down}}" onPointerMove="{{move}}" onPointerUp="{{up}}" onPointerCancel="{{up}}" style="position: absolute; left: 0; top: 0; width: {{W}}px; height: {{dialH}}px; touch-action: none; cursor: grab">
+    <svg width="{{W}}" height="{{dialH}}" aria-hidden="true" style="position: absolute; inset: 0; pointer-events: none">
+      <defs>
+        <linearGradient id="{{gid}}" gradientUnits="userSpaceOnUse" x1="{{fadeA}}" x2="{{fadeB}}" y1="0" y2="0"><stop offset="0" stop-color="#FFFFFF" stop-opacity="0"></stop><stop offset="0.16" stop-color="#FFFFFF"></stop><stop offset="0.84" stop-color="#FFFFFF"></stop><stop offset="1" stop-color="#FFFFFF" stop-opacity="0"></stop></linearGradient>
+      </defs>
+      <circle cx="{{cx}}" cy="{{cy}}" r="{{R}}" fill="#05070C" fill-opacity="{{glass}}" stroke="#FFFFFF" stroke-opacity="0.10"></circle>
+      <path d="{{quarters}}" fill="none" stroke="{{marks}}" stroke-width="1.25" opacity="0.38"></path>
+      <path d="{{hourMarks}}" fill="none" stroke="{{marks}}" stroke-width="1.75"></path>
+      <path d="{{stops}}" fill="none" stroke="#FFFFFF" stroke-width="3"></path>
+      <path d="{{wedge}}" fill="#FFD60A"></path>
+    </svg>
+    <sc-for list="{{cities}}" as="c" hint-placeholder-count="7">
+      <button type="button" onClick="{{c.pick}}" aria-pressed="{{c.on}}" aria-label="{{c.label}}" style="position: absolute; left: {{c.x}}px; top: {{c.y}}px; width: 50px; height: 44px; margin: -22px 0 0 -25px; padding: 0; border: 0; background: transparent; display: flex; flex-direction: column; align-items: center; justify-content: center; cursor: pointer; opacity: {{c.o}}; transform: rotate({{c.a}}deg)">
+        <span style="font-family: 'Noto Sans', sans-serif; font-size: 17px; line-height: 20px; font-weight: 600; color: {{c.fg}}">{{c.code}}</span>
+        <span style="font-family: 'Noto Sans Mono', monospace; font-size: 12px; line-height: 15px; font-weight: 500; letter-spacing: -0.3px; white-space: nowrap; color: {{c.sub}}">{{c.time}}</span>
+      </button>
+    </sc-for>
+  </div>
+
+  <button type="button" onClick="{{reset}}" aria-label="{{readLabel}}" style="position: absolute; left: {{cx}}px; top: {{readY}}px; width: 160px; height: 44px; margin-left: -80px; padding: 0; border: 0; background: transparent; color: {{readInk}}; font-family: 'Noto Sans', sans-serif; font-size: 14px; line-height: 20px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 7px">
+    <span>{{readout}}</span>
+    <sc-if value="{{away}}" hint-placeholder-val="{{ false }}"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v4h4"></path><path d="M3.5 7a5.2 5.2 0 1 1-.6 3"></path></svg></sc-if>
+  </button>
+
+  <div style="position: absolute; left: {{left}}px; top: {{infoY}}px; display: flex; flex-direction: column; gap: 2px">
+    <div style="display: flex; gap: 14px">
+      <div style="font-size: {{clock}}px; line-height: 0.92; font-weight: 700; font-variant-numeric: tabular-nums">
+        <div>{{hh}}</div><div>{{mm}}</div>
+        <div style="font-size: 18px; line-height: 24px; margin-top: 4px">{{ap}}</div>
+      </div>
+      <div style="width: 1.5px; background: {{red}}; margin: 6px 0"></div>
+      <div style="display: flex; flex-direction: column; gap: 5px; padding-top: 4px">
+        <div style="font-family: 'Noto Sans Mono', monospace; font-size: 16px; line-height: 20px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase">{{weekday}}</div>
+        <div style="font-size: 25px; line-height: 30px; font-weight: 700">{{date}}</div>
+        <div style="font-size: 17px; line-height: 24px; font-weight: 600">{{weather}}</div>
+        <div style="font-size: 15px; line-height: 20px; font-weight: 500">{{diff}}</div>
+      </div>
+    </div>
+    <h1 style="margin: 0; font-size: 26px; line-height: 32px; font-weight: 700">{{name}}</h1>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"twelveHour":{"editor":"boolean","default":true},"citiesShown":{"editor":"int","default":5,"min":2,"max":6},"startCity":{"editor":null,"default":"KTM"},"portrait":{"editor":null,"default":false},"$preview":{"width":800,"height":360}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { pos: null };   // how far the dial is turned, in hours of arc; null = at the start city
+    this.base = Date.UTC(2026, 11, 16, 17, 51);
+    this.dialRef = (el) => { this.dial = el; };
+    this.fmt = {};
+    this.places = [
+      ['KTM', 'Home', 'Asia/Kathmandu', 'home', '7° Partly cloudy'],
+      ['DEL', 'Delhi', 'Asia/Kolkata', 'home', '12° Haze'],
+      ['LON', 'London', 'Europe/London', 'london', '8° Light rain'],
+      ['NYC', 'New York', 'America/New_York', 'home', '3° Clear'],
+      ['HKG', 'Hong Kong', 'Asia/Hong_Kong', 'home', '18° Cloudy'],
+      ['TYO', 'Tokyo', 'Asia/Tokyo', 'home', '6° Clear'],
+      ['SYD', 'Sydney', 'Australia/Sydney', 'sydney', '21° Clear']
+    ].map(([code, name, zone, art, wx]) => ({ code, name, zone, art, wx }));
+    this.art = {
+      home: { day: 'bg-world-day.png', night: 'bg-world-night.png', dawn: 'bg-world-dawn.png', dusk: 'bg-world-dusk.png' },
+      london: { day: 'bg-world-london-day.png', night: 'bg-world-london-night.png', dawn: 'bg-world-london-dawn.png', dusk: 'bg-world-london-dusk.png' },
+      sydney: { day: 'bg-world-sydney-day.png', night: 'bg-world-sydney-night.png', dawn: 'bg-world-sydney-dawn.png', dusk: 'bg-world-sydney-dusk.png' }
+    };
+  }
+  componentWillUnmount() { clearTimeout(this.idle); cancelAnimationFrame(this.raf); }
+  geo() {
+    const p = !!this.props.portrait;
+    return p ? { p, W: 360, H: 800, cx: 180, cy: -34, R: 232, deg: 9, dialH: 204 }
+             : { p, W: 800, H: 360, cx: 400, cy: -660, R: 782, deg: 3.3, dialH: 128 };
+  }
+  // Local wall clock at an instant, as if it were UTC, so differences give the zone offset.
+  wall(zone, t) {
+    const f = this.fmt[zone] ??= new Intl.DateTimeFormat('en-GB', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' });
+    const o = {};
+    for (const x of f.formatToParts(t)) o[x.type] = +x.value;
+    return Date.UTC(o.year, o.month - 1, o.day, o.hour, o.minute);
+  }
+  buzz(ms) { try { navigator.vibrate?.(ms); } catch (e) {} }
+  wait() { clearTimeout(this.idle); this.idle = setTimeout(() => this.glide(0), 60000); }
+  // The cities on the dial, in order, each with its time difference from Home and its stop on the dial.
+  // Cities close in time get stops a label apart, so the turn between them follows the finger.
+  track() {
+    const g = this.geo(), rad = Math.PI / 180, home = this.wall('Asia/Kathmandu', this.base);
+    const all = this.places.map((p) => { const w = this.wall(p.zone, this.base); return { ...p, wall: w, off: (w - home) / 3600000 }; }).sort((a, b) => a.off - b.off);
+    const near = all.filter((p) => p.code !== 'KTM').sort((a, b) => Math.abs(a.off) - Math.abs(b.off)).slice(0, this.props.citiesShown ?? 5);
+    const shown = all.filter((p) => p.code === 'KTM' || near.includes(p));
+    const deg = Math.min(g.deg, g.deg * 6 / Math.max(4, ...near.map((p) => Math.abs(p.off))));
+    const gap = (g.p ? 52 : 60) / ((g.R - 54) * deg * rad);
+    let at = 0;
+    shown.forEach((c, i) => { if (i) at += Math.max(gap, c.off - shown[i - 1].off); c.stop = at; });
+    const zero = shown.find((c) => c.code === 'KTM').stop;
+    shown.forEach((c) => { c.stop -= zero; });
+    return { g, shown, deg, gap };
+  }
+  // Label places when city k is in the middle: true time difference, pushed outwards only when two would touch.
+  spread(shown, k, gap) {
+    const out = []; out[k] = 0;
+    for (let i = k + 1; i < shown.length; i++) out[i] = Math.max(shown[i].off - shown[k].off, out[i - 1] + gap);
+    for (let i = k - 1; i >= 0; i--) out[i] = Math.min(shown[i].off - shown[k].off, out[i + 1] - gap);
+    return out;
+  }
+  closest(shown, pos) { return shown.reduce((a, c) => Math.abs(c.stop - pos) < Math.abs(a.stop - pos) ? c : a); }
+  pos(shown) { return this.state.pos ?? (shown.find((c) => c.code === this.props.startCity)?.stop ?? 0); }
+  turn(pos, shown) {
+    const c = this.closest(shown, pos).code, q = Math.round(pos * 4);
+    if (this.q !== undefined && q !== this.q) this.buzz(c !== this.c ? 14 : 6);
+    this.q = q; this.c = c;
+    this.setState({ pos });
+  }
+  glide(to, ms = 240) {
+    cancelAnimationFrame(this.raf);
+    const { shown } = this.track(), from = this.pos(shown), start = performance.now();
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return this.turn(to, shown);
+    const step = (now) => {
+      const k = Math.min(1, (now - start) / ms), e = 1 - Math.pow(1 - k, 4);
+      this.turn(k < 1 ? from + (to - from) * e : to, shown);
+      if (k < 1) this.raf = requestAnimationFrame(step);
+    };
+    this.raf = requestAnimationFrame(step);
+  }
+  down(e) {
+    cancelAnimationFrame(this.raf); clearTimeout(this.idle);
+    this.moved = false;
+    this.drag = { x: e.clientX, pos: this.pos(this.track().shown) };
+  }
+  move(e) {
+    const d = this.drag;
+    if (!d) return;
+    const { g, shown, deg } = this.track(), box = this.dial?.getBoundingClientRect();
+    const dx = (e.clientX - d.x) * (box && box.width ? g.W / box.width : 1);
+    if (!this.moved) {
+      if (Math.abs(dx) < 5) return;
+      this.moved = true; d.x = e.clientX;
+      try { this.dial.setPointerCapture(e.pointerId); } catch (err) {}
+      return;
+    }
+    let pos = d.pos - dx / ((g.R - 54) * Math.sin(deg * Math.PI / 180));
+    // Past the last city the dial resists, then springs back.
+    const lo = shown[0].stop, hi = shown[shown.length - 1].stop, give = (x) => x / (1 + x / 1.2);
+    if (pos > hi) pos = hi + give(pos - hi);
+    if (pos < lo) pos = lo - give(lo - pos);
+    const now = performance.now(), dt = now - (d.t ?? now);
+    if (dt > 0) d.v = 0.6 * (pos - this.pos(shown)) / dt + 0.4 * (d.v ?? 0);
+    d.t = now;
+    this.turn(pos, shown);
+  }
+  up() {
+    if (!this.drag) return;
+    const d = this.drag;
+    this.drag = null;
+    if (this.moved) {
+      // A flick carries on; the dial always settles on a city.
+      const { shown } = this.track(), at = this.pos(shown);
+      const v = performance.now() - (d.t ?? 0) < 60 ? d.v ?? 0 : 0;
+      const to = this.closest(shown, at + v * 120).stop;
+      this.glide(to, Math.abs(to - at) > 1.5 ? 420 : 240);
+    }
+    this.wait();
+  }
+  clock(wall, long) {
+    const d = new Date(wall), h = d.getUTCHours(), m = String(d.getUTCMinutes()).padStart(2, '0');
+    const twelve = this.props.twelveHour ?? true;
+    const hh = twelve ? String(h % 12 || 12) : String(h).padStart(2, '0');
+    return long ? { hh: hh.padStart(2, '0'), mm: m, ap: twelve ? (h < 12 ? 'AM' : 'PM') : '' } : hh + ':' + m;
+  }
+  span(min) {
+    const a = Math.abs(min), h = Math.floor(a / 60), m = a % 60;
+    return [h ? h + ' h' : '', m ? m + ' m' : ''].filter(Boolean).join(' ') || '0 m';
+  }
+  renderVals() {
+    const { g, shown, deg, gap } = this.track(), { cx, cy, R } = g, rad = Math.PI / 180;
+    const home = this.wall('Asia/Kathmandu', this.base), pos = this.pos(shown), last = shown.length - 1;
+    const at = (o, radius) => [cx + radius * Math.sin(o * deg * rad), cy + radius * Math.cos(o * deg * rad)];
+    const P = (p) => p[0].toFixed(1) + ' ' + p[1].toFixed(1);
+    const sel = this.closest(shown, pos);
+    // Between city i and the next one, blend the two layouts, so labels never jump or touch.
+    let i = 0; while (i < last - 1 && pos > shown[i + 1].stop) i++;
+    const A = shown[i], B = shown[i + 1], f = Math.max(0, Math.min(1, (pos - A.stop) / (B.stop - A.stop)));
+    const over = pos - Math.max(shown[0].stop, Math.min(shown[last].stop, pos));
+    const mid = A.off + (B.off - A.off) * f + over;   // time difference under the pointer
+    const la = this.spread(shown, i, gap), lb = this.spread(shown, i + 1, gap);
+    const spot = shown.map((c, k) => la[k] + (lb[k] - la[k]) * f - over);
+    const h = new Date(sel.wall).getUTCHours() + new Date(sel.wall).getUTCMinutes() / 60;
+    const phase = h >= 5 && h < 7 ? 'dawn' : h >= 7 && h < 17 ? 'day' : h >= 17 && h < 19 ? 'dusk' : 'night';
+    const ink = { night: '#EEF2F8', day: '#141414', dusk: '#1A1410', dawn: '#1A1430' }[phase];
+
+    // One mark per quarter hour, brighter on the hour. Marks and cities turn together.
+    const twelve = this.props.twelveHour ?? true, H = home / 3600000 + mid, half = 88 / deg;
+    let quarters = '', hourMarks = '';
+    for (let q = Math.ceil((H - half) * 4); q <= Math.floor((H + half) * 4); q++) {
+      const o = q / 4 - H, a = at(o, R - 9);
+      if (a[1] < -20 || a[0] < -10 || a[0] > g.W + 10) continue;
+      const px = deg * rad * R;
+      if (Math.abs(o) * px < 7 || shown.some((c) => Math.abs(c.off - mid - o) * px < 5)) continue;
+      const seg = 'M' + P(a) + 'L' + P(at(o, R - 26));
+      if (q % 4) quarters += seg; else hourMarks += seg;
+    }
+
+    const ring = R - 54;
+    const stops = shown.filter((c) => Math.abs(c.off - mid) * deg < 80 && Math.abs(c.off - mid) * deg * rad * R > 7)
+      .map((c) => 'M' + P(at(c.off - mid, R - 8)) + 'L' + P(at(c.off - mid, R - 31))).join('') || 'M0 0';
+    const cities = shown.map((c, k) => {
+      const on = c.code === sel.code;
+      const [x, y] = at(spot[k], ring);
+      // Fade out before the edge cuts a label in half.
+      const o = Math.max(0, Math.min(1, (y - 14) / 14, (x - 4) / 20, (g.W - 4 - x) / 20)).toFixed(2);
+      return { code: c.code, x, y, o, a: (-spot[k] * deg).toFixed(2), on, label: c.name + ', ' + this.clock(c.wall),
+        time: this.clock(c.wall) + (twelve ? (new Date(c.wall).getUTCHours() < 12 ? 'AM' : 'PM') : ''),
+        fg: on ? '#FFD60A' : '#FFFFFF', sub: on ? '#FFD60A' : '#B4B8C0',
+        pick: () => { if (this.moved) { this.moved = false; return; } this.glide(c.stop); this.wait(); } };
+    });
+    const d = new Date(sel.wall), o = Math.round(sel.off * 60), big = this.clock(sel.wall, true);
+    const live = Math.abs(pos - sel.stop) < 0.01 ? o : Math.round((mid - over) * 4) * 15;
+    const part = (x) => d.toLocaleDateString('en-GB', { timeZone: 'UTC', ...x });
+    return {
+      ...g, ink, dialRef: this.dialRef,
+      sky: { night: '#141F3A', day: '#6FA5DF', dusk: '#E8A06B', dawn: '#9A88D0' }[phase],
+      red: phase === 'night' ? '#FF5A62' : phase === 'dawn' ? '#B81F3A' : '#C3262E',
+      scene: '../../../android/ui/' + this.art[sel.art][phase],
+      cities, quarters, hourMarks, gid: 'marks' + g.W, marks: 'url(#marks' + g.W + ')', fadeA: g.p ? -20 : 10, fadeB: g.p ? 380 : 790,
+      glass: phase === 'night' ? 0.62 : 0.82, readY: g.p ? 62 : 0,
+      stops,
+      wedge: 'M' + P([cx - 5, cy + R - 5]) + 'L' + P([cx + 5, cy + R - 5]) + 'L' + P([cx, cy + R - 25]) + 'Z',
+      away: sel.code !== 'KTM', readout: live ? (live < 0 ? '−' : '+') + this.span(live) : 'Home',
+      readLabel: sel.code !== 'KTM' ? 'Back to Home' : 'Showing Home', readInk: sel.code !== 'KTM' ? '#FFD60A' : '#B4B8C0',
+      left: g.p ? 24 : 36, infoY: g.p ? 248 : 114, clock: g.p ? 84 : 54,
+      ...big, weekday: part({ weekday: 'long' }), date: part({ day: 'numeric', month: 'long' }),
+      weather: sel.wx,
+      diff: sel.code === 'KTM' ? 'Local time' : this.span(o) + (o < 0 ? ' behind Home' : ' ahead of Home'),
+      name: sel.name,
+      down: (e) => this.down(e), move: (e) => this.move(e), up: () => this.up(),
+      reset: () => { clearTimeout(this.idle); this.glide(0); }
+    };
+  }
+}
+</script>
+</body>
+</html>

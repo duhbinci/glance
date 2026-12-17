@@ -64,12 +64,16 @@ pub struct Options {
     pub insets: InsetOverride,
     /// Render the preview at 720x1600 physical (360x800 logical) instead of landscape.
     pub portrait: bool,
+    /// Logical window size `<width>x<height>` overriding the default phone size.
+    pub size: Option<(u32, u32)>,
     /// Show the empty/no-helper state instead of sample data.
     pub empty: bool,
     /// Local data directory for saved places, weather cache and the Focus timer.
     pub data_dir: Option<PathBuf>,
     /// Optional local places settings file to load instead of the saved/default places.
     pub places: Option<PathBuf>,
+    /// City code the World dial starts on, or Home when absent.
+    pub world_start: Option<String>,
     /// Open the calendar accounts screen in the preview.
     pub calendar_accounts: bool,
     /// Number of sample cities to show, 1 to 12.
@@ -87,9 +91,11 @@ impl Default for Options {
             snapshot: None,
             insets: InsetOverride::default(),
             portrait: false,
+            size: None,
             empty: false,
             data_dir: None,
             places: None,
+            world_start: None,
             calendar_accounts: false,
             city_count: crate::sample::DEFAULT_CITIES,
         }
@@ -113,6 +119,8 @@ pub enum CliError {
     InvalidInsets { value: String },
     /// `--cities` needs a whole number from 1 to 12.
     InvalidCities { value: String },
+    /// `--size` needs `<width>x<height>` in logical pixels.
+    InvalidSize { value: String },
     /// A positional argument was given.
     UnexpectedArgument { value: String },
 }
@@ -138,6 +146,10 @@ impl fmt::Display for CliError {
             Self::InvalidInsets { value } => write!(
                 formatter,
                 "invalid --insets value (expected <left>,<right> in logical pixels): {value}"
+            ),
+            Self::InvalidSize { value } => write!(
+                formatter,
+                "invalid --size value (expected <width>x<height> in logical pixels, 100 to 4000): {value}"
             ),
             Self::InvalidCities { value } => write!(
                 formatter,
@@ -212,6 +224,14 @@ where
                 options.insets = parse_insets(&value)?;
             }
             "--portrait" => options.portrait = true,
+            "--size" => {
+                let value = next_value(&mut args, "--size")?;
+                let parsed = value
+                    .split_once('x')
+                    .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
+                    .filter(|(w, h)| (100..=4000).contains(w) && (100..=4000).contains(h));
+                options.size = Some(parsed.ok_or(CliError::InvalidSize { value })?);
+            }
             "--empty" => options.empty = true,
             "--calendar-accounts" => options.calendar_accounts = true,
             "--data-dir" => {
@@ -229,6 +249,15 @@ where
                     return Err(CliError::MissingValue { option: "--places" });
                 }
                 options.places = Some(PathBuf::from(value));
+            }
+            "--world-start" => {
+                let value = next_value(&mut args, "--world-start")?;
+                if value.is_empty() {
+                    return Err(CliError::MissingValue {
+                        option: "--world-start",
+                    });
+                }
+                options.world_start = Some(value);
             }
             "--cities" => {
                 let value = next_value(&mut args, "--cities")?;
@@ -303,6 +332,7 @@ mod tests {
         assert!(!options.empty);
         assert_eq!(options.data_dir, None);
         assert_eq!(options.places, None);
+        assert_eq!(options.world_start, None);
         assert!(!options.calendar_accounts);
         assert_eq!(options.city_count, 6);
     }
@@ -323,6 +353,8 @@ mod tests {
             "--insets",
             "40,40",
             "--portrait",
+            "--world-start",
+            "DEL",
             "--cities",
             "10",
         ])
@@ -347,6 +379,7 @@ mod tests {
             }
         );
         assert!(options.portrait);
+        assert_eq!(options.world_start.as_deref(), Some("DEL"));
         assert_eq!(options.city_count, 10);
     }
 
@@ -432,6 +465,12 @@ mod tests {
             parse(&["--snapshot", ""]).unwrap_err(),
             CliError::MissingValue {
                 option: "--snapshot"
+            }
+        );
+        assert_eq!(
+            parse(&["--world-start", ""]).unwrap_err(),
+            CliError::MissingValue {
+                option: "--world-start"
             }
         );
     }

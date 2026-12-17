@@ -1,0 +1,406 @@
+// Generic city skyline for the World clock page (cities without their own art).
+// Static vector only: four phases, landscape base 800x360, upright base 360x800.
+// Cover scaling, centred horizontally and aligned to the bottom edge.
+// See docs/design/world-clock/contract.md (Generic skyline scene brief).
+
+export component GenericScene inherits Rectangle {
+    in property <string> phase: "day";     // dawn, day, dusk or night
+    in property <bool> portrait: false;
+    in property <color> accent: #7A8CA8;   // city accent from world-scene-accent
+
+    clip: true;
+    background: @linear-gradient(180deg, root.c-sky-top 0%, root.c-sky-bottom 100%);
+
+    private property <bool> night: root.phase == "night";
+
+    private property <color> c-sky-top:
+        root.phase == "night" ? #141F3A :
+        root.phase == "dusk" ? #E8A06B :
+        root.phase == "dawn" ? #9A88D0 : #6FA5DF;
+    private property <color> c-sky-bottom:
+        root.phase == "night" ? #2B3A5C :
+        root.phase == "dusk" ? #FDE6A6 :
+        root.phase == "dawn" ? #F6CFDC : #CFE3F5;
+
+    // Main skyline blocks use the city accent; at night they become dark silhouettes.
+    private property <color> c-front: root.night ? #101B30 : root.accent;
+    private property <color> c-back: root.night ? #1B2A4A : root.accent;
+    private property <float> back-opacity: root.night ? 0.9 : 0.35;
+
+    private property <color> c-window: root.night ? #22304D : #FFFFFF;
+    private property <float> window-opacity: root.night ? 1.0 : 0.42;
+    private property <color> c-ground:
+        root.phase == "night" ? #080F1D :
+        root.phase == "dusk" ? #3A2E2B :
+        root.phase == "dawn" ? #2B3452 : #31465E;
+
+    private property <color> c-moon: #EEF2F8;
+    private property <color> c-star: #F4F6FB;
+
+    private property <length> base-w: root.portrait ? 360px : 800px;
+    private property <length> base-h: root.portrait ? 800px : 360px;
+    private property <float> scale: max(root.width / root.base-w, root.height / root.base-h);
+    private property <length> scene-w: root.base-w * root.scale;
+    private property <length> scene-h: root.base-h * root.scale;
+    private property <length> scene-x: (root.width - root.scene-w) / 2;
+    private property <length> scene-y: root.height - root.scene-h;
+
+    Rectangle {
+        x: root.scene-x;
+        y: root.scene-y;
+        width: root.scene-w;
+        height: root.scene-h;
+        clip: true;
+        background: transparent;
+
+        // ------------------------------------------------------------
+        // Landscape: 800 x 360
+        // ------------------------------------------------------------
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            background: transparent;
+            visible: !root.portrait;
+
+            // Night stars (30, kept clear of the landscape info area x36-330, y114-300)
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 800; viewbox-height: 360;
+                fill: root.c-star;
+                opacity: 0.8;
+                visible: root.night;
+                commands: "M18 24h2v2h-2zM54 62h2v2h-2zM82 18h2v2h-2zM118 48h2v2h-2zM156 26h2v2h-2zM192 74h2v2h-2zM228 40h2v2h-2zM264 88h2v2h-2zM300 22h2v2h-2zM322 66h2v2h-2zM352 36h2v2h-2zM388 12h2v2h-2zM424 58h2v2h-2zM458 28h2v2h-2zM494 82h2v2h-2zM528 44h2v2h-2zM566 16h2v2h-2zM602 68h2v2h-2zM638 34h2v2h-2zM674 54h2v2h-2zM752 26h2v2h-2zM786 58h2v2h-2zM760 144h2v2h-2zM704 158h2v2h-2zM660 142h2v2h-2zM612 168h2v2h-2zM556 150h2v2h-2zM492 164h2v2h-2zM430 138h2v2h-2zM380 160h2v2h-2z";
+            }
+
+            // Night moon with faint glow rings
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 800; viewbox-height: 360;
+                fill: root.c-moon;
+                opacity: 0.08;
+                visible: root.night;
+                commands: "M690 80 A30 30 0 1 0 750 80 A30 30 0 1 0 690 80 Z";
+            }
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 800; viewbox-height: 360;
+                fill: root.c-moon;
+                opacity: 0.14;
+                visible: root.night;
+                commands: "M698 80 A22 22 0 1 0 742 80 A22 22 0 1 0 698 80 Z";
+            }
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 800; viewbox-height: 360;
+                fill: root.c-moon;
+                visible: root.night;
+                commands: "M704 80 A16 16 0 1 0 736 80 A16 16 0 1 0 704 80 Z";
+            }
+
+            // Day sun, upper right
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 800; viewbox-height: 360;
+                fill: #FFF4CF;
+                opacity: 0.24;
+                visible: root.phase == "day";
+                commands: "M652 86 A48 48 0 1 0 748 86 A48 48 0 1 0 652 86 Z";
+            }
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 800; viewbox-height: 360;
+                fill: #FFF4CF;
+                opacity: 0.38;
+                visible: root.phase == "day";
+                commands: "M666 86 A34 34 0 1 0 734 86 A34 34 0 1 0 666 86 Z";
+            }
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 800; viewbox-height: 360;
+                fill: #FFF3C4;
+                visible: root.phase == "day";
+                commands: "M680 86 A20 20 0 1 0 720 86 A20 20 0 1 0 680 86 Z";
+            }
+
+            // Low dawn sun
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 800; viewbox-height: 360;
+                fill: #FFD9C8;
+                opacity: 0.28;
+                visible: root.phase == "dawn";
+                commands: "M668 196 A48 48 0 1 0 764 196 A48 48 0 1 0 668 196 Z";
+            }
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 800; viewbox-height: 360;
+                fill: #FFD9C8;
+                opacity: 0.40;
+                visible: root.phase == "dawn";
+                commands: "M680 196 A36 36 0 1 0 752 196 A36 36 0 1 0 680 196 Z";
+            }
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 800; viewbox-height: 360;
+                fill: #FFE3D0;
+                visible: root.phase == "dawn";
+                commands: "M694 196 A22 22 0 1 0 738 196 A22 22 0 1 0 694 196 Z";
+            }
+
+            // Low dusk sun
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 800; viewbox-height: 360;
+                fill: #FFE2A8;
+                opacity: 0.30;
+                visible: root.phase == "dusk";
+                commands: "M668 196 A48 48 0 1 0 764 196 A48 48 0 1 0 668 196 Z";
+            }
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 800; viewbox-height: 360;
+                fill: #FFE2A8;
+                opacity: 0.42;
+                visible: root.phase == "dusk";
+                commands: "M680 196 A36 36 0 1 0 752 196 A36 36 0 1 0 680 196 Z";
+            }
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 800; viewbox-height: 360;
+                fill: #FFF1BE;
+                visible: root.phase == "dusk";
+                commands: "M694 196 A22 22 0 1 0 738 196 A22 22 0 1 0 694 196 Z";
+            }
+
+            // Day clouds (3)
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 800; viewbox-height: 360;
+                fill: #FFFFFF;
+                opacity: 0.88;
+                visible: root.phase == "day";
+                commands: "M394 150 A26 7 0 1 0 446 150 A26 7 0 1 0 394 150 Z M398 144 A13 9 0 1 0 424 144 A13 9 0 1 0 398 144 Z M411 142 A15 11 0 1 0 441 142 A15 11 0 1 0 411 142 Z M427 148 A10 6 0 1 0 447 148 A10 6 0 1 0 427 148 Z M526 170 A22 5 0 1 0 570 170 A22 5 0 1 0 526 170 Z M530 165 A11 7 0 1 0 552 165 A11 7 0 1 0 530 165 Z M541 164 A12 9 0 1 0 565 164 A12 9 0 1 0 541 164 Z M554 169 A8 5 0 1 0 570 169 A8 5 0 1 0 554 169 Z M654 140 A18 5 0 1 0 690 140 A18 5 0 1 0 654 140 Z M657 136 A9 6 0 1 0 675 136 A9 6 0 1 0 657 136 Z M666 135 A10 7 0 1 0 686 135 A10 7 0 1 0 666 135 Z M677 139 A7 4 0 1 0 691 139 A7 4 0 1 0 677 139 Z";
+            }
+
+            // Back row of muted distant blocks (y 232-300)
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 800; viewbox-height: 360;
+                fill: root.c-back;
+                opacity: root.back-opacity;
+                commands: "M334 256h38v44h-38z M374 242h28v58h-28z M404 250h40v50h-40z M446 234h32v66h-32z M480 252h38v48h-38z M520 242h26v58h-26z M548 258h42v42h-42z M592 232h30v68h-30z M624 248h40v52h-40z M666 238h28v62h-28z M696 254h44v46h-44z M742 240h34v60h-34z M778 252h24v48h-24z";
+            }
+
+            // Front row skyline blocks (standing on ground y 300)
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 800; viewbox-height: 360;
+                fill: root.c-front;
+                commands: "M332 262h32v38h-32z M340 256h14v6h-14z M366 246h28v54h-28z M378 222h2v24h-2z M396 256h44v44h-44z M412 248h16v8h-16z M446 242h32v58h-32z M451 228h22v14h-22z M456 220h12v8h-12z M461 208h2v12h-2z M482 266h44v34h-44z M530 236h34v64h-34z M538 228h18v8h-18z M546 216h2v12h-2z M568 262h50v38h-50z M584 254h18v8h-18z M622 248h28v52h-28z M660 266h40v34h-40z M668 260h10v6h-10z M700 246h42v54h-42z M706 232h30v14h-30z M712 220h18v12h-18z M720 208h2v12h-2z M748 256h44v44h-44z M790 244h16v56h-16z M490 266 A14 14 0 0 1 518 266 Z M616 250 L636 224 L656 250 Z M635 224h2v14h-2z M748 256 L770 242 L792 256 Z";
+            }
+
+            // Small windows (3x5 grid)
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 800; viewbox-height: 360;
+                fill: root.c-window;
+                opacity: root.window-opacity;
+                commands: "M338 272h3v5h-3z M338 284h3v5h-3z M347 272h3v5h-3z M347 284h3v5h-3z M356 272h3v5h-3z M356 284h3v5h-3z M373 256h3v5h-3z M373 268h3v5h-3z M373 280h3v5h-3z M382 256h3v5h-3z M382 268h3v5h-3z M382 280h3v5h-3z M404 266h3v5h-3z M404 278h3v5h-3z M404 290h3v5h-3z M414 266h3v5h-3z M414 278h3v5h-3z M414 290h3v5h-3z M424 266h3v5h-3z M424 278h3v5h-3z M424 290h3v5h-3z M434 266h3v5h-3z M434 278h3v5h-3z M434 290h3v5h-3z M454 250h3v5h-3z M454 262h3v5h-3z M454 274h3v5h-3z M454 286h3v5h-3z M463 250h3v5h-3z M463 262h3v5h-3z M463 274h3v5h-3z M463 286h3v5h-3z M472 250h3v5h-3z M472 262h3v5h-3z M472 274h3v5h-3z M472 286h3v5h-3z M455 232h3v5h-3z M464 232h3v5h-3z M490 276h3v5h-3z M490 288h3v5h-3z M500 276h3v5h-3z M500 288h3v5h-3z M510 276h3v5h-3z M510 288h3v5h-3z M520 276h3v5h-3z M520 288h3v5h-3z M538 246h3v5h-3z M538 258h3v5h-3z M538 270h3v5h-3z M538 282h3v5h-3z M547 246h3v5h-3z M547 258h3v5h-3z M547 270h3v5h-3z M547 282h3v5h-3z M556 246h3v5h-3z M556 258h3v5h-3z M556 270h3v5h-3z M556 282h3v5h-3z M576 272h3v5h-3z M576 284h3v5h-3z M588 272h3v5h-3z M588 284h3v5h-3z M600 272h3v5h-3z M600 284h3v5h-3z M612 272h3v5h-3z M612 284h3v5h-3z M630 258h3v5h-3z M630 270h3v5h-3z M630 282h3v5h-3z M639 258h3v5h-3z M639 270h3v5h-3z M639 282h3v5h-3z M668 276h3v5h-3z M668 288h3v5h-3z M678 276h3v5h-3z M678 288h3v5h-3z M688 276h3v5h-3z M688 288h3v5h-3z M708 256h3v5h-3z M708 268h3v5h-3z M708 280h3v5h-3z M717 256h3v5h-3z M717 268h3v5h-3z M717 280h3v5h-3z M726 256h3v5h-3z M726 268h3v5h-3z M726 280h3v5h-3z M735 256h3v5h-3z M735 268h3v5h-3z M735 280h3v5h-3z M712 236h3v5h-3z M720 236h3v5h-3z M728 236h3v5h-3z M718 224h3v5h-3z M756 266h3v5h-3z M756 278h3v5h-3z M756 290h3v5h-3z M766 266h3v5h-3z M766 278h3v5h-3z M766 290h3v5h-3z M776 266h3v5h-3z M776 278h3v5h-3z M776 290h3v5h-3z M784 266h3v5h-3z M784 278h3v5h-3z M784 290h3v5h-3z M794 254h3v5h-3z M794 266h3v5h-3z M794 278h3v5h-3z M794 290h3v5h-3z";
+            }
+
+            // Lit windows at night
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 800; viewbox-height: 360;
+                fill: #FFD60A;
+                visible: root.night;
+                commands: "M338 272h3v5h-3z M356 272h3v5h-3z M347 284h3v5h-3z M356 284h3v5h-3z M373 256h3v5h-3z M382 268h3v5h-3z M373 280h3v5h-3z M382 280h3v5h-3z M404 266h3v5h-3z M424 266h3v5h-3z M414 278h3v5h-3z M434 278h3v5h-3z M414 290h3v5h-3z M454 250h3v5h-3z M463 274h3v5h-3z M472 262h3v5h-3z M454 286h3v5h-3z M463 250h3v5h-3z M455 232h3v5h-3z M490 276h3v5h-3z M510 276h3v5h-3z M500 288h3v5h-3z M520 288h3v5h-3z M500 276h3v5h-3z M538 246h3v5h-3z M556 246h3v5h-3z M547 258h3v5h-3z M538 270h3v5h-3z M556 282h3v5h-3z M538 282h3v5h-3z M576 272h3v5h-3z M600 272h3v5h-3z M588 284h3v5h-3z M612 284h3v5h-3z M576 284h3v5h-3z M630 258h3v5h-3z M639 270h3v5h-3z M630 282h3v5h-3z M639 258h3v5h-3z M668 276h3v5h-3z M688 276h3v5h-3z M678 288h3v5h-3z M688 288h3v5h-3z M708 256h3v5h-3z M726 256h3v5h-3z M717 280h3v5h-3z M735 268h3v5h-3z M708 280h3v5h-3z M726 280h3v5h-3z M756 266h3v5h-3z M776 266h3v5h-3z M766 278h3v5h-3z M786 278h3v5h-3z M756 290h3v5h-3z M776 290h3v5h-3z M794 254h3v5h-3z M794 266h3v5h-3z M794 278h3v5h-3z M794 290h3v5h-3z";
+            }
+
+            // Ground band y 300-360
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 800; viewbox-height: 360;
+                fill: root.c-ground;
+                commands: "M0 300h800v60h-800z";
+            }
+        }
+
+        // ------------------------------------------------------------
+        // Upright: 360 x 800
+        // ------------------------------------------------------------
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            background: transparent;
+            visible: root.portrait;
+
+            // Night stars (30, top 180 px)
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 360; viewbox-height: 800;
+                fill: root.c-star;
+                opacity: 0.8;
+                visible: root.night;
+                commands: "M18 22h2v2h-2zM44 48h2v2h-2zM72 18h2v2h-2zM96 64h2v2h-2zM120 34h2v2h-2zM148 12h2v2h-2zM170 52h2v2h-2zM196 28h2v2h-2zM220 70h2v2h-2zM242 18h2v2h-2zM268 44h2v2h-2zM288 16h2v2h-2zM330 38h2v2h-2zM346 72h2v2h-2zM28 92h2v2h-2zM58 118h2v2h-2zM86 84h2v2h-2zM112 104h2v2h-2zM140 78h2v2h-2zM166 110h2v2h-2zM194 88h2v2h-2zM218 116h2v2h-2zM246 82h2v2h-2zM272 104h2v2h-2zM296 66h2v2h-2zM322 96h2v2h-2zM16 146h2v2h-2zM74 154h2v2h-2zM132 138h2v2h-2zM342 134h2v2h-2z";
+            }
+
+            // Night moon with faint glow rings
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 360; viewbox-height: 800;
+                fill: root.c-moon;
+                opacity: 0.08;
+                visible: root.night;
+                commands: "M278 208 A24 24 0 1 0 326 208 A24 24 0 1 0 278 208 Z";
+            }
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 360; viewbox-height: 800;
+                fill: root.c-moon;
+                opacity: 0.14;
+                visible: root.night;
+                commands: "M284 208 A18 18 0 1 0 320 208 A18 18 0 1 0 284 208 Z";
+            }
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 360; viewbox-height: 800;
+                fill: root.c-moon;
+                visible: root.night;
+                commands: "M290 208 A12 12 0 1 0 314 208 A12 12 0 1 0 290 208 Z";
+            }
+
+            // Day sun, upper right
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 360; viewbox-height: 800;
+                fill: #FFF4CF;
+                opacity: 0.24;
+                visible: root.phase == "day";
+                commands: "M270 202 A32 32 0 1 0 334 202 A32 32 0 1 0 270 202 Z";
+            }
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 360; viewbox-height: 800;
+                fill: #FFF4CF;
+                opacity: 0.38;
+                visible: root.phase == "day";
+                commands: "M276 202 A26 26 0 1 0 328 202 A26 26 0 1 0 276 202 Z";
+            }
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 360; viewbox-height: 800;
+                fill: #FFF3C4;
+                visible: root.phase == "day";
+                commands: "M284 202 A18 18 0 1 0 320 202 A18 18 0 1 0 284 202 Z";
+            }
+
+            // Low dawn sun
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 360; viewbox-height: 800;
+                fill: #FFD9C8;
+                opacity: 0.28;
+                visible: root.phase == "dawn";
+                commands: "M244 586 A46 46 0 1 0 336 586 A46 46 0 1 0 244 586 Z";
+            }
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 360; viewbox-height: 800;
+                fill: #FFD9C8;
+                opacity: 0.40;
+                visible: root.phase == "dawn";
+                commands: "M254 586 A36 36 0 1 0 326 586 A36 36 0 1 0 254 586 Z";
+            }
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 360; viewbox-height: 800;
+                fill: #FFE3D0;
+                visible: root.phase == "dawn";
+                commands: "M268 586 A22 22 0 1 0 312 586 A22 22 0 1 0 268 586 Z";
+            }
+
+            // Low dusk sun
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 360; viewbox-height: 800;
+                fill: #FFE2A8;
+                opacity: 0.30;
+                visible: root.phase == "dusk";
+                commands: "M244 586 A46 46 0 1 0 336 586 A46 46 0 1 0 244 586 Z";
+            }
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 360; viewbox-height: 800;
+                fill: #FFE2A8;
+                opacity: 0.42;
+                visible: root.phase == "dusk";
+                commands: "M254 586 A36 36 0 1 0 326 586 A36 36 0 1 0 254 586 Z";
+            }
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 360; viewbox-height: 800;
+                fill: #FFF1BE;
+                visible: root.phase == "dusk";
+                commands: "M268 586 A22 22 0 1 0 312 586 A22 22 0 1 0 268 586 Z";
+            }
+
+            // Day clouds (3), all above the info block
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 360; viewbox-height: 800;
+                fill: #FFFFFF;
+                opacity: 0.88;
+                visible: root.phase == "day";
+                commands: "M32 214 A20 5 0 1 0 72 214 A20 5 0 1 0 32 214 Z M36 209 A10 7 0 1 0 56 209 A10 7 0 1 0 36 209 Z M46 208 A11 8 0 1 0 68 208 A11 8 0 1 0 46 208 Z M57 213 A7 5 0 1 0 71 213 A7 5 0 1 0 57 213 Z M137 220 A17 5 0 1 0 171 220 A17 5 0 1 0 137 220 Z M141 216 A8 6 0 1 0 157 216 A8 6 0 1 0 141 216 Z M148 215 A10 7 0 1 0 168 215 A10 7 0 1 0 148 215 Z M158 219 A6 4 0 1 0 170 219 A6 4 0 1 0 158 219 Z M223 210 A15 4 0 1 0 253 210 A15 4 0 1 0 223 210 Z M226 207 A7 5 0 1 0 240 207 A7 5 0 1 0 226 207 Z M232 205 A9 6 0 1 0 250 205 A9 6 0 1 0 232 205 Z M242 209 A5 3 0 1 0 252 209 A5 3 0 1 0 242 209 Z";
+            }
+
+            // Back row of muted distant blocks (y 650-790)
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 360; viewbox-height: 800;
+                fill: root.c-back;
+                opacity: root.back-opacity;
+                commands: "M-4 700h32v90h-32z M24 660h34v130h-34z M58 716h30v74h-30z M86 650h38v140h-38z M122 706h30v84h-30z M150 690h40v100h-40z M188 662h34v128h-34z M220 712h38v78h-38z M256 684h34v106h-34z M288 700h40v90h-40z M326 656h38v134h-38z";
+            }
+
+            // Front row skyline blocks (standing on ground y 790, cut at edges)
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 360; viewbox-height: 800;
+                fill: root.c-front;
+                commands: "M-6 700h44v90h-44z M4 692h18v8h-18z M40 648h38v142h-38z M48 638h22v10h-22z M58 616h2v22h-2z M80 692h40v98h-40z M90 682h20v10h-20z M120 652h44v138h-44z M127 630h30v22h-30z M135 610h14v20h-14z M141 594h2v16h-2z M166 700h50v90h-50z M216 636h42v154h-42z M224 624h26v12h-26z M236 602h2v22h-2z M258 684h48v106h-48z M272 672h20v12h-20z M308 632h34v158h-34z M340 712h26v78h-26z M173 700 A18 18 0 0 1 209 700 Z M302 634 L325 606 L348 634 Z";
+            }
+
+            // Small windows (3x5 grid)
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 360; viewbox-height: 800;
+                fill: root.c-window;
+                opacity: root.window-opacity;
+                commands: "M6 712h3v5h-3z M6 726h3v5h-3z M6 740h3v5h-3z M6 754h3v5h-3z M6 768h3v5h-3z M16 712h3v5h-3z M16 726h3v5h-3z M16 740h3v5h-3z M16 754h3v5h-3z M16 768h3v5h-3z M26 712h3v5h-3z M26 726h3v5h-3z M26 740h3v5h-3z M26 754h3v5h-3z M26 768h3v5h-3z M34 712h3v5h-3z M34 726h3v5h-3z M34 740h3v5h-3z M34 754h3v5h-3z M34 768h3v5h-3z M48 672h3v5h-3z M48 686h3v5h-3z M48 700h3v5h-3z M48 714h3v5h-3z M48 728h3v5h-3z M48 742h3v5h-3z M48 756h3v5h-3z M48 770h3v5h-3z M58 672h3v5h-3z M58 686h3v5h-3z M58 700h3v5h-3z M58 714h3v5h-3z M58 728h3v5h-3z M58 742h3v5h-3z M58 756h3v5h-3z M58 770h3v5h-3z M68 672h3v5h-3z M68 686h3v5h-3z M68 700h3v5h-3z M68 714h3v5h-3z M68 728h3v5h-3z M68 742h3v5h-3z M68 756h3v5h-3z M68 770h3v5h-3z M90 704h3v5h-3z M90 718h3v5h-3z M90 732h3v5h-3z M90 746h3v5h-3z M90 760h3v5h-3z M90 774h3v5h-3z M100 704h3v5h-3z M100 718h3v5h-3z M100 732h3v5h-3z M100 746h3v5h-3z M100 760h3v5h-3z M100 774h3v5h-3z M110 704h3v5h-3z M110 718h3v5h-3z M110 732h3v5h-3z M110 746h3v5h-3z M110 760h3v5h-3z M110 774h3v5h-3z M128 672h3v5h-3z M128 688h3v5h-3z M128 704h3v5h-3z M128 720h3v5h-3z M128 736h3v5h-3z M128 752h3v5h-3z M128 768h3v5h-3z M138 672h3v5h-3z M138 688h3v5h-3z M138 704h3v5h-3z M138 720h3v5h-3z M138 736h3v5h-3z M138 752h3v5h-3z M138 768h3v5h-3z M148 672h3v5h-3z M148 688h3v5h-3z M148 704h3v5h-3z M148 720h3v5h-3z M148 736h3v5h-3z M148 752h3v5h-3z M148 768h3v5h-3z M158 672h3v5h-3z M158 688h3v5h-3z M158 704h3v5h-3z M158 720h3v5h-3z M158 736h3v5h-3z M158 752h3v5h-3z M158 768h3v5h-3z M134 644h3v5h-3z M144 644h3v5h-3z M140 622h3v5h-3z M176 712h3v5h-3z M176 726h3v5h-3z M176 740h3v5h-3z M176 754h3v5h-3z M176 768h3v5h-3z M188 712h3v5h-3z M188 726h3v5h-3z M188 740h3v5h-3z M188 754h3v5h-3z M188 768h3v5h-3z M200 712h3v5h-3z M200 726h3v5h-3z M200 740h3v5h-3z M200 754h3v5h-3z M200 768h3v5h-3z M212 712h3v5h-3z M212 726h3v5h-3z M212 740h3v5h-3z M212 754h3v5h-3z M212 768h3v5h-3z M224 664h3v5h-3z M224 680h3v5h-3z M224 696h3v5h-3z M224 712h3v5h-3z M224 728h3v5h-3z M224 744h3v5h-3z M224 760h3v5h-3z M224 776h3v5h-3z M234 664h3v5h-3z M234 680h3v5h-3z M234 696h3v5h-3z M234 712h3v5h-3z M234 728h3v5h-3z M234 744h3v5h-3z M234 760h3v5h-3z M234 776h3v5h-3z M244 664h3v5h-3z M244 680h3v5h-3z M244 696h3v5h-3z M244 712h3v5h-3z M244 728h3v5h-3z M244 744h3v5h-3z M244 760h3v5h-3z M244 776h3v5h-3z M230 630h3v5h-3z M240 630h3v5h-3z M268 696h3v5h-3z M268 710h3v5h-3z M268 724h3v5h-3z M268 738h3v5h-3z M268 752h3v5h-3z M268 766h3v5h-3z M268 780h3v5h-3z M280 696h3v5h-3z M280 710h3v5h-3z M280 724h3v5h-3z M280 738h3v5h-3z M280 752h3v5h-3z M280 766h3v5h-3z M280 780h3v5h-3z M292 696h3v5h-3z M292 710h3v5h-3z M292 724h3v5h-3z M292 738h3v5h-3z M292 752h3v5h-3z M292 766h3v5h-3z M292 780h3v5h-3z M316 656h3v5h-3z M316 670h3v5h-3z M316 684h3v5h-3z M316 698h3v5h-3z M316 712h3v5h-3z M316 726h3v5h-3z M316 740h3v5h-3z M316 754h3v5h-3z M316 768h3v5h-3z M324 656h3v5h-3z M324 670h3v5h-3z M324 684h3v5h-3z M324 698h3v5h-3z M324 712h3v5h-3z M324 726h3v5h-3z M324 740h3v5h-3z M324 754h3v5h-3z M324 768h3v5h-3z M332 656h3v5h-3z M332 670h3v5h-3z M332 684h3v5h-3z M332 698h3v5h-3z M332 712h3v5h-3z M332 726h3v5h-3z M332 740h3v5h-3z M332 754h3v5h-3z M332 768h3v5h-3z M346 724h3v5h-3z M346 738h3v5h-3z M346 752h3v5h-3z M346 766h3v5h-3z M346 780h3v5h-3z M354 724h3v5h-3z M354 738h3v5h-3z M354 752h3v5h-3z M354 766h3v5h-3z M354 780h3v5h-3z";
+            }
+
+            // Lit windows at night
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 360; viewbox-height: 800;
+                fill: #FFD60A;
+                visible: root.night;
+                commands: "M6 712h3v5h-3z M26 740h3v5h-3z M34 768h3v5h-3z M6 768h3v5h-3z M48 672h3v5h-3z M68 700h3v5h-3z M58 742h3v5h-3z M48 770h3v5h-3z M90 704h3v5h-3z M110 732h3v5h-3z M100 760h3v5h-3z M90 774h3v5h-3z M128 672h3v5h-3z M148 704h3v5h-3z M158 752h3v5h-3z M138 768h3v5h-3z M134 644h3v5h-3z M140 622h3v5h-3z M176 712h3v5h-3z M200 712h3v5h-3z M188 740h3v5h-3z M212 768h3v5h-3z M176 768h3v5h-3z M224 664h3v5h-3z M244 696h3v5h-3z M234 728h3v5h-3z M224 760h3v5h-3z M240 630h3v5h-3z M268 696h3v5h-3z M292 724h3v5h-3z M280 752h3v5h-3z M268 780h3v5h-3z M292 766h3v5h-3z M316 656h3v5h-3z M332 698h3v5h-3z M324 740h3v5h-3z M316 768h3v5h-3z M332 684h3v5h-3z M346 724h3v5h-3z M354 752h3v5h-3z M346 780h3v5h-3z M354 738h3v5h-3z";
+            }
+
+            // Ground band y 790-800
+            Path {
+                x: 0px; y: 0px; width: 100%; height: 100%;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: 360; viewbox-height: 800;
+                fill: root.c-ground;
+                commands: "M0 790h360v10h-360z";
+            }
+        }
+    }
+}

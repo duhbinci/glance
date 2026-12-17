@@ -64,13 +64,18 @@ fn run_live(options: &Options) -> Result<(), RunError> {
             scale_factor: snapshot::SNAPSHOT_SCALE_FACTOR,
         })
         .map_err(RunError::Platform)?;
-    let (width, height) = if options.portrait {
+    let (width, height) = if let Some((w, h)) = options.size {
+        (w * 2, h * 2)
+    } else if options.portrait {
         (snapshot::PORTRAIT_WIDTH, snapshot::PORTRAIT_HEIGHT)
     } else {
         (snapshot::SNAPSHOT_WIDTH, snapshot::SNAPSHOT_HEIGHT)
     };
     window.set_size(PhysicalSize::new(width, height));
     let _runtime = runtime::attach(&ui, options).map_err(RunError::Runtime)?;
+    if options.page == cli::Page::Settings {
+        ui.set_config_open(true);
+    }
     slint::run_event_loop().map_err(RunError::Platform)?;
     Ok(())
 }

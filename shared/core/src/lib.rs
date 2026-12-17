@@ -4,7 +4,6 @@ pub mod about;
 pub mod calendar;
 pub mod clock;
 pub mod custom;
-pub mod dial;
 pub mod focus;
 pub mod settings;
 pub mod update;

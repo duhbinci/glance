@@ -80,26 +80,30 @@ export component CalendarPage inherits Rectangle {
     private property <color> red: Tokens.red-for(root.phase);
 
     private property <bool> portrait: Tokens.is-portrait(root.width, root.height);
+    // Landscape content is laid out in a 20:9 design box so it keeps its proportions on wider
+    // or squarer windows; portrait scales from the width.
+    private property <length> dh: root.portrait ? root.height : min(root.height, root.width * 0.45);
+    private property <length> dw: root.portrait ? root.width : root.dh * 2.2222;
     // Content scales from the panel height in landscape and from the width in portrait.
-    private property <length> unit: root.portrait ? root.width : root.height;
-    private property <length> gutter: Tokens.gutter(root.width);
+    private property <length> unit: root.portrait ? root.dw : root.dh;
+    private property <length> gutter: Tokens.gutter(root.dw);
     private property <length> content-left: root.inset-left;
     private property <length> content-top: root.inset-top;
     private property <length> hero-x: root.content-left + root.gutter;
     private property <length> hero-y: root.content-top
         + Tokens.cqh(root.unit, root.portrait ? 11.0 : 9.4);
     private property <length> hero-width: root.portrait
-        ? root.width - root.inset-left - root.inset-right - root.gutter * 2
-        : Tokens.cqw(root.width, 27.6);
-    private property <length> badge-width: Tokens.cqw(root.width, root.portrait ? 13.0 : 10.2);
+        ? root.dw - root.inset-left - root.inset-right - root.gutter * 2
+        : Tokens.cqw(root.dw, 27.6);
+    private property <length> badge-width: Tokens.cqw(root.dw, root.portrait ? 13.0 : 10.2);
     private property <length> badge-height: Tokens.cqh(root.unit, 6.4);
     private property <length> agenda-x: root.portrait
         ? root.content-left + root.gutter
-        : root.content-left + root.gutter + Tokens.cqw(root.width, 32.2);
-    private property <length> agenda-w: root.width - root.inset-left - root.inset-right
-        - root.gutter * 2 - (root.portrait ? 0px : Tokens.cqw(root.width, 32.2));
+        : root.content-left + root.gutter + Tokens.cqw(root.dw, 32.2);
+    private property <length> agenda-w: root.dw - root.inset-left - root.inset-right
+        - root.gutter * 2 - (root.portrait ? 0px : Tokens.cqw(root.dw, 32.2));
     private property <length> agenda-top: root.portrait
-        ? root.hero-y + Tokens.cqh(root.unit, 74.0)
+        ? root.hero-y + Tokens.cqh(root.unit, 80.0)
         : root.content-top + Tokens.cqh(root.unit, 10.6);
     private property <length> agenda-label-y: root.portrait
         ? root.agenda-top - Tokens.cqh(root.unit, 6.0)
@@ -141,7 +145,7 @@ export component CalendarPage inherits Rectangle {
     }
 
     Text {
-        x: root.content-left + Tokens.gutter(root.width);
+        x: root.content-left + Tokens.gutter(root.dw);
         y: root.content-top + Tokens.cqh(root.unit, 3.8);
         height: Tokens.cqh(root.unit, 4.4);
         text: "CALENDAR";
@@ -154,10 +158,10 @@ export component CalendarPage inherits Rectangle {
     }
 
     ActionButton {
-        x: root.width - root.inset-right - root.gutter
-            - Tokens.cqw(root.width, root.portrait ? 25.0 : 17.0);
+        x: root.dw - root.inset-right - root.gutter
+            - Tokens.cqw(root.dw, root.portrait ? 25.0 : 17.0);
         y: root.content-top + Tokens.cqh(root.unit, 2.4);
-        width: Tokens.cqw(root.width, root.portrait ? 25.0 : 17.0);
+        width: Tokens.cqw(root.dw, root.portrait ? 25.0 : 17.0);
         label: root.portrait ? "Accounts" : "Accounts / sign in";
         page-height: root.unit;
         ink-color: root.ink;
@@ -200,7 +204,7 @@ export component CalendarPage inherits Rectangle {
         y: root.hero-y + Tokens.cqh(root.unit, 8.2);
         width: root.hero-width;
         height: Tokens.cqh(root.unit, 20.8);
-        spacing: Tokens.cqw(root.width, 1.0);
+        spacing: Tokens.cqw(root.dw, 1.0);
         alignment: start;
 
         Text {
@@ -265,7 +269,7 @@ export component CalendarPage inherits Rectangle {
         y: root.hero-y + Tokens.cqh(root.unit, 62.4);
         width: root.hero-width;
         height: Tokens.cqh(root.unit, 5.0);
-        spacing: Tokens.cqw(root.width, 0.8);
+        spacing: Tokens.cqw(root.dw, 0.8);
         alignment: start;
 
         Rectangle {
@@ -325,7 +329,7 @@ export component CalendarPage inherits Rectangle {
         if root.permission-needed : ActionButton {
             x: 0;
             y: Tokens.cqh(root.unit, 24.0);
-            width: Tokens.cqw(root.width, root.portrait ? 44.0 : 22.0);
+            width: Tokens.cqw(root.dw, root.portrait ? 44.0 : 22.0);
             label: "Allow calendar access";
             primary: true;
             page-height: root.unit;
@@ -337,7 +341,7 @@ export component CalendarPage inherits Rectangle {
     }
 
     if !root.portrait : Rectangle {
-        x: root.content-left + root.gutter + Tokens.cqw(root.width, 29.2);
+        x: root.content-left + root.gutter + Tokens.cqw(root.dw, 29.2);
         y: root.content-top + Tokens.cqh(root.unit, 11.0);
         width: Tokens.cqh(root.unit, 0.28);
         height: Tokens.cqh(root.unit, 64.0);
@@ -461,11 +465,11 @@ export component CalendarPage inherits Rectangle {
     }
 
     Rectangle {
-        x: (root.width - Tokens.homebar-width(root.width)) / 2;
-        y: root.height - root.inset-bottom - Tokens.homebar-bottom(root.height)
-            - Tokens.homebar-height(root.height);
-        width: Tokens.homebar-width(root.width);
-        height: Tokens.homebar-height(root.height);
+        x: (root.dw - Tokens.homebar-width(root.dw)) / 2;
+        y: root.dh - root.inset-bottom - Tokens.homebar-bottom(root.dh)
+            - Tokens.homebar-height(root.dh);
+        width: Tokens.homebar-width(root.dw);
+        height: Tokens.homebar-height(root.dh);
         border-radius: self.height / 2;
         background: Tokens.homebar-for(root.phase);
     }

@@ -2,6 +2,7 @@ package dev.duhbinci.glance
 
 import android.app.NativeActivity
 import android.app.PendingIntent
+import android.app.role.RoleManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -30,6 +31,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Hosts the Slint NativeActivity, keeps it as a home app, and provides the Android app drawer. */
 class GlanceActivity : NativeActivity() {
@@ -73,10 +75,87 @@ class GlanceActivity : NativeActivity() {
         private const val MAX_MANIFEST_BYTES = 256 * 1024
         private const val MAX_APK_BYTES = 256L * 1024L * 1024L
         private var instance: GlanceActivity? = null
+        private const val LOCATION_FRESH_MS = 30L * 60L * 1000L
+        private const val LOCATION_TIMEOUT_MS = 9_000L
+        private const val ROLE_REQUEST_CODE = 0x2000
+
+        /** Bits returned by [takeEvents]; Rust polls them so nothing is lost before the UI is ready. */
+        private const val EVENT_LAUNCHER = 1
+        private const val EVENT_HOME = 2
+        private const val EVENT_BACK = 4
+        private const val EVENT_RESUMED = 8
+        private val events = AtomicInteger(0)
+
+        private fun postEvent(bit: Int) {
+            // Launcher and Home entries replace each other: the latest one wins.
+            val clear = when (bit) {
+                EVENT_LAUNCHER -> EVENT_HOME
+                EVENT_HOME -> EVENT_LAUNCHER
+                else -> 0
+            }
+            events.updateAndGet { (it and clear.inv()) or bit }
+        }
+
+        /** Returns and clears the pending launch, back and resume events. */
+        @JvmStatic
+        fun takeEvents(): Int = events.getAndSet(0)
+
+        /** Records a MAIN launch from the app icon or the Home button; VIEW and history launches are ignored. */
+        private fun recordLaunch(intent: Intent?) {
+            if (intent?.action != Intent.ACTION_MAIN) return
+            if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+            val categories = intent.categories ?: return
+            if (categories.contains(Intent.CATEGORY_HOME)) {
+                postEvent(EVENT_HOME)
+            } else if (categories.contains(Intent.CATEGORY_LAUNCHER)) {
+                postEvent(EVENT_LAUNCHER)
+            }
+        }
+
+        /** True when Glance is the app Android resolves for the Home button. */
+        @JvmStatic
+        fun isDefaultHome(): Boolean {
+            val activity = instance ?: return false
+            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            val resolved = try {
+                activity.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+            } catch (_: Exception) {
+                null
+            }
+            return resolved?.activityInfo?.packageName == activity.packageName
+        }
+
+        /** Sends the task to the background, back to the launcher or the previous app. */
+        @JvmStatic
+        fun leaveApp(): Boolean {
+            val activity = instance ?: return false
+            activity.runOnUiThread { activity.moveTaskToBack(true) }
+            return true
+        }
+
+        /** Asks to become the default home app. Only called from a user tap. */
+        @JvmStatic
+        fun requestDefaultHome(): Boolean {
+            val activity = instance ?: return false
+            if (activity.isFinishing || activity.isDestroyed) return false
+            activity.runOnUiThread { activity.requestDefaultHomeOnUiThread() }
+            return true
+        }
 
         /** Current host activity for Kotlin platform bridges. */
         @JvmStatic
         fun current(): GlanceActivity? = instance
+
+        /** Plays a haptic tick on the UI thread; see [Haptics] for the kinds. */
+        @JvmStatic
+        fun haptic(kind: Int) {
+            instance?.runOnUiThread {
+                val activity = instance ?: return@runOnUiThread
+                if (!activity.isFinishing && !activity.isDestroyed) {
+                    Haptics.perform(activity.window.decorView, kind)
+                }
+            }
+        }
 
         @JvmStatic
         fun openAppDrawer() {
@@ -356,6 +435,7 @@ class GlanceActivity : NativeActivity() {
             return
         }
         instance = this
+        recordLaunch(intent)
         super.onCreate(savedInstanceState)
         GlancePairing.attach(this)
         val filter = IntentFilter(INSTALL_ACTION)
@@ -372,6 +452,7 @@ class GlanceActivity : NativeActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        recordLaunch(intent)
         if (isHomeIntent(intent)) {
             closeDrawer()
         }
@@ -394,6 +475,7 @@ class GlanceActivity : NativeActivity() {
         SystemUi.hide(window)
         registerBatteryReceiver()
         drawer?.refresh()
+        postEvent(EVENT_RESUMED)
     }
 
     override fun onPause() {
@@ -463,6 +545,12 @@ class GlanceActivity : NativeActivity() {
         requestPermissions(missing.toTypedArray(), requestCode)
     }
 
+    /**
+     * Answers [requestId] exactly once. A last-known fix under 30 minutes old is used as is.
+     * Otherwise a fresh fix is requested (network first for speed, then GPS), and when that
+     * fails or times out the newest last-known fix of any age is used. Callers round the
+     * result to one decimal, and no finer permission than before is requested.
+     */
     @Suppress("DEPRECATION")
     private fun requestLocationOnUiThread(requestId: Int) {
         val coarse = checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) ==
@@ -478,86 +566,111 @@ class GlanceActivity : NativeActivity() {
             nativeOnLocationResult(requestId, false, 0.0, 0.0, "Location service unavailable")
             return
         }
-        val providers = mutableListOf<String>()
-        if (fine) providers.add(LocationManager.GPS_PROVIDER)
-        providers.add(LocationManager.NETWORK_PROVIDER)
-        providers.add(LocationManager.PASSIVE_PROVIDER)
-        val enabled = providers.filter { provider ->
-            provider == LocationManager.PASSIVE_PROVIDER || try {
+        // Network first (fast, and enough for 11 km), then GPS when fine access is granted.
+        val liveProviders = mutableListOf(LocationManager.NETWORK_PROVIDER)
+        if (fine) liveProviders.add(LocationManager.GPS_PROVIDER)
+        val enabled = liveProviders.filter { provider ->
+            try {
                 manager.isProviderEnabled(provider)
             } catch (_: Exception) {
                 false
             }
         }
-        var best: Location? = null
-        for (provider in enabled) {
+        var newest: Location? = null
+        for (provider in enabled + LocationManager.PASSIVE_PROVIDER) {
             val location = try {
                 manager.getLastKnownLocation(provider)
-            } catch (_: SecurityException) {
-                null
             } catch (_: Exception) {
                 null
             }
-            if (location != null && (best == null || location.time > best.time)) {
-                best = location
+            if (location != null && (newest == null || location.time > newest.time)) {
+                newest = location
             }
         }
-        if (best != null) {
-            nativeOnLocationResult(requestId, true, best.latitude, best.longitude, "")
+        val age = newest?.let { System.currentTimeMillis() - it.time }
+        if (newest != null && age != null && age in 0..LOCATION_FRESH_MS) {
+            nativeOnLocationResult(requestId, true, newest.latitude, newest.longitude, "")
             return
         }
-        val provider = enabled.firstOrNull {
-            it == LocationManager.GPS_PROVIDER || it == LocationManager.NETWORK_PROVIDER
-        }
-        if (provider == null) {
-            nativeOnLocationResult(requestId, false, 0.0, 0.0, "No location provider enabled")
+        if (enabled.isEmpty()) {
+            if (newest != null) {
+                nativeOnLocationResult(requestId, true, newest.latitude, newest.longitude, "")
+            } else {
+                nativeOnLocationResult(requestId, false, 0.0, 0.0, "No location provider enabled")
+            }
             return
         }
+        val fallback = newest
         activeLocationRequests.add(requestId)
         val mainHandler = Handler(Looper.getMainLooper())
-        mainHandler.postDelayed({
-            finishLocationRequest(requestId, null, "Location timed out")
-        }, 9_000L)
-        val listener = object : LocationListener {
-            override fun onLocationChanged(location: Location) {
-                finishLocationRequest(requestId, location, "")
-            }
-
-            @Suppress("DEPRECATION")
-            override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
-
-            override fun onProviderEnabled(provider: String) = Unit
-
-            override fun onProviderDisabled(provider: String) = Unit
-        }
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                manager.getCurrentLocation(provider, null, mainExecutor) { location ->
-                    if (location != null) {
-                        finishLocationRequest(requestId, location, "")
-                    } else {
-                        finishLocationRequest(requestId, null, "No location fix available")
-                    }
+        val listeners = mutableListOf<LocationListener>()
+        val cancels = mutableListOf<android.os.CancellationSignal>()
+        var index = 0
+        var timeout: Runnable? = null
+        fun finish(location: Location?, error: String) {
+            if (!activeLocationRequests.remove(requestId)) return
+            timeout?.let { mainHandler.removeCallbacks(it) }
+            for (listener in listeners) {
+                try {
+                    manager.removeUpdates(listener)
+                } catch (_: Exception) {
                 }
-            } else {
-                manager.requestSingleUpdate(provider, listener, Looper.getMainLooper())
             }
-        } catch (_: SecurityException) {
-            finishLocationRequest(requestId, null, "Location permission denied")
-        } catch (error: Exception) {
-            finishLocationRequest(requestId, null, error.message ?: "Location unavailable")
+            for (signal in cancels) {
+                try {
+                    signal.cancel()
+                } catch (_: Exception) {
+                }
+            }
+            val result = location ?: fallback
+            if (result != null) {
+                nativeOnLocationResult(requestId, true, result.latitude, result.longitude, "")
+            } else {
+                nativeOnLocationResult(requestId, false, 0.0, 0.0, error)
+            }
         }
-    }
+        val whole = Runnable { finish(null, "Location timed out") }
+        timeout = whole
+        mainHandler.postDelayed(whole, LOCATION_TIMEOUT_MS)
 
-    private fun finishLocationRequest(requestId: Int, location: Location?, error: String) {
-        if (!activeLocationRequests.remove(requestId)) return
-        nativeOnLocationResult(
-            requestId,
-            location != null,
-            location?.latitude ?: 0.0,
-            location?.longitude ?: 0.0,
-            error,
-        )
+        // Tries the providers one after another; the shared timeout bounds the whole chain.
+        fun tryNext(lastError: String) {
+            if (!activeLocationRequests.contains(requestId)) return
+            if (index >= enabled.size) {
+                finish(null, lastError)
+                return
+            }
+            val provider = enabled[index++]
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val signal = android.os.CancellationSignal()
+                    cancels.add(signal)
+                    manager.getCurrentLocation(provider, signal, mainExecutor) { location ->
+                        if (location != null) finish(location, "") else tryNext("No location fix available")
+                    }
+                } else {
+                    val listener = object : LocationListener {
+                        override fun onLocationChanged(location: Location) {
+                            finish(location, "")
+                        }
+
+                        @Suppress("DEPRECATION")
+                        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
+
+                        override fun onProviderEnabled(provider: String) = Unit
+
+                        override fun onProviderDisabled(provider: String) = Unit
+                    }
+                    listeners.add(listener)
+                    manager.requestSingleUpdate(provider, listener, Looper.getMainLooper())
+                }
+            } catch (_: SecurityException) {
+                finish(null, "Location permission denied")
+            } catch (error: Exception) {
+                tryNext(error.message ?: "Location unavailable")
+            }
+        }
+        tryNext("No location fix available")
     }
 
     override fun onRequestPermissionsResult(
@@ -581,8 +694,8 @@ class GlanceActivity : NativeActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.keyCode == KeyEvent.KEYCODE_BACK) {
-            if (event.action == KeyEvent.ACTION_UP && drawer?.isShowing == true) {
-                closeDrawer()
+            if (event.action == KeyEvent.ACTION_UP) {
+                handleBack()
             }
             return true
         }
@@ -591,10 +704,49 @@ class GlanceActivity : NativeActivity() {
 
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onBackPressed() {
-        // A home app stays on Home when Back is pressed; dismiss the drawer if it is open.
+        handleBack()
+    }
+
+    /** Dismisses the drawer, otherwise lets Rust close overlays or leave the configuration screen. */
+    private fun handleBack() {
         if (drawer?.isShowing == true) {
             closeDrawer()
+        } else {
+            postEvent(EVENT_BACK)
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun requestDefaultHomeOnUiThread() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                val roles = getSystemService(RoleManager::class.java)
+                if (roles != null && roles.isRoleAvailable(RoleManager.ROLE_HOME)) {
+                    if (!roles.isRoleHeld(RoleManager.ROLE_HOME)) {
+                        startActivityForResult(
+                            roles.createRequestRoleIntent(RoleManager.ROLE_HOME),
+                            ROLE_REQUEST_CODE,
+                        )
+                    }
+                    return
+                }
+            } catch (_: Exception) {
+                // Fall through to the system settings screen.
+            }
+        }
+        for (action in listOf(Settings.ACTION_HOME_SETTINGS, Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) {
+            try {
+                startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                return
+            } catch (_: Exception) {
+                // Try the next screen.
+            }
+        }
+        Toast.makeText(
+            this,
+            "Open Android Settings, Apps, Default apps, Home app and choose Glance",
+            Toast.LENGTH_LONG,
+        ).show()
     }
 
     private fun isHomeIntent(intent: Intent?): Boolean {
