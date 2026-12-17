@@ -29,9 +29,20 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: armeabi-v7a
+            target: armv7-linux-androideabi
+          - abi: arm64-v8a
+            target: aarch64-linux-android
+    env:
+      ABI: ${{ matrix.abi }}
+      TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,7 +50,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android,armv7-linux-androideabi
+          targets: ${{ matrix.target }}
 
       - uses: actions/setup-java@v4
         with:
@@ -71,6 +82,16 @@ jobs:
           curl -fsSL -o /tmp/kotlin-compiler.zip https://github.com/JetBrains/kotlin/releases/download/v2.5.0/kotlin-compiler-2.5.0.zip
           unzip -q /tmp/kotlin-compiler.zip -d "$HOME/glance-tools"
           echo "KOTLIN_HOME=$HOME/glance-tools/kotlinc" >> "$GITHUB_ENV"
+
+      # Before the signing step: CARGO_* variables are part of the cache key, and the
+      # keystore differs between branches and tags. Only main saves, because caches
+      # saved by tags are not visible to other refs.
+      - name: Cache compiled dependencies and cargo-apk2
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.abi }}
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install cargo-apk2
         run: cargo install cargo-apk2 --locked
@@ -129,96 +150,110 @@ jobs:
           echo "SKIA_SOURCE_DIR=$HOME/skia-src" >> "$GITHUB_ENV"
           echo "FORCE_SKIA_BUILD=1" >> "$GITHUB_ENV"
 
-      - name: Build armeabi-v7a release APK
+      - name: Build release APK
         working-directory: android
         run: |
           set -euo pipefail
-          cargo apk2 build --release --target armv7-linux-androideabi --lib
-          cp "$GITHUB_WORKSPACE/target/release/apk/glance.apk" "$RUNNER_TEMP/glance-armeabi-v7a.apk"
+          cargo apk2 build --release --target "$TARGET" --lib
+          cp "$GITHUB_WORKSPACE/target/release/apk/glance.apk" "$RUNNER_TEMP/glance-$ABI.apk"
 
-      - name: Build arm64-v8a release APK
-        working-directory: android
-        run: |
-          set -euo pipefail
-          cargo apk2 build --release --target aarch64-linux-android --lib
-          cp "$GITHUB_WORKSPACE/target/release/apk/glance.apk" "$RUNNER_TEMP/glance-arm64-v8a.apk"
-
-      - name: Check APKs
+      - name: Check APK
         run: |
           set -euo pipefail
           AAPT2="$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt2"
           APKSIGNER="$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner"
-          for spec in "armeabi-v7a:glance-armeabi-v7a.apk" "arm64-v8a:glance-arm64-v8a.apk"; do
-            abi="${spec%%:*}"
-            apk="$RUNNER_TEMP/${spec#*:}"
-            ls -lh "$apk"
-            badging="$RUNNER_TEMP/badging-$abi.txt"
-            "$AAPT2" dump badging "$apk" > "$badging"
-            grep -Fq "package: name='dev.duhbinci.glance'" "$badging"
-            grep -Eq "^(minSdkVersion|sdkVersion):'24'" "$badging"
-            grep -Fq "targetSdkVersion:'36'" "$badging"
-            grep -Fq "native-code: '$abi'" "$badging"
-            for permission in \
-              android.permission.INTERNET \
-              android.permission.REQUEST_INSTALL_PACKAGES \
-              android.permission.ACCESS_NETWORK_STATE \
-              android.permission.ACCESS_COARSE_LOCATION \
-              android.permission.ACCESS_FINE_LOCATION \
-              android.permission.READ_CALENDAR \
-              android.permission.CAMERA \
-              android.permission.POST_NOTIFICATIONS \
-              android.permission.READ_EXTERNAL_STORAGE; do
-              grep -Fq "uses-permission: name='$permission'" "$badging"
-            done
-            abis="$(unzip -Z1 "$apk" | sed -n 's#^lib/\([^/]*\)/.*#\1#p' | sort -u | tr '\n' ' ')"
-            if [[ "$abis" != "$abi " ]]; then
-              echo "unexpected ABIs in $apk: $abis" >&2
-              exit 1
-            fi
-            manifest="$RUNNER_TEMP/manifest-$abi.txt"
-            "$AAPT2" dump xmltree --file AndroidManifest.xml "$apk" > "$manifest"
-            if grep -Ei 'screenOrientation.*(landscape|portrait|sensor)' "$manifest"; then
-              echo "forced orientation found in $apk" >&2
-              exit 1
-            fi
-            grep -Fq 'android.hardware.camera' "$manifest"
-            grep -Fq 'android.hardware.camera.autofocus' "$manifest"
-            grep -Fq 'usesCleartextTraffic' "$manifest"
-            "$APKSIGNER" verify --verbose "$apk"
-            sha256sum "$apk"
+          apk="$RUNNER_TEMP/glance-$ABI.apk"
+          ls -lh "$apk"
+          badging="$RUNNER_TEMP/badging-$ABI.txt"
+          "$AAPT2" dump badging "$apk" > "$badging"
+          grep -Fq "package: name='dev.duhbinci.glance'" "$badging"
+          grep -Eq "^(minSdkVersion|sdkVersion):'24'" "$badging"
+          grep -Fq "targetSdkVersion:'36'" "$badging"
+          grep -Fq "native-code: '$ABI'" "$badging"
+          for permission in \
+            android.permission.INTERNET \
+            android.permission.REQUEST_INSTALL_PACKAGES \
+            android.permission.ACCESS_NETWORK_STATE \
+            android.permission.ACCESS_COARSE_LOCATION \
+            android.permission.ACCESS_FINE_LOCATION \
+            android.permission.READ_CALENDAR \
+            android.permission.CAMERA \
+            android.permission.POST_NOTIFICATIONS \
+            android.permission.READ_EXTERNAL_STORAGE; do
+            grep -Fq "uses-permission: name='$permission'" "$badging"
           done
+          abis="$(unzip -Z1 "$apk" | sed -n 's#^lib/\([^/]*\)/.*#\1#p' | sort -u | tr '\n' ' ')"
+          if [[ "$abis" != "$ABI " ]]; then
+            echo "unexpected ABIs in $apk: $abis" >&2
+            exit 1
+          fi
+          manifest="$RUNNER_TEMP/manifest-$ABI.txt"
+          "$AAPT2" dump xmltree --file AndroidManifest.xml "$apk" > "$manifest"
+          if grep -Ei 'screenOrientation.*(landscape|portrait|sensor)' "$manifest"; then
+            echo "forced orientation found in $apk" >&2
+            exit 1
+          fi
+          grep -Fq 'android.hardware.camera' "$manifest"
+          grep -Fq 'android.hardware.camera.autofocus' "$manifest"
+          grep -Fq 'usesCleartextTraffic' "$manifest"
+          "$APKSIGNER" verify --verbose "$apk"
+          sha256sum "$apk"
 
-      - name: Verify release APKs and generate update manifest
+      - name: Verify release APK
         run: |
           set -euo pipefail
-          AAPT2="$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt2"
-          APKSIGNER="$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner"
+          VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
+          python3 scripts/verify_android_apk.py \
+            --apk "$RUNNER_TEMP/glance-$ABI.apk" \
+            --aapt2 "$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt2" \
+            --apksigner "$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner" \
+            --abi "$ABI" --version "$VERSION" --min-sdk 24 --target-sdk 36 \
+            --permission android.permission.INTERNET \
+            --permission android.permission.REQUEST_INSTALL_PACKAGES \
+            --permission android.permission.ACCESS_NETWORK_STATE \
+            --permission android.permission.ACCESS_COARSE_LOCATION \
+            --permission android.permission.READ_CALENDAR \
+            --permission android.permission.CAMERA \
+            --permission android.permission.POST_NOTIFICATIONS > "$RUNNER_TEMP/apk-$ABI.json"
+          cat "$RUNNER_TEMP/apk-$ABI.json"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: glance-apk-${{ matrix.abi }}
+          path: |
+            ${{ runner.temp }}/glance-${{ matrix.abi }}.apk
+            ${{ runner.temp }}/apk-${{ matrix.abi }}.json
+          if-no-files-found: error
+          retention-days: 7
+
+  package:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: glance-apk-*
+          merge-multiple: true
+          path: ${{ runner.temp }}
+
+      - name: Check signers and generate update manifest
+        run: |
+          set -euo pipefail
           VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
           if [[ "$GITHUB_REF" == refs/tags/v* && "${GITHUB_REF_NAME#v}" != "$VERSION" ]]; then
             echo "Tag ${GITHUB_REF_NAME} does not match workspace version ${VERSION}" >&2
             exit 1
           fi
-          REQUIRED_PERMISSIONS=(
-            --permission android.permission.INTERNET
-            --permission android.permission.REQUEST_INSTALL_PACKAGES
-            --permission android.permission.ACCESS_NETWORK_STATE
-            --permission android.permission.ACCESS_COARSE_LOCATION
-            --permission android.permission.READ_CALENDAR
-            --permission android.permission.CAMERA
-            --permission android.permission.POST_NOTIFICATIONS
-          )
-          for spec in "armeabi-v7a:glance-armeabi-v7a.apk" "arm64-v8a:glance-arm64-v8a.apk"; do
-            abi="${spec%%:*}"
-            apk="$RUNNER_TEMP/${spec#*:}"
-            python3 scripts/verify_android_apk.py \
-              --apk "$apk" --aapt2 "$AAPT2" --apksigner "$APKSIGNER" \
-              --abi "$abi" --version "$VERSION" --min-sdk 24 --target-sdk 36 \
-              "${REQUIRED_PERMISSIONS[@]}" > "$RUNNER_TEMP/apk-$abi.json"
-            cat "$RUNNER_TEMP/apk-$abi.json"
-          done
           SIGNER_ARM32="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["signer_sha256"])' "$RUNNER_TEMP/apk-armeabi-v7a.json")"
           SIGNER_ARM64="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["signer_sha256"])' "$RUNNER_TEMP/apk-arm64-v8a.json")"
-          if [[ "$SIGNER_ARM32" != "$SIGNER_ARM64" ]]; then
+          # Outside tags each build job signs with its own throwaway key.
+          if [[ "$GITHUB_REF" == refs/tags/v* && "$SIGNER_ARM32" != "$SIGNER_ARM64" ]]; then
             echo "ABI APKs are signed with different certificates" >&2
             exit 1
           fi
@@ -275,7 +310,7 @@ jobs:
           retention-days: 7
 
   release:
-    needs: build
+    needs: package
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 15
