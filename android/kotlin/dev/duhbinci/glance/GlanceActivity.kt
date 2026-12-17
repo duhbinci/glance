@@ -429,6 +429,7 @@ class GlanceActivity : NativeActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
         if (CrashGuard.shouldEnterSafeMode(this)) {
             startActivity(Intent(this, SafeActivity::class.java))
             finish()
@@ -436,7 +437,6 @@ class GlanceActivity : NativeActivity() {
         }
         instance = this
         recordLaunch(intent)
-        super.onCreate(savedInstanceState)
         GlancePairing.attach(this)
         val filter = IntentFilter(INSTALL_ACTION)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

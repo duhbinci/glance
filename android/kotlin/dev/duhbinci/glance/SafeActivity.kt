@@ -18,8 +18,8 @@ class SafeActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        SystemUi.configure(window)
         setContentView(buildContent())
+        SystemUi.configure(window)
     }
 
     override fun onResume() {
