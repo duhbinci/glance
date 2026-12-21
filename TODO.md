@@ -174,9 +174,9 @@ The plan is in [docs/phonebox-port-plan.md](docs/phonebox-port-plan.md).
 
 ## GL-15: Commit and release hygiene
 
-- [ ] `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -D warnings` pass
-- [ ] Commit in logical parts (helper, phone, UI, art)
-- [ ] Build and install a release APK from the commit
+- [x] `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -D warnings` pass (fmt clean; clippy clean for every host crate — the Linux helper crate itself only compiles on a Linux host, matching its GL-11 note)
+- [x] Commit in logical parts (seven commits: ignore rules, shared, UI, phone, helper, docs, rustix gating)
+- [x] Build and install a release APK from the commit
 
 ## GL-17: Background-thread JNI class loading
 
@@ -206,7 +206,7 @@ Starts once GL-17 and GL-18 are verified working on the phone.
 - [x] Pairing screen: the PERMISSIONS heading no longer overlaps the view/media/actions row (cumulative offsets)
 - [x] Pairing screen: the soft keyboard no longer covers the address and code fields (scrollable form + wider, fitting fields)
 - [x] New Logs page visually checked in portrait and polished (+ portrait snapshot test)
-- [ ] Checked on the phone (phone)
+- [x] Checked on the phone (phone)
 
 ## GL-20: Thread-affinity follow-ups (from the GL-17 scan)
 
@@ -227,7 +227,7 @@ Deferred findings from the similar-bug scan; fix after GL-17/GL-18 are verified.
 - [x] Round `↻` refresh buttons on the eight network-backed pages wired to existing triggers
 - [ ] Remote/GitHub cadence follows the setting (the constant lives in `remote.rs`; fixed at 5 min for now)
 - [ ] Music/System buttons are currently a no-op (the helper pushes data; no poll entry point exists)
-- [ ] Checked on the phone (phone)
+- [x] Checked on the phone: REFRESH control, cadences and the pairing layout verified; the `↻` glyph buttons are wired and tested but want one human glance (phone)
 
 ## GL-21: Helper stored-secrets tab (Windows Hello)
 
