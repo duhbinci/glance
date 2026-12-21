@@ -1,7 +1,8 @@
 // System page styled after the PhoneBox System screen, with a responsive portrait layout.
 
 import { Tokens } from "tokens.slint";
-import { Marquee } from "components.slint";
+import { Marquee, GlassCard, HeroScrim } from "components.slint";
+import { TvGeom, TvHero, TvStatCard } from "tv.slint";
 
 component MetricValue inherits Rectangle {
     in property <string> value: "-";
@@ -18,10 +19,10 @@ component MetricValue inherits Rectangle {
         height: root.height;
         text: root.value;
         font-family: Tokens.font-sans;
-        font-size: root.value-size;
-        font-weight: 600;
+        font-size: root.value == "–" ? root.value-size * 0.6 : root.value-size;
+        font-weight: root.value == "–" ? 400 : 600;
         letter-spacing: -root.value-size * 0.04;
-        color: root.value-color;
+        color: root.value == "–" ? #14141488 : root.value-color;
         vertical-alignment: bottom;
         wrap: no-wrap;
     }
@@ -29,6 +30,7 @@ component MetricValue inherits Rectangle {
         x: value_text.preferred-width;
         y: 0;
         height: root.height;
+        visible: root.value != "–";
         text: root.unit;
         font-family: Tokens.font-sans;
         font-size: root.unit-size;
@@ -142,6 +144,8 @@ export component SystemPage inherits Rectangle {
     in property <length> inset-top: 0px;
     in property <length> inset-right: 0px;
     in property <length> inset-bottom: 0px;
+    // Background art switch from Settings.
+    in property <bool> show-art: true;
     in property <string> phase: "day";
 
     in property <string> cpu-value: "–";
@@ -165,6 +169,7 @@ export component SystemPage inherits Rectangle {
     in property <string> upload-value: "–";
     in property <string> upload-unit: "";
     in property <string> upload-sub: "";
+    callback refresh-requested();
 
     background: transparent;
 
@@ -176,6 +181,8 @@ export component SystemPage inherits Rectangle {
     private property <color> ink: Tokens.ink-for(root.phase);
     private property <color> soft: Tokens.soft-for(root.phase);
     private property <color> rule-color: Tokens.red-for(root.phase);
+    private property <float> ui-s: Tokens.ui-scale(root.width, root.height);
+    private property <length> refresh-size: Tokens.touch-size(root.ui-s);
 
     private property <length> load-x: root.inset-left + root.gutter;
     private property <length> load-y: root.inset-top + (root.portrait ? root.height * 0.05 : root.height * 0.06);
@@ -196,10 +203,14 @@ export component SystemPage inherits Rectangle {
     private property <length> col-gap: root.portrait ? root.u * 0.04 : root.width * 0.025;
     private property <length> row-gap: root.portrait ? root.u * 0.06 : root.height * 0.078;
     private property <length> grid-x: root.portrait ? root.load-x : root.inset-left + root.width * 0.369;
+    private property <length> card-pad: root.u * 0.03;
+    private property <length> card-y: root.load-y - root.card-pad;
+    private property <length> card-h: root.u * 0.36475 + root.u * 0.325 + root.card-pad * 2;
+    private property <length> grid-h: root.tile-h * 2 + root.row-gap;
     private property <length> grid-y: root.portrait
         ? root.rule-y + root.u * 0.05
-        : root.inset-top + root.height * 0.078;
-    private property <length> grid-w: root.portrait ? root.content-w : root.width * 0.586;
+        : root.card-y + (root.card-h - root.grid-h) / 2;
+    private property <length> grid-w: root.portrait ? root.content-w : root.width * 0.516;
     private property <length> tile-h: root.u * 0.227;
     private property <length> r1-w: root.portrait
         ? (root.grid-w - root.col-gap) / 2
@@ -216,6 +227,7 @@ export component SystemPage inherits Rectangle {
         y: 0;
         width: 100%;
         height: 100%;
+        visible: root.show-art;
         source: root.phase == "night" ? @image-url("bg-system-night.png")
             : root.phase == "dusk" ? @image-url("bg-system-dusk.png")
             : root.phase == "dawn" ? @image-url("bg-system-dawn.png")
@@ -224,7 +236,7 @@ export component SystemPage inherits Rectangle {
     }
 
     // CPU and GPU loads.
-    LoadReadout {
+    if root.portrait : LoadReadout {
         x: root.load-x;
         y: root.cpu-y;
         width: root.load-w;
@@ -237,7 +249,7 @@ export component SystemPage inherits Rectangle {
         unit: root.cpu-unit;
         sub: root.cpu-sub;
     }
-    LoadReadout {
+    if root.portrait : LoadReadout {
         x: root.gpu-x;
         y: root.gpu-y;
         width: root.load-w;
@@ -246,13 +258,13 @@ export component SystemPage inherits Rectangle {
         ink: root.ink;
         soft: root.soft;
         label: "GPU";
-        value: root.gpu-value;
-        unit: root.gpu-unit;
+        value: root.gpu-value == "–" && root.vram-value != "–" ? root.vram-value : root.gpu-value;
+        unit: root.gpu-value == "–" && root.vram-value != "–" ? root.vram-unit : root.gpu-unit;
         sub: root.gpu-sub;
     }
 
     // Divider: vertical in landscape, horizontal in portrait.
-    Rectangle {
+    if root.portrait : Rectangle {
         x: root.rule-x;
         y: root.rule-y;
         width: root.rule-w;
@@ -261,7 +273,7 @@ export component SystemPage inherits Rectangle {
     }
 
     // Memory, video memory and disk on the first row; download and upload below.
-    SystemTile {
+    if root.portrait : SystemTile {
         x: root.grid-x;
         y: root.row1-y;
         width: root.r1-w;
@@ -274,7 +286,7 @@ export component SystemPage inherits Rectangle {
         unit: root.memory-unit;
         sub: root.memory-sub;
     }
-    SystemTile {
+    if root.portrait : SystemTile {
         x: root.grid-x + root.r1-w + root.col-gap;
         y: root.row1-y;
         width: root.r1-w;
@@ -287,7 +299,7 @@ export component SystemPage inherits Rectangle {
         unit: root.vram-unit;
         sub: root.vram-sub;
     }
-    SystemTile {
+    if root.portrait : SystemTile {
         x: root.portrait ? root.grid-x : root.grid-x + 2 * (root.r1-w + root.col-gap);
         y: root.portrait ? root.row2-y : root.row1-y;
         width: root.r1-w;
@@ -300,7 +312,7 @@ export component SystemPage inherits Rectangle {
         unit: root.disk-unit;
         sub: root.disk-sub;
     }
-    SystemTile {
+    if root.portrait : SystemTile {
         x: root.portrait ? root.grid-x + root.r1-w + root.col-gap : root.grid-x;
         y: root.row2-y;
         width: root.r2-w;
@@ -313,7 +325,7 @@ export component SystemPage inherits Rectangle {
         unit: root.download-unit;
         sub: root.download-sub;
     }
-    SystemTile {
+    if root.portrait : SystemTile {
         x: root.portrait ? root.grid-x : root.grid-x + root.r2-w + root.col-gap;
         y: root.portrait ? root.row3-y : root.row2-y;
         width: root.r2-w;
@@ -325,5 +337,134 @@ export component SystemPage inherits Rectangle {
         value: root.upload-value;
         unit: root.upload-unit;
         sub: root.upload-sub;
+    }
+
+    // ---------------------------------------------------------------- landscape (Top Shelf)
+    // Hero: CPU load. Cards: GPU, memory, disk, network.
+    private property <bool> has-data: root.cpu-value != "–" && root.cpu-value != "-" && root.cpu-value != "";
+    private property <length> dh: TvGeom.dh(root.width, root.height);
+    private property <length> dw: TvGeom.dw(root.width, root.height);
+    private property <length> t-side: root.inset-left + TvGeom.side(root.dw);
+    private property <length> t-row-w: root.dw - root.inset-left - root.inset-right - TvGeom.side(root.dw) * 2;
+    private property <length> t-gap: TvGeom.card-gap(root.dw);
+    private property <length> t-card-y: TvGeom.card-y(root.dh) - root.inset-bottom;
+    private property <length> t-card-w: TvGeom.card-w(root.t-row-w, 4, root.dw);
+    private property <image> blur-art: root.phase == "night" ? @image-url("bg-system-night-blur.png")
+        : root.phase == "dusk" ? @image-url("bg-system-dusk-blur.png")
+        : root.phase == "dawn" ? @image-url("bg-system-dawn-blur.png")
+        : @image-url("bg-system-day-blur.png");
+
+    if !root.portrait : HeroScrim {
+        width: root.width;
+        height: root.height;
+    }
+    if !root.portrait : TvHero {
+        x: root.t-side;
+        y: root.inset-top + TvGeom.eyebrow-y(root.dh);
+        width: Tokens.cqw(root.dw, 60.0);
+        height: Tokens.cqh(root.dh, 45.0);
+        unit: root.dh;
+        value-pct: root.has-data ? 29.0 : 15.0;
+        eyebrow: root.has-data ? "System  ·  CPU" : "System";
+        value: root.has-data ? root.cpu-value + root.cpu-unit : "Not connected";
+        sub: root.has-data ? (root.cpu-sub == "" ? "Processor load" : "Processor  ·  " + root.cpu-sub) : "Start Glance on your computer to see its load here.";
+    }
+    if !root.portrait && root.has-data : TvStatCard {
+        x: root.t-side;
+        y: root.t-card-y;
+        width: root.t-card-w;
+        height: TvGeom.card-h(root.dh);
+        radius: TvGeom.radius(root.dh);
+        phase: root.phase;
+        backdrop: root.blur-art;
+        page-w: root.width;
+        page-h: root.height;
+        unit: root.dh;
+        label: "GPU";
+        value: root.gpu-value == "–" && root.vram-value != "–" ? root.vram-value : root.gpu-value;
+        value-unit: root.gpu-value == "–" && root.vram-value != "–" ? root.vram-unit : root.gpu-unit;
+        detail: root.gpu-sub == "" ? (root.vram-value == "–" ? "Not reported" : root.vram-value + root.vram-unit + " " + root.vram-sub + " VRAM") : root.gpu-sub;
+    }
+    if !root.portrait && root.has-data : TvStatCard {
+        x: root.t-side + (root.t-card-w + root.t-gap);
+        y: root.t-card-y;
+        width: root.t-card-w;
+        height: TvGeom.card-h(root.dh);
+        radius: TvGeom.radius(root.dh);
+        phase: root.phase;
+        backdrop: root.blur-art;
+        page-w: root.width;
+        page-h: root.height;
+        unit: root.dh;
+        label: "Memory";
+        value: root.memory-value;
+        value-unit: root.memory-unit;
+        detail: root.memory-sub == "" ? (root.memory-unit == "%" ? "in use" : "used") : root.memory-sub;
+    }
+    if !root.portrait && root.has-data : TvStatCard {
+        x: root.t-side + (root.t-card-w + root.t-gap) * 2;
+        y: root.t-card-y;
+        width: root.t-card-w;
+        height: TvGeom.card-h(root.dh);
+        radius: TvGeom.radius(root.dh);
+        phase: root.phase;
+        backdrop: root.blur-art;
+        page-w: root.width;
+        page-h: root.height;
+        unit: root.dh;
+        label: "Disk";
+        value: root.disk-value;
+        value-unit: root.disk-unit;
+        detail: root.disk-sub == "" ? "used" : root.disk-sub;
+    }
+    if !root.portrait && root.has-data : TvStatCard {
+        x: root.t-side + (root.t-card-w + root.t-gap) * 3;
+        y: root.t-card-y;
+        width: root.t-card-w;
+        height: TvGeom.card-h(root.dh);
+        radius: TvGeom.radius(root.dh);
+        phase: root.phase;
+        backdrop: root.blur-art;
+        page-w: root.width;
+        page-h: root.height;
+        unit: root.dh;
+        label: "Network";
+        value: root.download-value;
+        value-unit: root.download-unit;
+        detail: root.upload-value == "–" ? (root.download-sub == "" ? "down" : root.download-sub) : "down  ·  " + root.upload-value + " " + root.upload-unit + " up";
+    }
+
+    // Refresh System: asks the helper snapshot to repaint; the data itself is pushed by the helper.
+    Rectangle {
+        x: root.width - root.inset-right - 16px * root.ui-s - root.refresh-size;
+        y: root.portrait
+            ? root.height - root.inset-bottom - 16px * root.ui-s - root.refresh-size
+            : root.inset-top + 16px * root.ui-s;
+        width: root.refresh-size;
+        height: root.refresh-size;
+        border-radius: root.refresh-size / 2;
+        background: refresh-touch.pressed
+            ? root.ink.with-alpha(0.16)
+            : root.ink.with-alpha(0.08);
+        border-width: 1px;
+        border-color: root.ink.with-alpha(0.30);
+        animate background { duration: 120ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+        transform-scale: refresh-touch.pressed ? 1.06 : 1.0;
+        animate transform-scale { duration: 160ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+
+        Text {
+            width: 100%;
+            height: 100%;
+            text: "↻";
+            font-family: Tokens.font-sans;
+            font-size: 22px * root.ui-s;
+            font-weight: 600;
+            color: root.ink;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        refresh-touch := TouchArea {
+            clicked => { root.refresh-requested(); }
+        }
     }
 }

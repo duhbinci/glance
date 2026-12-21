@@ -1,7 +1,8 @@
 // Music page styled after the PhoneBox Music screen, with a responsive portrait layout.
 
 import { Tokens } from "tokens.slint";
-import { Marquee } from "components.slint";
+import { Marquee, GlassCard, HeroScrim } from "components.slint";
+import { TvGeom } from "tv.slint";
 
 component TransportIcon inherits Rectangle {
     in property <string> kind: "play";
@@ -82,8 +83,9 @@ component RoundButton inherits Rectangle {
 
     border-radius: self.width / 2;
     background: root.fill-color;
-    opacity: !root.enabled ? 0.35 : (ta.pressed ? 0.68 : 1.0);
-    animate opacity { duration: 160ms; }
+    opacity: !root.enabled ? 0.35 : 1.0;
+    transform-scale: ta.pressed && root.enabled ? 1.1 : 1.0;
+    animate opacity, transform-scale { duration: 180ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
 
     TransportIcon {
         x: (root.width - self.width) / 2;
@@ -110,8 +112,8 @@ component VolumeButton inherits Rectangle {
 
     border-radius: root.height * 0.18;
     background: root.fill-color;
-    opacity: ta.pressed ? 0.68 : 1.0;
-    animate opacity { duration: 160ms; }
+    transform-scale: ta.pressed ? 1.1 : 1.0;
+    animate transform-scale { duration: 180ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
 
     Text {
         x: 0;
@@ -133,6 +135,8 @@ export component MusicPage inherits Rectangle {
     in property <length> inset-top: 0px;
     in property <length> inset-right: 0px;
     in property <length> inset-bottom: 0px;
+    // Background art switch from Settings.
+    in property <bool> show-art: true;
     in property <string> music-source: "NOW PLAYING";
     in property <string> music-title: "Nothing playing";
     in property <string> music-artist: "";
@@ -143,12 +147,17 @@ export component MusicPage inherits Rectangle {
     in property <bool> music-playing: false;
     in property <bool> music-has-track: false;
     in property <float> music-volume: 0;
+    in property <bool> music-has-volume: false;
+    in property <image> music-cover;
+    in property <bool> music-has-cover: false;
+    in property <string> phase: "night";
 
     callback music-prev();
     callback music-play();
     callback music-next();
     callback music-volume-down();
     callback music-volume-up();
+    callback refresh-requested();
 
     background: #15161a;
 
@@ -161,6 +170,8 @@ export component MusicPage inherits Rectangle {
     private property <color> music-soft: #f3f3f3b8;
     private property <color> music-tile: #2a2c35;
     private property <color> music-track: #3a3c46;
+    private property <float> ui-s: Tokens.ui-scale(root.width, root.height);
+    private property <length> refresh-size: Tokens.touch-size(root.ui-s);
 
     private property <length> label-size: root.u * 0.032;
     private property <length> title-size: root.u * 0.100;
@@ -226,20 +237,31 @@ export component MusicPage inherits Rectangle {
         y: 0;
         width: 100%;
         height: 100%;
-        source: @image-url("bg-music.png");
-        image-fit: fill;
+        visible: root.show-art;
+        source: root.phase == "night" ? @image-url("bg-music-night.png")
+            : root.phase == "dusk" ? @image-url("bg-music-dusk.png")
+            : root.phase == "dawn" ? @image-url("bg-music-dawn.png")
+            : @image-url("bg-music-day.png");
+        image-fit: cover;
     }
 
     // Cover placeholder, shown when no helper or track has artwork.
-    Rectangle {
+    if root.portrait : Rectangle {
         x: root.cover-x;
         y: root.cover-y;
         width: root.cover-size;
         height: root.cover-size;
         border-radius: root.u * 0.024;
         background: root.music-tile;
+        clip: true;
 
-        Path {
+        if root.music-has-cover : Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.music-cover;
+            image-fit: cover;
+        }
+        if !root.music-has-cover : Path {
             x: (root.cover-size - self.width) / 2;
             y: (root.cover-size - self.height) / 2;
             width: root.cover-size * 0.43;
@@ -258,7 +280,7 @@ export component MusicPage inherits Rectangle {
     }
 
     // Source label.
-    Text {
+    if root.portrait : Text {
         x: root.info-x;
         y: root.info-y;
         width: root.info-w;
@@ -275,7 +297,7 @@ export component MusicPage inherits Rectangle {
     }
 
     // Title, artist and album.
-    Marquee {
+    if root.portrait : Marquee {
         x: root.info-x;
         y: root.title-y;
         width: root.info-w;
@@ -285,7 +307,7 @@ export component MusicPage inherits Rectangle {
         font-weight: 600;
         text-color: root.music-ink;
     }
-    Marquee {
+    if root.portrait : Marquee {
         x: root.info-x;
         y: root.artist-y;
         width: root.info-w;
@@ -295,7 +317,7 @@ export component MusicPage inherits Rectangle {
         font-weight: 500;
         text-color: root.music-ink;
     }
-    Marquee {
+    if root.portrait : Marquee {
         x: root.info-x;
         y: root.album-y;
         width: root.info-w;
@@ -307,7 +329,7 @@ export component MusicPage inherits Rectangle {
     }
 
     // Progress bar.
-    Rectangle {
+    if root.portrait : Rectangle {
         x: root.info-x;
         y: root.prog-y;
         width: root.info-w;
@@ -325,7 +347,7 @@ export component MusicPage inherits Rectangle {
         }
     }
 
-    Text {
+    if root.portrait : Text {
         x: root.info-x;
         y: root.times-y;
         width: root.info-w;
@@ -337,7 +359,7 @@ export component MusicPage inherits Rectangle {
         color: root.music-ink;
         vertical-alignment: center;
     }
-    Text {
+    if root.portrait : Text {
         x: root.info-x;
         y: root.times-y;
         width: root.info-w;
@@ -352,7 +374,7 @@ export component MusicPage inherits Rectangle {
     }
 
     // Transport controls.
-    RoundButton {
+    if root.portrait : RoundButton {
         x: root.info-x;
         y: root.next-y;
         width: root.prev-size;
@@ -363,7 +385,7 @@ export component MusicPage inherits Rectangle {
         icon-color: root.music-ink;
         clicked => { root.music-prev(); }
     }
-    RoundButton {
+    if root.portrait : RoundButton {
         x: root.play-x;
         y: root.ctl-y;
         width: root.play-size;
@@ -375,7 +397,7 @@ export component MusicPage inherits Rectangle {
         icon-scale: 0.48;
         clicked => { root.music-play(); }
     }
-    RoundButton {
+    if root.portrait : RoundButton {
         x: root.next-x;
         y: root.next-y;
         width: root.prev-size;
@@ -388,7 +410,7 @@ export component MusicPage inherits Rectangle {
     }
 
     // Volume level bar and rounded tile buttons.
-    Rectangle {
+    if root.portrait : Rectangle {
         x: root.vol-x;
         y: root.vol-y;
         width: root.pair-w;
@@ -405,7 +427,7 @@ export component MusicPage inherits Rectangle {
             background: root.music-ink;
         }
     }
-    VolumeButton {
+    if root.portrait : VolumeButton {
         x: root.vol-x;
         y: root.pair-y;
         width: root.vol-btn-size;
@@ -416,7 +438,7 @@ export component MusicPage inherits Rectangle {
         glyph-color: root.music-ink;
         clicked => { root.music-volume-down(); }
     }
-    VolumeButton {
+    if root.portrait : VolumeButton {
         x: root.vol-x + root.vol-btn-size + root.pair-gap;
         y: root.pair-y;
         width: root.vol-btn-size;
@@ -426,5 +448,343 @@ export component MusicPage inherits Rectangle {
         fill-color: root.music-tile;
         glyph-color: root.music-ink;
         clicked => { root.music-volume-up(); }
+    }
+
+    // ---------------------------------------------------------------- landscape (Top Shelf)
+    private property <length> dh: TvGeom.dh(root.width, root.height);
+    private property <length> dw: TvGeom.dw(root.width, root.height);
+    private property <length> t-side: root.inset-left + TvGeom.side(root.dw);
+    private property <length> t-row-w: root.dw - root.inset-left - root.inset-right - TvGeom.side(root.dw) * 2;
+    private property <length> t-gap: TvGeom.card-gap(root.dw);
+    private property <length> t-card-y: TvGeom.card-y(root.dh) - root.inset-bottom;
+    private property <length> t-card-h: TvGeom.card-h(root.dh);
+    private property <length> t-radius: TvGeom.radius(root.dh);
+    private property <length> t-top: root.inset-top + TvGeom.eyebrow-y(root.dh);
+    // Cover tile: top-left, ending a little above the card row.
+    private property <length> t-cover: root.music-has-track ? root.t-card-y - root.t-top - Tokens.cqh(root.dh, 6.0) : 0px;
+    private property <length> t-info-x: root.music-has-track ? root.t-side + root.t-cover + Tokens.cqw(root.dw, 2.5) : root.t-side;
+    private property <length> t-info-w: root.dw - root.inset-right - TvGeom.side(root.dw) - root.t-info-x;
+    // Hero text stops left of the art's sun/moon (x ~ 72% of the width).
+    private property <length> t-text-w: root.inset-left + Tokens.cqw(root.dw, 71.0) - root.t-info-x;
+    private property <length> t-ctl-w: root.t-row-w * 0.27;
+    private property <length> t-vol-w: root.t-row-w * 0.27;
+    private property <length> t-prog-w: root.t-row-w - root.t-ctl-w - root.t-vol-w - root.t-gap * 2;
+    private property <length> t-pad: Tokens.cqh(root.dh, 4.0);
+    private property <length> t-btn: Tokens.cqh(root.dh, 13.0);
+    private property <length> t-play: Tokens.cqh(root.dh, 17.0);
+    private property <length> t-label: Tokens.cqh(root.dh, 4.6);
+    private property <length> t-small: Tokens.cqh(root.dh, 3.8);
+    private property <image> blur-art: root.phase == "night" ? @image-url("bg-music-night-blur.png")
+        : root.phase == "dusk" ? @image-url("bg-music-dusk-blur.png")
+        : root.phase == "dawn" ? @image-url("bg-music-dawn-blur.png")
+        : @image-url("bg-music-day-blur.png");
+    private property <string> t-eyebrow: !root.music-playing ? "Paused"
+        : (root.music-source == "" || root.music-source == "NOW PLAYING") ? "Now playing"
+        : "Now playing  ·  " + root.music-source;
+
+    if !root.portrait : HeroScrim {
+        width: root.width;
+        height: root.height;
+    }
+
+    // Album cover (or a calm note glyph until the helper sends one).
+    if !root.portrait && root.music-has-track : GlassCard {
+        x: root.t-side;
+        y: root.t-top;
+        width: root.t-cover;
+        height: root.t-cover;
+        radius: root.t-radius;
+        phase: root.phase;
+        backdrop: root.blur-art;
+        page-w: root.width;
+        page-h: root.height;
+
+        if root.music-has-cover : Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.music-cover;
+            image-fit: cover;
+        }
+        if !root.music-has-cover : Path {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: parent.width * 0.38;
+            height: parent.width * 0.38;
+            viewbox-x: 0;
+            viewbox-y: 0;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            fill: transparent;
+            stroke: #ffffffd9;
+            stroke-width: parent.width * 0.38 * (1.6 / 24.0);
+            stroke-line-cap: round;
+            stroke-line-join: round;
+            commands: "M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0a3 3 0 1 1 6 0zM21 16a3 3 0 1 1-6 0a3 3 0 1 1 6 0z";
+        }
+    }
+
+    // Hero: eyebrow, big title, artist and album.
+    if !root.portrait : Text {
+        x: root.t-info-x;
+        y: root.t-top;
+        width: root.t-info-w;
+        height: root.t-label * 1.2;
+        text: root.music-has-track ? root.t-eyebrow : "Music";
+        font-family: Tokens.font-sans;
+        font-size: root.t-label;
+        font-weight: 500;
+        color: #ffffffcc;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: elide;
+    }
+    // Title steps down in size with length and wraps to at most two lines; elide is the last resort.
+    private property <string> t-title: root.music-has-track ? root.music-title : "Nothing playing";
+    private property <int> t-title-len: root.t-title.character-count;
+    private property <length> t-title-size: Tokens.cqh(root.dh, root.t-title-len <= 16 ? 14.0 : root.t-title-len <= 26 ? 10.5 : 8.0);
+    private property <length> t-title-h: Tokens.cqh(root.dh, 17.0) * (root.t-title-len <= 16 ? 1 : 1.25);
+    if !root.portrait : Text {
+        x: root.t-info-x - root.t-title-size * 0.03;
+        y: root.t-top + root.t-label * 1.3;
+        width: root.t-text-w;
+        height: root.t-title-h;
+        text: root.t-title;
+        font-family: Tokens.font-sans;
+        font-size: root.t-title-size;
+        font-weight: 600;
+        letter-spacing: -(root.t-title-size * 0.02);
+        color: #ffffff;
+        vertical-alignment: center;
+        wrap: word-wrap;
+        overflow: elide;
+    }
+    if !root.portrait : Text {
+        x: root.t-info-x;
+        y: root.t-top + root.t-label * 1.3 + root.t-title-h + Tokens.cqh(root.dh, 1.0);
+        width: root.t-text-w;
+        height: Tokens.cqh(root.dh, 12.0);
+        text: !root.music-has-track ? "Play something on your PC and it shows up here."
+            : root.music-album == "" ? root.music-artist
+            : root.music-artist == "" ? root.music-album
+            : root.music-artist + "  ·  " + root.music-album;
+        font-family: Tokens.font-sans;
+        font-size: Tokens.cqh(root.dh, 5.0);
+        font-weight: 500;
+        color: #ffffffb3;
+        vertical-alignment: top;
+        wrap: word-wrap;
+        overflow: elide;
+    }
+
+    // Transport card: one solid white primary (play/pause) flanked by plain white icons.
+    if !root.portrait && root.music-has-track : GlassCard {
+        x: root.t-side;
+        y: root.t-card-y;
+        width: root.t-ctl-w;
+        height: root.t-card-h;
+        radius: root.t-radius;
+        phase: root.phase;
+        backdrop: root.blur-art;
+        page-w: root.width;
+        page-h: root.height;
+
+        private property <length> gap: (self.width - root.t-btn * 2 - root.t-play) / 4;
+        RoundButton {
+            x: parent.gap;
+            y: (parent.height - root.t-btn) / 2;
+            width: root.t-btn;
+            height: root.t-btn;
+            kind: "prev";
+            fill-color: transparent;
+            icon-color: #ffffff;
+            icon-scale: 0.62;
+            clicked => { root.music-prev(); }
+        }
+        RoundButton {
+            x: parent.gap * 2 + root.t-btn;
+            y: (parent.height - root.t-play) / 2;
+            width: root.t-play;
+            height: root.t-play;
+            kind: root.music-playing ? "pause" : "play";
+            fill-color: #ffffff;
+            icon-color: #0d1220;
+            icon-scale: 0.46;
+            drop-shadow-color: #00000040;
+            drop-shadow-blur: root.t-play * 0.25;
+            drop-shadow-offset-y: root.t-play * 0.06;
+            clicked => { root.music-play(); }
+        }
+        RoundButton {
+            x: parent.gap * 3 + root.t-btn + root.t-play;
+            y: (parent.height - root.t-btn) / 2;
+            width: root.t-btn;
+            height: root.t-btn;
+            kind: "next";
+            fill-color: transparent;
+            icon-color: #ffffff;
+            icon-scale: 0.62;
+            clicked => { root.music-next(); }
+        }
+    }
+
+    // Progress card.
+    if !root.portrait && root.music-has-track : GlassCard {
+        x: root.t-side + root.t-ctl-w + root.t-gap;
+        y: root.t-card-y;
+        width: root.t-prog-w;
+        height: root.t-card-h;
+        radius: root.t-radius;
+        phase: root.phase;
+        backdrop: root.blur-art;
+        page-w: root.width;
+        page-h: root.height;
+
+        Text {
+            x: root.t-pad;
+            y: root.t-pad;
+            width: parent.width - root.t-pad * 2;
+            height: root.t-label * 1.3;
+            text: root.music-position == "" ? "Track" : root.music-position;
+            font-family: Tokens.font-sans;
+            font-size: Tokens.cqh(root.dh, 7.0);
+            font-weight: 600;
+            color: #ffffff;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            x: root.t-pad;
+            y: parent.height - root.t-pad - root.t-small * 1.3 - Tokens.cqh(root.dh, 2.6);
+            width: parent.width - root.t-pad * 2;
+            height: Tokens.cqh(root.dh, 1.0);
+            border-radius: self.height / 2;
+            background: #ffffff38;
+            Rectangle {
+                x: 0;
+                width: parent.width * root.progress-clamped;
+                border-radius: self.height / 2;
+                background: #ffffff;
+            }
+        }
+        Text {
+            x: root.t-pad;
+            y: parent.height - root.t-pad - root.t-small * 1.3;
+            width: parent.width - root.t-pad * 2;
+            height: root.t-small * 1.3;
+            text: root.music-duration == "" ? "" : "of " + root.music-duration;
+            font-family: Tokens.font-sans;
+            font-size: root.t-small;
+            color: #ffffffb3;
+            vertical-alignment: center;
+        }
+    }
+
+    // Volume card: white − / + on subtle glass circles around the level track.
+    if !root.portrait && (root.music-has-track || root.music-has-volume) : GlassCard {
+        x: root.t-side + root.t-ctl-w + root.t-prog-w + root.t-gap * 2;
+        y: root.t-card-y;
+        width: root.t-vol-w;
+        height: root.t-card-h;
+        radius: root.t-radius;
+        phase: root.phase;
+        backdrop: root.blur-art;
+        page-w: root.width;
+        page-h: root.height;
+
+        private property <length> btn: Tokens.cqh(root.dh, 10.0);
+        Text {
+            x: root.t-pad;
+            y: root.t-pad;
+            width: parent.width - root.t-pad * 2;
+            height: root.t-label * 1.3;
+            text: "Volume";
+            font-family: Tokens.font-sans;
+            font-size: root.t-label;
+            font-weight: 600;
+            color: #ffffff;
+            vertical-alignment: center;
+        }
+        Text {
+            x: root.t-pad;
+            y: root.t-pad;
+            width: parent.width - root.t-pad * 2;
+            height: root.t-label * 1.3;
+            text: "\{round(root.volume-clamped * 100)}%";
+            font-family: Tokens.font-sans;
+            font-size: root.t-label;
+            font-weight: 500;
+            color: #ffffffb3;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        VolumeButton {
+            x: root.t-pad;
+            y: parent.height - root.t-pad - parent.btn;
+            width: parent.btn;
+            height: parent.btn;
+            border-radius: self.height / 2;
+            glyph: "−";
+            glyph-size: Tokens.cqh(root.dh, 6.4);
+            fill-color: #ffffff26;
+            glyph-color: #ffffff;
+            clicked => { root.music-volume-down(); }
+        }
+        Rectangle {
+            x: root.t-pad + parent.btn + Tokens.cqh(root.dh, 2.4);
+            y: parent.height - root.t-pad - parent.btn / 2 - self.height / 2;
+            width: parent.width - root.t-pad * 2 - parent.btn * 2 - Tokens.cqh(root.dh, 4.8);
+            height: Tokens.cqh(root.dh, 1.0);
+            border-radius: self.height / 2;
+            background: #ffffff38;
+            Rectangle {
+                x: 0;
+                width: parent.width * root.volume-clamped;
+                border-radius: self.height / 2;
+                background: #ffffff;
+            }
+        }
+        VolumeButton {
+            x: parent.width - root.t-pad - parent.btn;
+            y: parent.height - root.t-pad - parent.btn;
+            width: parent.btn;
+            height: parent.btn;
+            border-radius: self.height / 2;
+            glyph: "+";
+            glyph-size: Tokens.cqh(root.dh, 6.4);
+            fill-color: #ffffff26;
+            glyph-color: #ffffff;
+            clicked => { root.music-volume-up(); }
+        }
+    }
+
+    // Refresh Music: asks the helper snapshot to repaint; the data itself is pushed by the helper.
+    Rectangle {
+        x: root.width - root.inset-right - 16px * root.ui-s - root.refresh-size;
+        y: root.portrait
+            ? root.height - root.inset-bottom - 16px * root.ui-s - root.refresh-size
+            : root.inset-top + 16px * root.ui-s;
+        width: root.refresh-size;
+        height: root.refresh-size;
+        border-radius: root.refresh-size / 2;
+        background: refresh-touch.pressed ? root.music-track : root.music-tile;
+        border-width: 1px;
+        border-color: #ffffff33;
+        animate background { duration: 120ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+        transform-scale: refresh-touch.pressed ? 1.06 : 1.0;
+        animate transform-scale { duration: 160ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+
+        Text {
+            width: 100%;
+            height: 100%;
+            text: "↻";
+            font-family: Tokens.font-sans;
+            font-size: 22px * root.ui-s;
+            font-weight: 600;
+            color: root.music-ink;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        refresh-touch := TouchArea {
+            clicked => { root.refresh-requested(); }
+        }
     }
 }

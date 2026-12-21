@@ -3,11 +3,13 @@
 import { Tokens } from "tokens.slint";
 import { WorldCityLabel } from "types.slint";
 import { FocusSessionRow } from "focus-types.slint";
-import { ClaudeAccountView, InsightRowData } from "work-types.slint";
+import { ClaudeAccountView, InsightRowData, LimitCardView } from "work-types.slint";
 import { HomePage } from "home.slint";
 import { WorldPage } from "world.slint";
 import { FocusPage } from "focus.slint";
 import { ClaudePage } from "claude.slint";
+import { KeysPage } from "keys.slint";
+import { ProvisionPage } from "provision.slint";
 import { SessionsPage } from "sessions.slint";
 import { ShipPage } from "ship.slint";
 import { MusicPage } from "music.slint";
@@ -19,13 +21,26 @@ import { CustomPageScreen } from "custom.slint";
 import { AccountRowData, CalendarAccountsPage, CalendarRowData } from "calendar-accounts.slint";
 import { AgendaRow } from "calendar_types.slint";
 import { CalendarPage } from "calendar.slint";
-import { SettingsPlace } from "settings-types.slint";
-export { SettingsPlace }
+import { SettingsPageRow, SettingsPlace } from "settings-types.slint";
+export { SettingsPageRow, SettingsPlace }
 import { ServerPage } from "server.slint";
 import { PairingPage } from "pairing.slint";
 import { PermissionsPage } from "permissions-ui.slint";
-import { ServerContainerRow, ServerDiscoveredRow, ServerHelperRow } from "server_types.slint";
-export { ServerContainerRow, ServerDiscoveredRow, ServerHelperRow }
+import { LogsScreen, LogEntryView } from "logs.slint";
+import {
+    ServerContainerRow,
+    ServerDiscoveredRow,
+    ServerDownloadRow,
+    ServerHelperRow,
+    ServerMediaRow
+} from "server_types.slint";
+export {
+    ServerContainerRow,
+    ServerDiscoveredRow,
+    ServerDownloadRow,
+    ServerHelperRow,
+    ServerMediaRow
+}
 
 export component GlanceApp inherits Window {
     title: "Glance";
@@ -67,7 +82,8 @@ export component GlanceApp inherits Window {
     in property <string> focus-phase: "day";
 
     in property <[ClaudeAccountView]> claude-accounts: [];
-    in property <string> claude-empty: "Open Claude Code on a computer to see its usage";
+    in property <[LimitCardView]> claude-cards: [];
+    in property <string> claude-empty: "Add an OpenCode Go API key in Settings.";
     in property <string> sessions-working: "–";
     in property <string> sessions-reviews: "–";
     in property <[InsightRowData]> sessions-list: [];
@@ -92,6 +108,10 @@ export component GlanceApp inherits Window {
     in property <bool> music-playing: false;
     in property <bool> music-has-track: false;
     in property <float> music-volume: 0;
+    in property <bool> music-has-volume: false;
+    in property <image> music-cover;
+    in property <bool> music-has-cover: false;
+
 
     in property <string> system-cpu-value: "23";
     in property <string> system-cpu-unit: "%";
@@ -123,6 +143,10 @@ export component GlanceApp inherits Window {
     callback config-close();
     callback set-default-home();
     in-out property <float> page-position: 0.0;
+    // Visible slot of each dashboard page (-1000 while hidden).
+    in property <[int]> page-slots: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    // Background art switch for each page, in the same order.
+    in property <[bool]> page-art: [true, true, true, true, true, true, true, true, true, true, true];
     in property <bool> page-dragging: false;
     in property <int> highlighted-dot: 0;
 
@@ -137,7 +161,7 @@ export component GlanceApp inherits Window {
     in property <string> settings-app-version: "0.1.0";
     in property <string> settings-licence-text: "Glance is free software under the MIT Licence.";
     in property <string> settings-slint-notice: "Glance uses Slint under the Slint Royalty-free Desktop, Mobile, and Web Applications Licence.";
-    in property <string> settings-font-notice: "Fonts: Noto Sans, Noto Sans Mono and Mukta (SIL Open Font Licence 1.1).";
+    in property <string> settings-font-notice: "Fonts: Inter, Noto Sans Mono and Mukta (SIL Open Font Licence 1.1).";
     in property <string> settings-update-status: "Not checked yet";
     in property <string> settings-update-detail: "Tap Check to look for a newer version.";
     in property <bool> settings-can-download: false;
@@ -224,11 +248,15 @@ export component GlanceApp inherits Window {
     in property <bool> config-twelve-hour: true;
     in property <bool> config-nepali-digits: false;
     in property <string> config-theme: "Auto";
+    in property <string> config-refresh-interval: "5 min";
     in property <[SettingsPlace]> config-places: [];
     in property <[SettingsPlace]> config-results: [];
+    in property <[SettingsPageRow]> config-pages: [];
     callback config-toggle-clock();
     callback config-toggle-nepali();
     callback config-cycle-theme();
+    callback config-cycle-refresh();
+    callback refresh-page(int);
     callback config-use-current();
     callback config-use-fixed();
     callback config-refresh-weather();
@@ -238,6 +266,8 @@ export component GlanceApp inherits Window {
     callback config-place-delete(int);
     callback config-search(string);
     callback config-add-result(int);
+    callback config-toggle-page(string);
+    callback config-toggle-page-art(string);
     callback config-open-permissions();
     // World clock dial contract (see docs/design/world-clock/contract.md).
     out property <float> world-scale: (root.width / 1px) / (root.width < root.height ? 360.0 : 800.0);
@@ -265,6 +295,28 @@ export component GlanceApp inherits Window {
     in property <color> world-scene-accent: #7A8CA8;
     in-out property <bool> server-open: false;
     in-out property <bool> pairing-open: false;
+    in-out property <bool> keys-open: false;
+    in property <string> keys-opencode-status: "No key saved.";
+    in property <bool> keys-opencode-saved: false;
+    in property <string> keys-github-status: "No token saved.";
+    in property <bool> keys-github-saved: false;
+    in property <string> keys-message: "";
+    in-out property <string> keys-opencode-input;
+    in-out property <string> keys-github-input;
+    callback keys-save(string, string);
+    callback keys-remove(string);
+    callback keys-opened();
+    // Secret sent from a paired PC, waiting for Save or Decline. Never carries the value.
+    in-out property <bool> provision-open: false;
+    in property <string> provision-helper;
+    in property <string> provision-kind;
+    in property <string> provision-detail;
+    in property <string> provision-note;
+    in property <string> provision-size;
+    in property <bool> provision-replace: false;
+    in property <int> provision-waiting: 0;
+    callback provision-save();
+    callback provision-decline();
     in-out property <bool> permissions-open: false;
     in property <string> permissions-location-status: "Not asked";
     in property <bool> permissions-location-granted: false;
@@ -276,6 +328,9 @@ export component GlanceApp inherits Window {
     in property <bool> permissions-notifications-granted: false;
     in property <string> permissions-message: "";
     in property <bool> permissions-busy: false;
+    in-out property <bool> logs-open: false;
+    in property <[LogEntryView]> logs-entries: [];
+    in property <bool> logs-has-entries: false;
     in property <string> server-helper-name: "No helper";
     in property <string> server-host: "No helper paired";
     in property <string> server-picker: "No servers";
@@ -295,6 +350,13 @@ export component GlanceApp inherits Window {
     in property <string> server-containers-summary: "–";
     in property <string> server-docker-placeholder: "Docker status needs a paired helper";
     in property <[ServerContainerRow]> server-container-rows: [];
+    in property <string> server-downloads-summary: "-";
+    in property <string> server-downloads-placeholder: "Pair a helper to see downloads";
+    in property <[ServerDownloadRow]> server-download-rows: [];
+    in property <string> server-activity-placeholder: "Pair a helper to see media activity";
+    in property <[ServerMediaRow]> server-activity-rows: [];
+    in property <string> server-upcoming-placeholder: "Pair a helper to see upcoming media";
+    in property <[ServerMediaRow]> server-upcoming-rows: [];
     in property <string> server-footer: "Up –  ·  Containers –  ·  Load –";
     in property <bool> server-has-helper: false;
     in property <bool> server-can-cycle: false;
@@ -359,6 +421,8 @@ export component GlanceApp inherits Window {
     callback permissions-request-camera();
     callback permissions-request-notifications();
     callback permissions-open-settings();
+    callback logs-opened();
+    callback logs-clear();
 
     private property <length> safe-l: root.safe-area-insets.left + root.extra-inset-left;
     private property <length> safe-r: root.safe-area-insets.right + root.extra-inset-right;
@@ -412,7 +476,8 @@ export component GlanceApp inherits Window {
     }
 
     HomePage {
-        x: (0.0 - root.page-position) * root.width;
+        x: (root.page-slots[0] - root.page-position) * root.width;
+        show-art: root.page-art[0];
         y: 0;
         width: 100%;
         height: 100%;
@@ -434,14 +499,16 @@ export component GlanceApp inherits Window {
         home-detail: root.home-detail;
         phase: root.home-phase;
         open-settings => { root.config-open = true; }
+        refresh-requested => { root.refresh-page(0); }
     }
 
     WorldPage {
-        x: (1.0 - root.page-position) * root.width;
+        x: (root.page-slots[2] - root.page-position) * root.width;
+        show-art: root.page-art[2];
         y: 0;
         width: 100%;
         height: 100%;
-        visible: root.page-position > 0.0 && root.page-position < 2.0;
+        visible: root.page-position > 1.0 && root.page-position < 3.0;
         inset-left: root.safe-l;
         inset-top: root.safe-t;
         inset-right: root.safe-r;
@@ -477,14 +544,17 @@ export component GlanceApp inherits Window {
         world-city-lines: root.world-city-lines;
         world-pointer: root.world-pointer;
         world-cities: root.world-cities;
+        open-places => { root.config-open = true; }
+        refresh-requested => { root.refresh-page(2); }
     }
 
     focus-page := FocusPage {
-        x: (2.0 - root.page-position) * root.width;
+        x: (root.page-slots[9] - root.page-position) * root.width;
+        show-art: root.page-art[9];
         y: 0;
         width: 100%;
         height: 100%;
-        visible: root.page-position > 1.0 && root.page-position < 3.0;
+        visible: root.page-position > 8.0 && root.page-position < 10.0;
         inset-left: root.safe-l;
         inset-top: root.safe-t;
         inset-right: root.safe-r;
@@ -501,7 +571,8 @@ export component GlanceApp inherits Window {
     }
 
     ClaudePage {
-        x: (3.0 - root.page-position) * root.width;
+        x: (root.page-slots[3] - root.page-position) * root.width;
+        show-art: root.page-art[3];
         y: 0;
         width: 100%;
         height: 100%;
@@ -511,12 +582,15 @@ export component GlanceApp inherits Window {
         inset-right: root.safe-r;
         inset-bottom: root.safe-b;
         accounts: root.claude-accounts;
+        cards: root.claude-cards;
         empty-text: root.claude-empty;
         phase: root.insights-phase;
+        refresh-requested => { root.refresh-page(3); }
     }
 
     SessionsPage {
-        x: (4.0 - root.page-position) * root.width;
+        x: (root.page-slots[4] - root.page-position) * root.width;
+        show-art: root.page-art[4];
         y: 0;
         width: 100%;
         height: 100%;
@@ -532,10 +606,12 @@ export component GlanceApp inherits Window {
         sessions-empty: root.sessions-list-empty;
         github-empty: root.sessions-github-empty;
         phase: root.insights-phase;
+        refresh-requested => { root.refresh-page(4); }
     }
 
     ShipPage {
-        x: (5.0 - root.page-position) * root.width;
+        x: (root.page-slots[5] - root.page-position) * root.width;
+        show-art: root.page-art[5];
         y: 0;
         width: 100%;
         height: 100%;
@@ -551,10 +627,12 @@ export component GlanceApp inherits Window {
         shipped-empty: root.ship-shipped-empty;
         failed-empty: root.ship-failed-empty;
         phase: root.insights-phase;
+        refresh-requested => { root.refresh-page(5); }
     }
 
     MusicPage {
-        x: (6.0 - root.page-position) * root.width;
+        x: (root.page-slots[6] - root.page-position) * root.width;
+        show-art: root.page-art[6];
         y: 0;
         width: 100%;
         height: 100%;
@@ -573,15 +651,21 @@ export component GlanceApp inherits Window {
         music-playing: root.music-playing;
         music-has-track: root.music-has-track;
         music-volume: root.music-volume;
+        music-has-volume: root.music-has-volume;
+        music-cover: root.music-cover;
+        music-has-cover: root.music-has-cover;
+        phase: root.home-phase;
         music-prev => { root.music-prev(); }
         music-play => { root.music-play(); }
         music-next => { root.music-next(); }
         music-volume-down => { root.music-volume-down(); }
         music-volume-up => { root.music-volume-up(); }
+        refresh-requested => { root.refresh-page(6); }
     }
 
     SystemPage {
-        x: (7.0 - root.page-position) * root.width;
+        x: (root.page-slots[7] - root.page-position) * root.width;
+        show-art: root.page-art[7];
         y: 0;
         width: 100%;
         height: 100%;
@@ -612,10 +696,12 @@ export component GlanceApp inherits Window {
         upload-value: root.system-upload-value;
         upload-unit: root.system-upload-unit;
         upload-sub: root.system-upload-sub;
+        refresh-requested => { root.refresh-page(7); }
     }
 
     ShortcutsPage {
-        x: (8.0 - root.page-position) * root.width;
+        x: (root.page-slots[8] - root.page-position) * root.width;
+        show-art: root.page-art[8];
         y: 0;
         width: 100%;
         height: 100%;
@@ -628,18 +714,21 @@ export component GlanceApp inherits Window {
         items: root.shortcut-items;
         action(id) => { root.shortcut-action(id); }
         open-apps => { root.open-app-drawer(); }
-        pointer-down(x, y) => { root.pointer-down(x, y); }
-        pointer-move(x, y) => { root.pointer-move(x, y); }
-        pointer-up(x, y) => { root.pointer-up(x, y); }
+        // The page is translated by the swipe, so add its offset back to keep the
+        // forwarded pointer coordinates in root space.
+        pointer-down(x, y) => { root.pointer-down(x + (root.page-slots[8] - root.page-position) * root.width, y); }
+        pointer-move(x, y) => { root.pointer-move(x + (root.page-slots[8] - root.page-position) * root.width, y); }
+        pointer-up(x, y) => { root.pointer-up(x + (root.page-slots[8] - root.page-position) * root.width, y); }
         pointer-cancel => { root.pointer-cancel(); }
     }
 
     CalendarPage {
-        x: (9.0 - root.page-position) * root.width;
+        x: (root.page-slots[1] - root.page-position) * root.width;
+        show-art: root.page-art[1];
         y: 0;
         width: 100%;
         height: 100%;
-        visible: root.page-position > 8.0 && root.page-position < 10.0;
+        visible: root.page-position > 0.0 && root.page-position < 2.0;
         inset-left: root.safe-l;
         inset-top: root.safe-t;
         inset-right: root.safe-r;
@@ -659,13 +748,17 @@ export component GlanceApp inherits Window {
         agenda-more: root.calendar-agenda-more;
         open-accounts => { root.calendar-accounts-open = true; }
         request-permission => { root.calendar-request-permission(); }
-        pointer-down(x, y) => { root.pointer-down(x, y); }
-        pointer-move(x, y) => { root.pointer-move(x, y); }
-        pointer-up(x, y) => { root.pointer-up(x, y); }
+        refresh-requested => { root.refresh-page(1); }
+        // The page is translated by the swipe, so add its offset back to keep the
+        // forwarded pointer coordinates in root space.
+        pointer-down(x, y) => { root.pointer-down(x + (root.page-slots[1] - root.page-position) * root.width, y); }
+        pointer-move(x, y) => { root.pointer-move(x + (root.page-slots[1] - root.page-position) * root.width, y); }
+        pointer-up(x, y) => { root.pointer-up(x + (root.page-slots[1] - root.page-position) * root.width, y); }
         pointer-cancel => { root.pointer-cancel(); }
     }
 
     ConfigScreen {
+        phase: root.home-phase;
         x: 0;
         y: 0;
         width: 100%;
@@ -688,8 +781,10 @@ export component GlanceApp inherits Window {
         twelve-hour: root.config-twelve-hour;
         nepali-digits: root.config-nepali-digits;
         theme: root.config-theme;
+        refresh-interval: root.config-refresh-interval;
         places: root.config-places;
         results: root.config-results;
+        pages: root.config-pages;
         app-version: root.settings-app-version;
         licence-text: root.settings-licence-text;
         slint-notice: root.settings-slint-notice;
@@ -707,6 +802,7 @@ export component GlanceApp inherits Window {
         toggle-clock => { root.config-toggle-clock(); }
         toggle-nepali => { root.config-toggle-nepali(); }
         cycle-theme => { root.config-cycle-theme(); }
+        cycle-refresh => { root.config-cycle-refresh(); }
         use-current => { root.config-use-current(); }
         use-fixed => { root.config-use-fixed(); }
         refresh-weather => { root.config-refresh-weather(); }
@@ -716,8 +812,12 @@ export component GlanceApp inherits Window {
         place-delete(i) => { root.config-place-delete(i); }
         search(q) => { root.config-search(q); }
         add-result(i) => { root.config-add-result(i); }
+        toggle-page(id) => { root.config-toggle-page(id); }
+        toggle-page-art(id) => { root.config-toggle-page-art(id); }
         open-permissions => { root.permissions-open = true; root.config-open-permissions(); }
+        open-logs => { root.logs-open = true; root.logs-opened(); }
         open-calendars => { root.calendar-accounts-open = true; }
+        open-keys => { root.keys-open = true; root.keys-opened(); }
         open-server => { root.server-open = true; }
         open-pairing => { root.pairing-open = true; }
         check-updates => { root.settings-check-updates(); }
@@ -728,6 +828,7 @@ export component GlanceApp inherits Window {
     }
 
     CalendarAccountsPage {
+        phase: root.home-phase;
         visible: root.calendar-accounts-open;
         x: 0;
         y: 0;
@@ -803,6 +904,13 @@ export component GlanceApp inherits Window {
         containers-summary: root.server-containers-summary;
         docker-placeholder: root.server-docker-placeholder;
         container-rows: root.server-container-rows;
+        downloads-summary: root.server-downloads-summary;
+        downloads-placeholder: root.server-downloads-placeholder;
+        download-rows: root.server-download-rows;
+        activity-placeholder: root.server-activity-placeholder;
+        activity-rows: root.server-activity-rows;
+        upcoming-placeholder: root.server-upcoming-placeholder;
+        upcoming-rows: root.server-upcoming-rows;
         footer: root.server-footer;
         has-helper: root.server-has-helper;
         can-cycle: root.server-can-cycle;
@@ -820,17 +928,24 @@ export component GlanceApp inherits Window {
         visible: root.server-open && !root.pairing-open;
         background: #00000040;
         border-radius: 24px;
-        Text {
-            text: "✕";
-            color: #ffffff;
-            font-size: 20px;
-            horizontal-alignment: center;
-            vertical-alignment: center;
+        Path {
+            width: 18px;
+            height: 18px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            viewbox-width: 14;
+            viewbox-height: 14;
+            fill: transparent;
+            stroke: #ffffff;
+            stroke-width: 2px;
+            stroke-line-cap: round;
+            commands: "M2 2 L12 12 M12 2 L2 12";
         }
         TouchArea { clicked => { root.server-open = false; } }
     }
 
     PairingPage {
+        phase: root.home-phase;
         x: 0;
         y: 0;
         width: 100%;
@@ -855,6 +970,7 @@ export component GlanceApp inherits Window {
     }
 
     PermissionsPage {
+        phase: root.home-phase;
         visible: root.permissions-open;
         x: 0;
         y: 0;
@@ -880,6 +996,22 @@ export component GlanceApp inherits Window {
         request-notifications => { root.permissions-request-notifications(); }
         open-settings => { root.permissions-open-settings(); }
         close-requested => { root.permissions-open = false; }
+    }
+
+    LogsScreen {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        visible: root.logs-open;
+        inset-left: root.safe-l;
+        inset-top: root.safe-t;
+        inset-right: root.safe-r;
+        inset-bottom: root.safe-b;
+        entries: root.logs-entries;
+        has-entries: root.logs-has-entries;
+        clear-requested => { root.logs-clear(); }
+        close-requested => { root.logs-open = false; }
     }
 
     CustomPageScreen {
@@ -930,5 +1062,55 @@ export component GlanceApp inherits Window {
         editing-changed(editing) => {
             root.custom-editing-changed(editing);
         }
+    }
+
+    KeysPage {
+        phase: root.home-phase;
+        visible: root.keys-open;
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        inset-left: root.safe-l;
+        inset-top: root.safe-t;
+        inset-right: root.safe-r;
+        inset-bottom: root.safe-b;
+        opencode-status: root.keys-opencode-status;
+        opencode-saved: root.keys-opencode-saved;
+        github-status: root.keys-github-status;
+        github-saved: root.keys-github-saved;
+        message: root.keys-message;
+        opencode-input <=> root.keys-opencode-input;
+        github-input <=> root.keys-github-input;
+        close-requested => {
+            root.keys-opencode-input = "";
+            root.keys-github-input = "";
+            root.keys-open = false;
+        }
+        save-key(kind, value) => { root.keys-save(kind, value); }
+        remove-key(kind) => { root.keys-remove(kind); }
+    }
+
+    // Last child, so it opens on top of every page and overlay.
+    ProvisionPage {
+        phase: root.home-phase;
+        visible: root.provision-open;
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        inset-left: root.safe-l;
+        inset-top: root.safe-t;
+        inset-right: root.safe-r;
+        inset-bottom: root.safe-b;
+        helper: root.provision-helper;
+        kind: root.provision-kind;
+        detail: root.provision-detail;
+        note: root.provision-note;
+        size: root.provision-size;
+        replace: root.provision-replace;
+        waiting: root.provision-waiting;
+        save => { root.provision-save(); }
+        decline => { root.provision-decline(); }
     }
 }

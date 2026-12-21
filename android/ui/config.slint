@@ -5,10 +5,12 @@
 
 import { Tokens } from "tokens.slint";
 import { AboutSlint } from "std-widgets.slint";
-import { SettingsPlace } from "settings-types.slint";
+import { SettingsPageRow, SettingsPlace } from "settings-types.slint";
 
 component ConfigButton inherits Rectangle {
     in property <string> label;
+    /// "up" or "down" draws a chevron instead of the text label (no font glyph needed).
+    in property <string> icon;
     in property <bool> active: true;
     in property <bool> primary: false;
     in property <float> s: 1.0;
@@ -20,13 +22,16 @@ component ConfigButton inherits Rectangle {
     preferred-width: label-text.preferred-width + root.pad * 2 * root.s;
     horizontal-stretch: 0;
     background: !root.active
-        ? #27303a
+        ? #ffffff0d
         : (touch.pressed
-            ? (root.primary ? #9d1f26 : #1f2933)
-            : (root.primary ? #c3262e : #2d3946));
-    border-radius: 8px * root.s;
+            ? (root.primary ? #ffffffcc : #ffffff33)
+            : (root.primary ? #ffffffee : #ffffff1f));
+    transform-scale: touch.pressed && root.active ? 1.05 : 1.0;
+    animate transform-scale { duration: 180ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+    // Pill buttons, like tvOS.
+    border-radius: self.height / 2;
     border-width: 1px;
-    border-color: root.active ? #ffffff22 : #ffffff12;
+    border-color: root.active ? #ffffff2e : #ffffff14;
     animate background { duration: 120ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
 
     label-text := Text {
@@ -37,11 +42,27 @@ component ConfigButton inherits Rectangle {
         font-family: Tokens.font-sans;
         font-size: 14px * root.s;
         font-weight: 600;
-        color: root.active ? #eef2f8 : #7d8794;
+        color: !root.active ? #7d8794 : root.primary ? #0d1220 : #eef2f8;
         horizontal-alignment: center;
         vertical-alignment: center;
         wrap: no-wrap;
         overflow: elide;
+    }
+
+    Path {
+        visible: root.icon != "";
+        width: 14px * root.s;
+        height: 8.4px * root.s;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        viewbox-width: 10;
+        viewbox-height: 6;
+        fill: transparent;
+        stroke: !root.active ? #7d8794 : root.primary ? #0d1220 : #eef2f8;
+        stroke-width: 1.8px * root.s;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        commands: root.icon == "up" ? "M1 5 L5 1 L9 5" : "M1 1 L5 5 L9 1";
     }
 
     touch := TouchArea {
@@ -56,22 +77,26 @@ component ConfigButton inherits Rectangle {
 component ConfigSection inherits Rectangle {
     in property <string> title;
     in property <float> s: 1.0;
-    background: #18222d;
-    border-radius: 10px * root.s;
+    // Glass card, same material as the page cards.
+    background: #ffffff1f;
+    border-radius: 22px * root.s;
     border-width: 1px;
-    border-color: #ffffff14;
+    border-color: #ffffff2e;
+    drop-shadow-color: #00000040;
+    drop-shadow-blur: 24px * root.s;
+    drop-shadow-offset-y: 10px * root.s;
 
     VerticalLayout {
-        padding: 14px * root.s;
-        spacing: 10px * root.s;
+        padding: 20px * root.s;
+        spacing: 12px * root.s;
 
         Text {
             text: root.title;
-            font-family: Tokens.font-mono;
-            font-size: 12px * root.s;
-            font-weight: 700;
-            letter-spacing: 1px;
-            color: #aab4c0;
+            font-family: Tokens.font-sans;
+            font-size: 12.5px * root.s;
+            font-weight: 600;
+            letter-spacing: 0.6px;
+            color: #ffffff8c;
             wrap: no-wrap;
             overflow: elide;
         }
@@ -102,6 +127,8 @@ export component ConfigScreen inherits Rectangle {
     in property <length> inset-top: 0px;
     in property <length> inset-right: 0px;
     in property <length> inset-bottom: 0px;
+    // Sky phase for the backdrop art.
+    in property <string> phase: "day";
 
     in property <bool> is-default-home: false;
     in property <string> home-name: "Kathmandu";
@@ -115,9 +142,11 @@ export component ConfigScreen inherits Rectangle {
     in property <bool> twelve-hour: true;
     in property <bool> nepali-digits: true;
     in property <string> theme: "Auto";
+    in property <string> refresh-interval: "5 min";
     in property <bool> busy: false;
     in property <[SettingsPlace]> places: [];
     in property <[SettingsPlace]> results: [];
+    in property <[SettingsPageRow]> pages: [];
     in-out property <string> search-query: "";
 
     in property <string> app-version: "0.1.0";
@@ -138,6 +167,7 @@ export component ConfigScreen inherits Rectangle {
     callback toggle-clock();
     callback toggle-nepali();
     callback cycle-theme();
+    callback cycle-refresh();
     callback use-current();
     callback use-fixed();
     callback refresh-weather();
@@ -147,8 +177,12 @@ export component ConfigScreen inherits Rectangle {
     callback place-delete(int);
     callback search(string);
     callback add-result(int);
+    callback toggle-page(string);
+    callback toggle-page-art(string);
     callback open-permissions();
+    callback open-logs();
     callback open-calendars();
+    callback open-keys();
     callback open-server();
     callback open-pairing();
     callback check-updates();
@@ -157,38 +191,105 @@ export component ConfigScreen inherits Rectangle {
     callback toggle-auto-check();
     callback reset-requested();
 
-    background: #101418;
+    background: @linear-gradient(180deg, #19213a 0%, #0d111b 100%);
 
     private property <float> s: Tokens.ui-scale(root.width, root.height);
     private property <length> gutter: root.s * 16px;
     private property <length> avail-w: root.width - root.inset-left - root.inset-right - 2 * root.gutter;
-    private property <length> content-w: min(root.avail-w, 760px * root.s);
-    private property <length> content-x: root.inset-left + root.gutter + (root.avail-w - root.content-w) / 2;
-    private property <length> header-h: 56px * root.s;
+    private property <bool> wide: root.width > root.height;
+    private property <length> side-w: root.wide ? root.avail-w * 0.34 : 0px;
+    private property <length> content-w: root.wide ? root.avail-w - root.side-w - 24px * root.s
+        : min(root.avail-w, 980px * root.s);
+    private property <length> content-x: root.wide ? root.inset-left + root.gutter + root.side-w + 24px * root.s
+        : root.inset-left + root.gutter + (root.avail-w - root.content-w) / 2;
+    private property <length> header-h: root.wide ? 0px : 56px * root.s;
     private property <length> head-y: root.inset-top;
-    private property <length> list-y: root.head-y + root.header-h;
+    private property <length> list-y: root.head-y + root.header-h + (root.wide ? 12px * root.s : 0px);
     private property <length> gap: 12px * root.s;
+
+    // Blurred art behind the glass, like tvOS Settings.
+    Image {
+        width: 100%;
+        height: 100%;
+        source: root.phase == "night" ? @image-url("bg-home-night-blur.png")
+            : root.phase == "dusk" ? @image-url("bg-home-dusk-blur.png")
+            : root.phase == "dawn" ? @image-url("bg-home-dawn-blur.png")
+            : @image-url("bg-home-day-blur.png");
+        image-fit: cover;
+        opacity: root.phase == "night" ? 0.55 : 0.22;
+    }
 
     // Swallow touches so the page swipe underneath never sees them.
     TouchArea { }
 
-    // Header.
-    Text {
+    // Landscape title column: icon, big title, Done.
+    private property <length> side-x: root.inset-left + root.gutter;
+    private property <length> icon-size: min(root.side-w * 0.42, root.height * 0.30);
+    if root.wide : Rectangle {
+        x: root.side-x + (root.side-w - root.icon-size) / 2;
+        y: root.height * 0.16;
+        width: root.icon-size;
+        height: root.icon-size;
+        border-radius: root.icon-size * 0.24;
+        background: @linear-gradient(160deg, #8e9aab 0%, #5c6675 100%);
+        drop-shadow-color: #00000059;
+        drop-shadow-blur: root.icon-size * 0.25;
+        drop-shadow-offset-y: root.icon-size * 0.08;
+        Path {
+            x: parent.width * 0.18;
+            y: parent.height * 0.18;
+            width: parent.width * 0.64;
+            height: parent.height * 0.64;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            fill: transparent;
+            stroke: #ffffff;
+            stroke-width: parent.width * 0.64 * (1.6 / 24.0);
+            stroke-line-cap: round;
+            commands: "M9.71 4.54 L10.54 4.34 L10.80 1.87 L13.20 1.87 L13.46 4.34 L14.29 4.54 L15.65 5.11 L16.38 5.55 L18.31 3.99 L20.01 5.69 L18.45 7.62 L18.89 8.35 L19.46 9.71 L19.66 10.54 L22.13 10.80 L22.13 13.20 L19.66 13.46 L19.46 14.29 L18.89 15.65 L18.45 16.38 L20.01 18.31 L18.31 20.01 L16.38 18.45 L15.65 18.89 L14.29 19.46 L13.46 19.66 L13.20 22.13 L10.80 22.13 L10.54 19.66 L9.71 19.46 L8.35 18.89 L7.62 18.45 L5.69 20.01 L3.99 18.31 L5.55 16.38 L5.11 15.65 L4.54 14.29 L4.34 13.46 L1.87 13.20 L1.87 10.80 L4.34 10.54 L4.54 9.71 L5.11 8.35 L5.55 7.62 L3.99 5.69 L5.69 3.99 L7.62 5.55 L8.35 5.11Z M12 8.8a3.2 3.2 0 1 0 0 6.4a3.2 3.2 0 1 0 0 -6.4z";
+            stroke-line-join: round;
+        }
+    }
+    if root.wide : Text {
+        x: root.side-x;
+        y: root.height * 0.16 + root.icon-size + 20px * root.s;
+        width: root.side-w;
+        height: 52px * root.s;
+        text: "Settings";
+        font-family: Tokens.font-sans;
+        font-size: 40px * root.s;
+        font-weight: 700;
+        color: #ffffff;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if root.wide : ConfigButton {
+        x: root.side-x + (root.side-w - self.width) / 2;
+        y: root.height * 0.16 + root.icon-size + 84px * root.s;
+        width: 120px * root.s;
+        height: Tokens.touch-size(root.s);
+        s: root.s;
+        label: "Done";
+        primary: true;
+        clicked => { root.close-requested(); }
+    }
+
+    // Header (portrait).
+    if !root.wide : Text {
         x: root.content-x;
         y: root.head-y;
         height: root.header-h;
         width: root.content-w - 96px * root.s;
-        text: "GLANCE SETTINGS";
-        font-family: Tokens.font-mono;
-        font-size: 18px * root.s;
+        text: "Settings";
+        font-family: Tokens.font-sans;
+        font-size: 30px * root.s;
         font-weight: 700;
-        letter-spacing: 1px;
         color: #eef2f8;
         vertical-alignment: center;
         wrap: no-wrap;
         overflow: elide;
     }
-    ConfigButton {
+    if !root.wide : ConfigButton {
         x: root.content-x + root.content-w - self.width;
         y: root.head-y + (root.header-h - self.height) / 2;
         width: 88px * root.s;
@@ -198,7 +299,7 @@ export component ConfigScreen inherits Rectangle {
         primary: true;
         clicked => { root.close-requested(); }
     }
-    Rectangle {
+    if !root.wide : Rectangle {
         x: root.content-x;
         y: root.list-y - 1px;
         width: root.content-w;
@@ -206,17 +307,20 @@ export component ConfigScreen inherits Rectangle {
         background: #ffffff1f;
     }
 
+    // In landscape the list covers only the right column, so the title column's Done button
+    // still gets its taps.
+    private property <length> flick-x: root.wide ? root.content-x - root.gutter : 0px;
     Flickable {
-        x: 0;
+        x: root.flick-x;
         y: root.list-y;
-        width: root.width;
+        width: root.width - root.flick-x;
         height: root.height - root.list-y;
         content-width: self.width;
         content-height: column.preferred-height + root.gap + root.inset-bottom + 8px * root.s;
         interactive: true;
 
         column := VerticalLayout {
-            x: root.content-x;
+            x: root.content-x - root.flick-x;
             y: root.gap;
             width: root.content-w;
             spacing: root.gap;
@@ -281,13 +385,13 @@ export component ConfigScreen inherits Rectangle {
                             }
                             ConfigButton {
                                 s: root.s;
-                                label: "↑";
+                                icon: "up";
                                 pad: 6px;
                                 clicked => { root.place-up(idx); }
                             }
                             ConfigButton {
                                 s: root.s;
-                                label: "↓";
+                                icon: "down";
                                 pad: 6px;
                                 clicked => { root.place-down(idx); }
                             }
@@ -329,7 +433,10 @@ export component ConfigScreen inherits Rectangle {
                                 width: 64px * root.s;
                                 label: "Add";
                                 primary: true;
-                                clicked => { root.add-result(idx); }
+                                clicked => {
+                                    search-input.clear-focus();
+                                    root.add-result(idx);
+                                }
                             }
                         }
                     }
@@ -358,7 +465,7 @@ export component ConfigScreen inherits Rectangle {
                             vertical-alignment: center;
                             overflow: elide;
                         }
-                        TextInput {
+                        search-input := TextInput {
                             x: 12px * root.s;
                             width: parent.width - 24px * root.s;
                             height: parent.height;
@@ -368,7 +475,10 @@ export component ConfigScreen inherits Rectangle {
                             color: #eef2f8;
                             vertical-alignment: center;
                             single-line: true;
-                            accepted => { root.search(root.search-query); }
+                            accepted => {
+                                search-input.clear-focus();
+                                root.search(root.search-query);
+                            }
                         }
                     }
                     ConfigButton {
@@ -376,7 +486,15 @@ export component ConfigScreen inherits Rectangle {
                         label: "Search";
                         primary: true;
                         active: !root.busy;
-                        clicked => { root.search(root.search-query); }
+                        clicked => {
+                            search-input.clear-focus();
+                            root.search(root.search-query);
+                        }
+                    }
+                    if search-input.has-focus : ConfigButton {
+                        s: root.s;
+                        label: "Hide keyboard";
+                        clicked => { search-input.clear-focus(); }
                     }
                 }
                 if root.search-status != "" : BodyText {
@@ -427,6 +545,9 @@ export component ConfigScreen inherits Rectangle {
                     BodyText {
                         s: root.s;
                         text: root.weather-status;
+                        // The temperature uses Devanagari digits; Inter has no Devanagari glyphs,
+                        // while Mukta carries both scripts.
+                        font-family: Tokens.font-deva;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                     }
@@ -456,6 +577,27 @@ export component ConfigScreen inherits Rectangle {
                         label: "Calendar accounts";
                         primary: true;
                         clicked => { root.open-calendars(); }
+                    }
+                }
+            }
+
+            // AI usage and GitHub keys.
+            ConfigSection {
+                s: root.s;
+                title: "AI USAGES & GITHUB";
+                BodyText {
+                    s: root.s;
+                    muted: true;
+                    text: "OpenCode Go API key for AI Usages, and a GitHub token for Sessions and Ship.";
+                }
+                ConfigRow {
+                    s: root.s;
+                    Rectangle { horizontal-stretch: 1; }
+                    ConfigButton {
+                        s: root.s;
+                        label: "API keys";
+                        primary: true;
+                        clicked => { root.open-keys(); }
                     }
                 }
             }
@@ -492,6 +634,71 @@ export component ConfigScreen inherits Rectangle {
                         width: 112px * root.s;
                         label: root.theme;
                         clicked => { root.cycle-theme(); }
+                    }
+                }
+            }
+
+            // Auto refresh interval for network-backed pages.
+            ConfigSection {
+                s: root.s;
+                title: "REFRESH";
+                ConfigRow {
+                    s: root.s;
+                    BodyText { s: root.s; text: "Auto refresh"; vertical-alignment: center; horizontal-stretch: 1; }
+                    ConfigButton {
+                        s: root.s;
+                        width: 112px * root.s;
+                        label: root.refresh-interval;
+                        clicked => { root.cycle-refresh(); }
+                    }
+                }
+            }
+
+            // Which dashboard pages appear, and whether each keeps its art.
+            ConfigSection {
+                s: root.s;
+                title: "PAGES";
+                BodyText {
+                    s: root.s;
+                    muted: true;
+                    text: "Swipe order stays the same; hidden pages are skipped.";
+                }
+                VerticalLayout {
+                    spacing: 4px * root.s;
+                    for page in root.pages : Rectangle {
+                        min-height: Tokens.touch-size(root.s);
+                        background: page.shown ? transparent : #ffffff0a;
+                        border-radius: 6px * root.s;
+                        HorizontalLayout {
+                            spacing: 6px * root.s;
+                            padding-left: 6px * root.s;
+                            BodyText {
+                                s: root.s;
+                                text: page.name;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                                wrap: no-wrap;
+                                opacity: page.shown ? 1.0 : 0.55;
+                                horizontal-stretch: 1;
+                            }
+                            ConfigButton {
+                                s: root.s;
+                                width: 68px * root.s;
+                                label: page.shown ? "Shown" : "Hidden";
+                                primary: page.shown;
+                                active: page.can-hide;
+                                pad: 6px;
+                                clicked => { root.toggle-page(page.id); }
+                            }
+                            ConfigButton {
+                                s: root.s;
+                                width: 68px * root.s;
+                                label: page.art ? "Art" : "Plain";
+                                primary: page.art;
+                                pad: 6px;
+                                clicked => { root.toggle-page-art(page.id); }
+                            }
+                        }
                     }
                 }
             }
@@ -533,6 +740,38 @@ export component ConfigScreen inherits Rectangle {
                         s: root.s;
                         label: "Permissions";
                         clicked => { root.open-permissions(); }
+                    }
+                }
+            }
+
+            // Logs.
+            ConfigSection {
+                s: root.s;
+                title: "LOGS";
+                ConfigRow {
+                    s: root.s;
+                    VerticalLayout {
+                        spacing: 2px * root.s;
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        BodyText {
+                            s: root.s;
+                            text: "Logs";
+                            font-weight: 600;
+                            wrap: no-wrap;
+                        }
+                        BodyText {
+                            s: root.s;
+                            muted: true;
+                            text: "Errors recorded by the app";
+                            font-size: 12px * root.s;
+                            wrap: no-wrap;
+                        }
+                    }
+                    ConfigButton {
+                        s: root.s;
+                        label: "View logs";
+                        clicked => { root.open-logs(); }
                     }
                 }
             }

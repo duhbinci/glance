@@ -1,0 +1,184 @@
+// Logs page: every error the app has recorded, newest first.
+
+import { Tokens } from "tokens.slint";
+
+export struct LogEntryView {
+    time: string,
+    category: string,
+    message: string,
+}
+
+component LogActionButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: true;
+    in property <bool> primary: false;
+    callback clicked();
+
+    background: !root.active
+        ? #27303a
+        : (root.primary ? #c3262e : #2d3946);
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: root.active ? #ffffff22 : #ffffff12;
+
+    Text {
+        x: 4px;
+        width: parent.width - 8px;
+        height: parent.height;
+        text: root.label;
+        font-family: Tokens.font-sans;
+        font-size: 13px;
+        font-weight: 600;
+        color: root.active ? #eef2f8 : #7d8794;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+
+    TouchArea {
+        clicked => {
+            if (root.active) {
+                root.clicked();
+            }
+        }
+    }
+}
+
+export component LogsScreen inherits Rectangle {
+    in property <bool> has-entries: false;
+    in property <[LogEntryView]> entries: [];
+    in property <length> inset-left: 0px;
+    in property <length> inset-top: 0px;
+    in property <length> inset-right: 0px;
+    in property <length> inset-bottom: 0px;
+    callback clear-requested();
+    callback close-requested();
+
+    background: @linear-gradient(180deg, #19213a 0%, #0d111b 100%);
+
+    private property <bool> portrait: Tokens.is-portrait(root.width, root.height);
+    private property <length> unit: root.portrait ? root.width : root.height;
+    private property <length> gutter: root.portrait ? 20px : Tokens.gutter(root.width);
+    private property <length> left-x: root.inset-left + root.gutter;
+    private property <length> content-w: root.width - root.left-x - root.inset-right - root.gutter;
+    private property <length> content-top: root.inset-top + 62px;
+    private property <length> list-height: root.height - root.content-top - root.inset-bottom;
+
+    // Header.
+    Text {
+        x: root.left-x;
+        y: root.inset-top + 12px;
+        width: max(0px, root.content-w - 204px);
+        height: 40px;
+        text: "LOGS";
+        font-family: Tokens.font-mono;
+        font-size: Tokens.text-key(root.unit);
+        font-weight: 700;
+        letter-spacing: Tokens.cqh(root.unit, 0.4);
+        color: #eef2f8;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+    LogActionButton {
+        x: root.width - root.inset-right - root.gutter - 100px;
+        y: root.inset-top + 8px;
+        width: 100px;
+        height: 44px;
+        label: "Back";
+        clicked => { root.close-requested(); }
+    }
+    LogActionButton {
+        x: root.width - root.inset-right - root.gutter - 100px - 8px - 88px;
+        y: root.inset-top + 8px;
+        width: 88px;
+        height: 44px;
+        label: "Clear";
+        active: root.has-entries;
+        clicked => { root.clear-requested(); }
+    }
+    Rectangle {
+        x: root.left-x;
+        y: root.inset-top + 56px;
+        width: root.content-w;
+        height: 1px;
+        background: #ffffff1f;
+    }
+
+    Flickable {
+        x: 0;
+        y: root.content-top;
+        width: root.width;
+        height: root.list-height;
+        content-width: self.width;
+        content-height: column.preferred-height + 2 * 12px + root.inset-bottom;
+        interactive: true;
+
+        column := VerticalLayout {
+            x: root.left-x;
+            y: 12px;
+            width: root.content-w;
+            spacing: 8px;
+            alignment: start;
+
+            if !root.has-entries : Text {
+                min-height: 140px;
+                text: "No errors recorded";
+                font-family: Tokens.font-sans;
+                font-size: 14px;
+                font-weight: 500;
+                color: #aab4c0;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            for entry in root.entries : Rectangle {
+                height: row-layout.preferred-height;
+                border-radius: 10px;
+                background: #18222d;
+                border-width: 1px;
+                border-color: #ffffff14;
+
+                row-layout := VerticalLayout {
+                    padding: 10px;
+                    spacing: 4px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: entry.time;
+                            font-family: Tokens.font-mono;
+                            font-size: 11px;
+                            font-weight: 700;
+                            color: #aab4c0;
+                            vertical-alignment: center;
+                            wrap: no-wrap;
+                            overflow: elide;
+                            horizontal-stretch: 0;
+                        }
+                        Text {
+                            text: entry.category;
+                            font-family: Tokens.font-mono;
+                            font-size: 11px;
+                            font-weight: 700;
+                            color: #ff8b92;
+                            vertical-alignment: center;
+                            wrap: no-wrap;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                        }
+                    }
+                    Text {
+                        text: entry.message;
+                        font-family: Tokens.font-sans;
+                        font-size: 13px;
+                        font-weight: 500;
+                        color: #eef2f8;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+}

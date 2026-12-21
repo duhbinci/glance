@@ -1,8 +1,8 @@
-// Claude usage page: one column per Claude profile/account, styled after the PhoneBox Claude screen.
+// AI Usages page: one column per Claude profile/account or OpenCode Go plan, styled after the PhoneBox Claude screen.
 
 import { Tokens } from "tokens.slint";
-import { Marquee } from "components.slint";
-import { ClaudeAccountView } from "work-types.slint";
+import { Marquee, GlassCard, HeroScrim } from "components.slint";
+import { ClaudeAccountView, LimitCardView } from "work-types.slint";
 import { HostPill, WorkPalette } from "work-components.slint";
 
 component PercentValue inherits Rectangle {
@@ -102,50 +102,57 @@ component ClaudeLimitSingle inherits Rectangle {
     private property <length> bar-height: Tokens.cqh(root.base, 2.2);
     private property <length> label-line: root.label-size * 1.25;
     private property <length> when-line: root.when-size * 1.25;
-    private property <length> when-gap-top: Tokens.cqh(root.base, 1.0);
-    private property <length> right-x: Tokens.cqw(root.page-w, 26.25) + Tokens.cqw(root.page-w, 2.5);
 
-    PercentValue {
+    HorizontalLayout {
         x: 0;
         y: 0;
-        box-width: Tokens.cqw(root.page-w, 26.25);
-        box-height: root.height;
-        text: root.pct;
-        value-size: root.value-size;
-        unit-size: root.unit-size;
-        phase: root.phase;
-    }
+        width: root.width;
+        height: root.height;
+        spacing: Tokens.cqw(root.page-w, 2.5);
 
-    UsageLabel {
-        x: root.right-x;
-        y: 0;
-        width: max(0px, root.width - root.right-x);
-        height: root.label-line;
-        text: root.label;
-        label-size: root.label-size;
-        phase: root.phase;
-    }
+        PercentValue {
+            vertical-stretch: 0;
+            box-height: root.height;
+            text: root.pct;
+            value-size: root.value-size;
+            unit-size: root.unit-size;
+            phase: root.phase;
+        }
 
-    Marquee {
-        x: root.right-x;
-        y: root.label-line + root.when-gap-top;
-        width: max(1px, root.width - root.right-x);
-        height: root.when-line;
-        text: root.reset;
-        font-size: root.when-size;
-        font-weight: 500;
-        font-family: Tokens.font-sans;
-        text-color: Tokens.ink-for(root.phase);
-        active: true;
-    }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 0;
 
-    UsageBar {
-        x: root.right-x;
-        y: root.height - root.bar-height;
-        width: max(0px, root.width - root.right-x);
-        value: root.bar;
-        phase: root.phase;
-        bar-height: root.bar-height;
+            UsageLabel {
+                height: root.label-line;
+                text: root.label;
+                label-size: root.label-size;
+                phase: root.phase;
+                overflow: elide;
+            }
+
+            Marquee {
+                height: root.when-line;
+                text: root.reset;
+                font-size: root.when-size;
+                font-weight: 500;
+                font-family: Tokens.font-sans;
+                text-color: Tokens.ink-for(root.phase);
+                active: true;
+            }
+
+            Rectangle {
+                vertical-stretch: 1;
+                background: transparent;
+            }
+
+            UsageBar {
+                height: root.bar-height;
+                value: root.bar;
+                phase: root.phase;
+                bar-height: root.bar-height;
+            }
+        }
     }
 }
 
@@ -351,14 +358,87 @@ component ClaudeCompactColumn inherits Rectangle {
     }
 }
 
+/// Frosted card for one usage limit in the landscape card row.
+component LimitCard inherits GlassCard {
+    in property <string> label;
+    in property <string> pct;
+    in property <float> bar;
+    in property <string> reset;
+    in property <length> unit: 360px;
+
+    private property <length> pad: Tokens.cqh(root.unit, 3.6);
+
+    Text {
+        x: root.pad;
+        y: root.pad;
+        width: root.width - root.pad * 2;
+        height: Tokens.cqh(root.unit, 5.4);
+        text: root.label;
+        font-family: Tokens.font-sans;
+        font-size: Tokens.cqh(root.unit, 4.2);
+        font-weight: 500;
+        color: #ffffffcc;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: elide;
+    }
+    Text {
+        x: root.pad;
+        y: root.pad + Tokens.cqh(root.unit, 5.6);
+        width: root.width - root.pad * 2;
+        height: Tokens.cqh(root.unit, 8.0);
+        text: root.pct + "%";
+        font-family: Tokens.font-sans;
+        font-size: Tokens.cqh(root.unit, 7.6);
+        font-weight: 600;
+        letter-spacing: -(Tokens.cqh(root.unit, 7.6) * 0.03);
+        color: #ffffff;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+    Rectangle {
+        x: root.pad;
+        y: root.height - root.pad - Tokens.cqh(root.unit, 5.0) - Tokens.cqh(root.unit, 1.2);
+        width: root.width - root.pad * 2;
+        height: Tokens.cqh(root.unit, 0.9);
+        border-radius: self.height / 2;
+        background: #ffffff38;
+        Rectangle {
+            x: 0;
+            width: parent.width * clamp(root.bar, 0.0, 1.0);
+            border-radius: self.height / 2;
+            background: #ffffff;
+        }
+    }
+    Text {
+        x: root.pad;
+        y: root.height - root.pad - Tokens.cqh(root.unit, 5.0);
+        width: root.width - root.pad * 2;
+        height: Tokens.cqh(root.unit, 5.0);
+        text: root.reset;
+        font-family: Tokens.font-sans;
+        font-size: Tokens.cqh(root.unit, 3.6);
+        color: #ffffffa6;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: elide;
+    }
+}
+
 export component ClaudePage inherits Rectangle {
     in property <length> inset-left: 0px;
     in property <length> inset-top: 0px;
     in property <length> inset-right: 0px;
     in property <length> inset-bottom: 0px;
+    // Background art switch from Settings.
+    in property <bool> show-art: true;
     in property <[ClaudeAccountView]> accounts;
+    // Landscape card row: every limit after the hero, built in Rust.
+    in property <[LimitCardView]> cards;
     in property <string> empty-text: "Claude usage is not available yet.";
     in property <string> phase: "day";
+    callback refresh-requested();
 
     private property <bool> portrait: root.width < root.height;
     private property <length> base: root.portrait ? root.width : root.height;
@@ -367,6 +447,9 @@ export component ClaudePage inherits Rectangle {
     private property <length> content-width: max(0px, root.width - root.inset-left - root.inset-right
         - Tokens.gutter(root.width) * 2);
     private property <int> count: root.accounts.length;
+    private property <color> ink: Tokens.ink-for(root.phase);
+    private property <float> ui-s: Tokens.ui-scale(root.width, root.height);
+    private property <length> refresh-size: Tokens.touch-size(root.ui-s);
 
     private property <length> single-limit-height: Tokens.cqh(root.base, 22.2);
     private property <length> single-gap: Tokens.cqh(root.base, 5.6);
@@ -405,6 +488,7 @@ export component ClaudePage inherits Rectangle {
         y: 0;
         width: 100%;
         height: 100%;
+        visible: root.show-art;
         source: root.phase == "night" ? @image-url("bg-claude-night.png")
             : root.phase == "dusk" ? @image-url("bg-claude-dusk.png")
             : root.phase == "dawn" ? @image-url("bg-claude-dawn.png")
@@ -412,15 +496,15 @@ export component ClaudePage inherits Rectangle {
         image-fit: cover;
     }
 
-    HorizontalLayout {
+    if root.portrait : HorizontalLayout {
         x: root.pad-left;
         y: root.pad-top;
-        width: root.content-width;
+        width: root.content-width - root.refresh-size - 8px * root.ui-s;
         height: root.head-height;
         spacing: Tokens.cqw(root.width, 1.2);
 
         Text {
-            text: "Claude";
+            text: "AI Usages";
             font-family: Tokens.font-sans;
             font-size: root.title-size;
             font-weight: 600;
@@ -451,7 +535,20 @@ export component ClaudePage inherits Rectangle {
         }
     }
 
-    if (root.count == 0) : Text {
+    // One glass card behind the usage columns.
+    private property <length> card-pad: Tokens.cqh(root.base, 3.2);
+    if (root.portrait && root.count > 0) : GlassCard {
+        x: root.pad-left - root.card-pad;
+        y: (root.portrait ? root.accounts-top : root.landscape-columns-top) - root.card-pad;
+        width: root.content-width + root.card-pad * 2;
+        height: (root.portrait ? root.stack-height
+                : root.count <= 1 ? root.single-column-height : root.compact-column-height)
+            + root.card-pad * 2;
+        radius: Tokens.cqh(root.base, 4.2);
+        phase: root.phase;
+    }
+
+    if (root.portrait && root.count == 0) : Text {
         x: root.pad-left;
         y: root.portrait ? root.accounts-top : root.landscape-columns-top;
         width: root.content-width;
@@ -499,37 +596,156 @@ export component ClaudePage inherits Rectangle {
         }
     }
 
-    if (!root.portrait && root.count == 1) : ClaudeSingleColumn {
-        x: root.pad-left;
-        y: root.landscape-columns-top;
-        width: root.content-width;
-        height: root.single-column-height;
-        account: root.accounts[0];
-        phase: root.phase;
-        base: root.base;
-        page-w: root.width;
-        column-height: root.single-column-height;
-        limit-height: root.single-limit-height;
+    // ---------------------------------------------------------------- landscape (Top Shelf)
+    // Hero: the first account's 5-hour limit. Cards: every other limit, at most four.
+    private property <length> dh: min(root.height, root.width * 0.45);
+    private property <length> dw: root.dh * 2.2222;
+    private property <length> l-side: root.inset-left + Tokens.cqw(root.dw, 4.0);
+    private property <length> l-right: root.dw - root.inset-right - Tokens.cqw(root.dw, 4.0);
+    private property <length> l-eyebrow-size: Tokens.cqh(root.dh, 4.6);
+    private property <length> l-eyebrow-y: root.inset-top + Tokens.cqh(root.dh, 8.0);
+    private property <length> l-hero-size: Tokens.cqh(root.dh, 29.0);
+    private property <length> l-hero-y: root.l-eyebrow-y + root.l-eyebrow-size * 1.2;
+    private property <length> l-hero-w: Tokens.cqw(root.dw, 52.0);
+    private property <length> l-track-y: root.l-hero-y + root.l-hero-size * 1.08;
+    private property <length> l-hint-y: root.l-track-y + Tokens.cqh(root.dh, 2.6);
+    private property <length> l-card-gap: Tokens.cqw(root.dw, 1.5);
+    private property <length> l-card-h: Tokens.cqh(root.dh, 28.0);
+    private property <length> l-card-y: root.dh - root.inset-bottom - Tokens.cqh(root.dh, 8.0) - root.l-card-h;
+    private property <int> l-cards: root.cards.length;
+    private property <int> l-slots: max(3, min(root.l-cards, 4));
+    private property <length> l-card-w: (root.l-right - root.l-side - root.l-card-gap * (root.l-slots - 1)) / root.l-slots;
+    private property <image> blur-art: root.phase == "night" ? @image-url("bg-claude-night-blur.png")
+        : root.phase == "dusk" ? @image-url("bg-claude-dusk-blur.png")
+        : root.phase == "dawn" ? @image-url("bg-claude-dawn-blur.png")
+        : @image-url("bg-claude-day-blur.png");
+
+    if !root.portrait : HeroScrim {
+        width: root.width;
+        height: root.height;
+    }
+    if !root.portrait : Text {
+        x: root.l-side;
+        y: root.l-eyebrow-y;
+        width: root.l-hero-w;
+        height: root.l-eyebrow-size * 1.2;
+        text: root.count == 0 ? "AI Usages" : "AI Usages  ·  " + root.accounts[0].label + "  ·  5-hour";
+        font-family: Tokens.font-sans;
+        font-size: root.l-eyebrow-size;
+        font-weight: 500;
+        color: #ffffffcc;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: elide;
+    }
+    if !root.portrait && root.count == 0 : Text {
+        x: root.l-side;
+        y: root.l-hero-y;
+        width: root.l-hero-w;
+        height: root.l-hero-size;
+        text: root.empty-text;
+        font-family: Tokens.font-sans;
+        font-size: Tokens.cqh(root.dh, 7.5);
+        font-weight: 600;
+        color: #ffffff;
+        vertical-alignment: center;
+        wrap: word-wrap;
+    }
+    if !root.portrait && root.count > 0 : Text {
+        x: root.l-side - root.l-hero-size * 0.04;
+        y: root.l-hero-y;
+        width: root.l-hero-w;
+        height: root.l-hero-size * 1.08;
+        text: root.accounts[0].five_pct + "%";
+        font-family: Tokens.font-sans;
+        font-size: root.l-hero-size;
+        font-weight: 600;
+        letter-spacing: -(root.l-hero-size * 0.035);
+        color: #ffffff;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+    if !root.portrait && root.count > 0 : Rectangle {
+        x: root.l-side;
+        y: root.l-track-y;
+        width: Tokens.cqw(root.dw, 30.0);
+        height: Tokens.cqh(root.dh, 1.0);
+        border-radius: self.height / 2;
+        background: #ffffff38;
+        Rectangle {
+            x: 0;
+            width: parent.width * clamp(root.accounts[0].five_bar, 0.0, 1.0);
+            border-radius: self.height / 2;
+            background: #ffffff;
+        }
+    }
+    if !root.portrait && root.count > 0 : Text {
+        x: root.l-side;
+        y: root.l-hint-y;
+        width: root.l-hero-w;
+        height: Tokens.cqh(root.dh, 5.2);
+        text: root.accounts[0].age == "" ? root.accounts[0].five_reset
+            : root.accounts[0].five_reset + "  ·  " + root.accounts[0].age;
+        font-family: Tokens.font-sans;
+        font-size: Tokens.cqh(root.dh, 4.0);
+        color: #ffffffa6;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: elide;
     }
 
-    if (!root.portrait && root.count > 1) : HorizontalLayout {
-        x: root.pad-left;
-        y: root.landscape-columns-top;
-        width: root.content-width;
-        height: root.compact-column-height;
-        spacing: root.column-gap;
+    for card[i] in root.cards : LimitCard {
+        visible: !root.portrait && i < 4;
+        x: root.l-side + (root.l-card-w + root.l-card-gap) * i;
+        y: root.l-card-y;
+        width: root.l-card-w;
+        height: root.l-card-h;
+        radius: Tokens.cqh(root.dh, 3.4);
+        phase: root.phase;
+        backdrop: root.blur-art;
+        page-w: root.width;
+        page-h: root.height;
+        unit: root.dh;
+        label: card.label;
+        pct: card.pct;
+        bar: card.bar;
+        reset: card.reset;
+    }
 
-        for account in root.accounts : ClaudeCompactColumn {
-            horizontal-stretch: 1;
-            width: root.column-width;
-            height: root.compact-column-height;
-            account: account;
-            phase: root.phase;
-            base: root.base;
-            page-w: root.width;
-            count: root.count;
-            column-height: root.compact-column-height;
-            limit-height: root.compact-limit-height;
+    // Manual refresh: re-fetches AI usage and GitHub data from the top-right corner.
+    Rectangle {
+        x: root.portrait
+            ? root.pad-left + root.content-width - root.refresh-size
+            : root.width - root.inset-right - 16px * root.ui-s - root.refresh-size;
+        y: root.portrait
+            ? root.pad-top + (root.head-height - root.refresh-size) / 2
+            : root.inset-top + 16px * root.ui-s;
+        width: root.refresh-size;
+        height: root.refresh-size;
+        border-radius: root.refresh-size / 2;
+        background: refresh-touch.pressed
+            ? root.ink.with-alpha(0.16)
+            : root.ink.with-alpha(0.08);
+        border-width: 1px;
+        border-color: root.ink.with-alpha(0.30);
+        animate background { duration: 120ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+        transform-scale: refresh-touch.pressed ? 1.06 : 1.0;
+        animate transform-scale { duration: 160ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+
+        Text {
+            width: 100%;
+            height: 100%;
+            text: "↻";
+            font-family: Tokens.font-sans;
+            font-size: 22px * root.ui-s;
+            font-weight: 600;
+            color: Tokens.ink-for(root.phase);
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        refresh-touch := TouchArea {
+            clicked => { root.refresh-requested(); }
         }
     }
 }

@@ -32,6 +32,8 @@ global CustomTheme {
 
 component CustomButton inherits Rectangle {
     in property <string> label;
+    /// "up" or "down" draws a chevron instead of the text label (no font glyph needed).
+    in property <string> icon;
     in property <length> text-size: 12px;
     in property <bool> primary: false;
     in property <bool> active: false;
@@ -56,7 +58,23 @@ component CustomButton inherits Rectangle {
         horizontal-alignment: center;
         vertical-alignment: center;
         wrap: no-wrap;
-        overflow: clip;
+        overflow: elide;
+    }
+
+    Path {
+        visible: root.icon != "";
+        width: root.text-size * 0.95;
+        height: root.text-size * 0.6;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        viewbox-width: 10;
+        viewbox-height: 6;
+        fill: transparent;
+        stroke: root.ink-color;
+        stroke-width: 1.6px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        commands: root.icon == "up" ? "M1 5 L5 1 L9 5" : "M1 1 L5 5 L9 1";
     }
 
     TouchArea {
@@ -147,7 +165,7 @@ component PageRowView inherits Rectangle {
         y: 2px;
         width: root.control-w;
         height: root.height - 4px;
-        label: "\u{2191}";
+        icon: "up";
         text-size: root.text-size;
         clicked => { root.up(); }
     }
@@ -156,7 +174,7 @@ component PageRowView inherits Rectangle {
         y: 2px;
         width: root.control-w;
         height: root.height - 4px;
-        label: "\u{2193}";
+        icon: "down";
         text-size: root.text-size;
         clicked => { root.down(); }
     }
@@ -209,7 +227,7 @@ component WidgetRowView inherits Rectangle {
         y: 2px;
         width: root.control-w;
         height: root.height - 4px;
-        label: "\u{2191}";
+        icon: "up";
         text-size: root.text-size;
         clicked => { root.up(); }
     }
@@ -218,7 +236,7 @@ component WidgetRowView inherits Rectangle {
         y: 2px;
         width: root.control-w;
         height: root.height - 4px;
-        label: "\u{2193}";
+        icon: "down";
         text-size: root.text-size;
         clicked => { root.down(); }
     }
@@ -299,11 +317,11 @@ export component CustomPageScreen inherits Rectangle {
     private property <length> editor-header-h: root.header-row-h;
 
     private property <length> floor: Tokens.text-floor(root.height);
-    private property <length> title-size: max(root.floor, min(Tokens.text-callout(root.height), root.header-row-h * 0.55));
+    private property <length> title-size: max(root.floor, min(Tokens.text-callout(root.height), root.header-row-h * 0.55, root.safe-w * 0.085));
     private property <length> button-h: max(42px, min(root.height * 0.13, 54px));
-    private property <length> button-text: max(root.floor, min(Tokens.text-caption(root.height), root.button-h * 0.48));
+    private property <length> button-text: max(root.floor, min(Tokens.text-caption(root.height), root.button-h * 0.32));
     private property <length> header-gap-x: max(6px, min(root.safe-w * 0.012, 12px));
-    private property <length> edit-w: max(72px, min(root.safe-w * 0.12, 140px));
+    private property <length> edit-w: max(84px, min(root.safe-w * 0.12, 140px));
     private property <length> nav-w: max(44px, min(root.safe-w * 0.07, 64px));
     private property <length> edit-x: root.safe-x + root.safe-w - root.edit-w;
     private property <length> next-x: root.edit-x - root.header-gap-x - root.nav-w;
@@ -428,7 +446,7 @@ export component CustomPageScreen inherits Rectangle {
             x: 0;
             y: root.height * 0.18;
             width: parent.width;
-            height: max(root.floor * 1.5, 24px);
+            height: max(root.floor * 3.0, parent.height * 0.4);
             text: "No custom pages yet. Tap New to add one.";
             font-family: Tokens.font-sans;
             font-size: max(root.floor, min(Tokens.text-key(root.height), root.height * 0.06));
@@ -436,8 +454,8 @@ export component CustomPageScreen inherits Rectangle {
             color: Tokens.ink-for(root.phase);
             horizontal-alignment: center;
             vertical-alignment: center;
-            wrap: no-wrap;
-            overflow: clip;
+            wrap: word-wrap;
+            overflow: elide;
         }
     }
 

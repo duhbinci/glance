@@ -1,0 +1,309 @@
+// Provision confirmation: a paired PC wants to save a key, token or calendar login on the phone.
+// Same frosted tvOS look as API keys and Calendar accounts. The secret itself never reaches this
+// file: only the helper name, what kind of item it is, and how long the value is.
+
+import { Tokens } from "tokens.slint";
+
+// Pill button: solid white for the primary action, subtle glass otherwise.
+component Pill inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    in property <float> s: 1.0;
+    callback clicked();
+
+    min-height: Tokens.touch-size(root.s);
+    min-width: Tokens.touch-size(root.s);
+    preferred-width: label-text.preferred-width + 32px * root.s;
+    horizontal-stretch: 0;
+    border-radius: self.height / 2;
+    border-width: 1px;
+    border-color: #ffffff2e;
+    background: touch.pressed
+        ? (root.primary ? #ffffffcc : #ffffff33)
+        : (root.primary ? #ffffffee : #ffffff1f);
+    animate background { duration: 120ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+
+    label-text := Text {
+        x: 4px * root.s;
+        width: parent.width - 8px * root.s;
+        height: parent.height;
+        text: root.label;
+        font-family: Tokens.font-sans;
+        font-size: 15px * root.s;
+        font-weight: 600;
+        color: root.primary ? #0d1220 : #eef2f8;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: elide;
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// Frosted card with a small uppercase grey label.
+component Card inherits Rectangle {
+    in property <string> title;
+    in property <float> s: 1.0;
+    background: #ffffff14;
+    border-radius: 22px * root.s;
+    border-width: 1px;
+    border-color: #ffffff24;
+    drop-shadow-color: #00000040;
+    drop-shadow-blur: 24px * root.s;
+    drop-shadow-offset-y: 10px * root.s;
+
+    VerticalLayout {
+        padding: 18px * root.s;
+        spacing: 8px * root.s;
+        Text {
+            text: root.title;
+            font-family: Tokens.font-sans;
+            font-size: 12.5px * root.s;
+            font-weight: 600;
+            letter-spacing: 0.6px;
+            color: #ffffff8c;
+            wrap: no-wrap;
+            overflow: elide;
+        }
+        @children
+    }
+}
+
+component Body inherits Text {
+    in property <float> s: 1.0;
+    in property <bool> muted: false;
+    font-family: Tokens.font-sans;
+    font-size: (root.muted ? 13px : 15px) * root.s;
+    font-weight: root.muted ? 400 : 500;
+    color: root.muted ? #aab4c0 : #eef2f8;
+    wrap: word-wrap;
+}
+
+export component ProvisionPage inherits Rectangle {
+    in property <length> inset-left: 0px;
+    in property <length> inset-top: 0px;
+    in property <length> inset-right: 0px;
+    in property <length> inset-bottom: 0px;
+    // Sky phase for the backdrop art.
+    in property <string> phase: "day";
+
+    // Name of the PC that sent it.
+    in property <string> helper;
+    // "OpenCode Go API key", "GitHub token", "Calendar link", "CalDAV account", ...
+    in property <string> kind;
+    // Optional name, and server and user for CalDAV, one per line.
+    in property <string> detail;
+    // What saving does.
+    in property <string> note;
+    // "52 characters, hidden"
+    in property <string> size;
+    // An existing value will be overwritten.
+    in property <bool> replace: false;
+    // More requests waiting behind this one.
+    in property <int> waiting: 0;
+
+    callback save();
+    callback decline();
+
+    background: @linear-gradient(180deg, #19213a 0%, #0d111b 100%);
+
+    private property <float> s: Tokens.ui-scale(root.width, root.height);
+    private property <length> gutter: 16px * root.s;
+    private property <length> gap: 12px * root.s;
+    private property <length> avail-w: root.width - root.inset-left - root.inset-right - 2 * root.gutter;
+    private property <bool> wide: root.width > root.height;
+    private property <length> side-w: root.wide ? root.avail-w * 0.34 : 0px;
+    private property <length> side-x: root.inset-left + root.gutter;
+    private property <length> content-w: root.wide ? root.avail-w - root.side-w - 24px * root.s
+        : min(root.avail-w, 640px * root.s);
+    private property <length> content-x: root.wide ? root.side-x + root.side-w + 24px * root.s
+        : root.inset-left + root.gutter + (root.avail-w - root.content-w) / 2;
+    private property <length> button-h: Tokens.touch-size(root.s);
+    // Portrait: fixed button row at the bottom; landscape: buttons sit under the title.
+    private property <length> footer-h: root.wide ? 0px
+        : root.button-h + 2 * root.gap + root.inset-bottom;
+    private property <length> header-h: root.wide ? 0px : 92px * root.s;
+    private property <string> waiting-text: root.waiting == 1 ? "1 more waiting" : root.waiting + " more waiting";
+
+    Image {
+        width: 100%;
+        height: 100%;
+        source: root.phase == "night" ? @image-url("bg-home-night-blur.png")
+            : root.phase == "dusk" ? @image-url("bg-home-dusk-blur.png")
+            : root.phase == "dawn" ? @image-url("bg-home-dawn-blur.png")
+            : @image-url("bg-home-day-blur.png");
+        image-fit: cover;
+        opacity: root.phase == "night" ? 0.55 : 0.22;
+    }
+    // Swallow touches so the page underneath never sees them.
+    TouchArea { }
+
+    // Landscape: title, sender and buttons in the left column.
+    if root.wide : VerticalLayout {
+        x: root.side-x;
+        y: root.inset-top;
+        width: root.side-w;
+        height: root.height - root.inset-top - root.inset-bottom;
+        alignment: center;
+        spacing: 8px * root.s;
+        Text {
+            text: "Save a secret?";
+            font-family: Tokens.font-sans;
+            font-size: 30px * root.s;
+            font-weight: 700;
+            color: #ffffff;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        Text {
+            text: "from " + root.helper;
+            font-family: Tokens.font-sans;
+            font-size: 14px * root.s;
+            color: #aab4c0;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        Rectangle { height: 8px * root.s; }
+        Pill {
+            s: root.s;
+            label: "Save";
+            primary: true;
+            clicked => { root.save(); }
+        }
+        Pill {
+            s: root.s;
+            label: "Decline";
+            clicked => { root.decline(); }
+        }
+        if root.waiting > 0 : Text {
+            text: root.waiting-text;
+            font-family: Tokens.font-sans;
+            font-size: 12.5px * root.s;
+            color: #8d98a6;
+            horizontal-alignment: center;
+        }
+    }
+
+    // Portrait: title and sender on top.
+    if !root.wide : VerticalLayout {
+        x: root.content-x;
+        y: root.inset-top;
+        width: root.content-w;
+        height: root.header-h;
+        alignment: center;
+        spacing: 2px * root.s;
+        Text {
+            text: "Save a secret?";
+            font-family: Tokens.font-sans;
+            font-size: 28px * root.s;
+            font-weight: 700;
+            color: #eef2f8;
+            overflow: elide;
+            wrap: no-wrap;
+        }
+        Text {
+            text: "from " + root.helper;
+            font-family: Tokens.font-sans;
+            font-size: 14px * root.s;
+            color: #aab4c0;
+            overflow: elide;
+            wrap: no-wrap;
+        }
+    }
+
+    private property <length> list-y: root.inset-top + root.header-h;
+    private property <length> list-h: root.height - root.list-y - root.footer-h - (root.wide ? root.inset-bottom : 0px);
+    Flickable {
+        x: 0px;
+        y: root.list-y;
+        width: root.width;
+        height: root.list-h;
+        content-width: self.width;
+        content-height: column.preferred-height + 2 * root.gap;
+        interactive: column.preferred-height + 2 * root.gap > self.height;
+
+        column := VerticalLayout {
+            x: root.content-x;
+            y: root.gap;
+            width: root.content-w;
+            spacing: root.gap;
+            alignment: start;
+
+            Card {
+                s: root.s;
+                title: "WHAT IT IS";
+                Text {
+                    text: root.kind;
+                    font-family: Tokens.font-sans;
+                    font-size: 21px * root.s;
+                    font-weight: 700;
+                    color: #ffffff;
+                    wrap: word-wrap;
+                }
+                if root.detail != "" : Body { s: root.s; text: root.detail; }
+                Body { s: root.s; muted: true; text: "Value " + root.size; }
+                if root.replace : Rectangle {
+                    height: 30px * root.s;
+                    border-radius: self.height / 2;
+                    background: #f2c23026;
+                    border-width: 1px;
+                    border-color: #f2c23066;
+                    horizontal-stretch: 0;
+                    Text {
+                        width: parent.width;
+                        height: parent.height;
+                        text: "Replace existing";
+                        font-family: Tokens.font-sans;
+                        font-size: 13px * root.s;
+                        font-weight: 600;
+                        color: #f6d36b;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            Card {
+                s: root.s;
+                title: "IF YOU SAVE";
+                Body { s: root.s; text: root.note; }
+                Body {
+                    s: root.s;
+                    muted: true;
+                    text: "Sent over your paired, encrypted connection. The value is never shown.";
+                }
+            }
+
+            if !root.wide && root.waiting > 0 : Text {
+                text: root.waiting-text;
+                font-family: Tokens.font-sans;
+                font-size: 12.5px * root.s;
+                color: #8d98a6;
+                horizontal-alignment: center;
+            }
+        }
+    }
+
+    if !root.wide : HorizontalLayout {
+        x: root.content-x;
+        y: root.height - root.footer-h + root.gap;
+        width: root.content-w;
+        height: root.button-h;
+        spacing: 12px * root.s;
+        Pill {
+            s: root.s;
+            label: "Decline";
+            horizontal-stretch: 1;
+            clicked => { root.decline(); }
+        }
+        Pill {
+            s: root.s;
+            label: "Save";
+            primary: true;
+            horizontal-stretch: 1;
+            clicked => { root.save(); }
+        }
+    }
+}

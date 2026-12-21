@@ -1,7 +1,7 @@
-// Calendar accounts screen: Microsoft, iCloud/CalDAV and ICS account management.
+// Calendar accounts screen: Google/phone accounts, Microsoft, iCloud/CalDAV and ICS links.
+// Same tvOS look as Settings: title column with Done on the left, frosted cards on the right.
 
 import { Tokens } from "tokens.slint";
-import { LineEdit, ScrollView } from "std-widgets.slint";
 
 export struct AccountRowData {
     id: string,
@@ -21,34 +21,43 @@ export struct CalendarRowData {
     include-on-home: bool,
 }
 
-component AccountsButton inherits Rectangle {
+// Pill button: solid white for the primary action, subtle glass otherwise.
+component Pill inherits Rectangle {
     in property <string> label;
     in property <bool> active: true;
     in property <bool> primary: false;
+    in property <float> s: 1.0;
     callback clicked();
 
-    background: !root.active
-        ? #27303a
-        : (root.primary ? #c3262e : #2d3946);
-    border-radius: 8px;
+    min-height: Tokens.touch-size(root.s);
+    min-width: Tokens.touch-size(root.s);
+    preferred-width: label-text.preferred-width + 32px * root.s;
+    horizontal-stretch: 0;
+    border-radius: self.height / 2;
     border-width: 1px;
-    border-color: root.active ? #ffffff22 : #ffffff12;
+    border-color: root.active ? #ffffff2e : #ffffff14;
+    background: !root.active
+        ? #ffffff0d
+        : (touch.pressed
+            ? (root.primary ? #ffffffcc : #ffffff33)
+            : (root.primary ? #ffffffee : #ffffff1f));
+    animate background { duration: 120ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
 
-    Text {
-        x: 4px;
-        width: parent.width - 8px;
+    label-text := Text {
+        x: 4px * root.s;
+        width: parent.width - 8px * root.s;
         height: parent.height;
         text: root.label;
         font-family: Tokens.font-sans;
-        font-size: 12px;
+        font-size: 14px * root.s;
         font-weight: 600;
-        color: root.active ? #eef2f8 : #7d8794;
+        color: !root.active ? #7d8794 : root.primary ? #0d1220 : #eef2f8;
         horizontal-alignment: center;
         vertical-alignment: center;
         wrap: no-wrap;
-        overflow: clip;
+        overflow: elide;
     }
-    TouchArea {
+    touch := TouchArea {
         clicked => {
             if (root.active) {
                 root.clicked();
@@ -57,11 +66,178 @@ component AccountsButton inherits Rectangle {
     }
 }
 
+// Frosted card with a small uppercase grey label, like the Settings sections.
+component Card inherits Rectangle {
+    in property <string> title;
+    in property <float> s: 1.0;
+    background: #ffffff14;
+    border-radius: 22px * root.s;
+    border-width: 1px;
+    border-color: #ffffff24;
+    drop-shadow-color: #00000040;
+    drop-shadow-blur: 24px * root.s;
+    drop-shadow-offset-y: 10px * root.s;
+
+    VerticalLayout {
+        padding: 18px * root.s;
+        spacing: 10px * root.s;
+        Text {
+            text: root.title;
+            font-family: Tokens.font-sans;
+            font-size: 12.5px * root.s;
+            font-weight: 600;
+            letter-spacing: 0.6px;
+            color: #ffffff8c;
+            wrap: no-wrap;
+            overflow: elide;
+        }
+        @children
+    }
+}
+
+component Body inherits Text {
+    in property <float> s: 1.0;
+    in property <bool> muted: false;
+    font-family: Tokens.font-sans;
+    font-size: (root.muted ? 12.5px : 14px) * root.s;
+    font-weight: root.muted ? 400 : 500;
+    color: root.muted ? #aab4c0 : #eef2f8;
+    wrap: word-wrap;
+    overflow: elide;
+}
+
+// Labelled dark rounded text input.
+component Field inherits VerticalLayout {
+    in property <string> label;
+    in property <string> placeholder;
+    in property <bool> password: false;
+    in property <float> s: 1.0;
+    in-out property <string> text;
+    spacing: 4px * root.s;
+
+    Text {
+        text: root.label;
+        font-family: Tokens.font-sans;
+        font-size: 12px * root.s;
+        font-weight: 600;
+        color: #aab4c0;
+        wrap: no-wrap;
+        overflow: elide;
+    }
+    Rectangle {
+        min-height: Tokens.touch-size(root.s);
+        border-radius: 12px * root.s;
+        background: #0e151d;
+        border-width: 1px;
+        border-color: input.has-focus ? #ffffff66 : #ffffff1f;
+        clip: true;
+        if root.text == "" : Text {
+            x: 14px * root.s;
+            width: parent.width - 28px * root.s;
+            height: parent.height;
+            text: root.placeholder;
+            font-family: Tokens.font-sans;
+            font-size: 14px * root.s;
+            color: #6b7583;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        input := TextInput {
+            x: 14px * root.s;
+            width: parent.width - 28px * root.s;
+            height: parent.height;
+            text <=> root.text;
+            font-family: Tokens.font-sans;
+            font-size: 14px * root.s;
+            color: #eef2f8;
+            vertical-alignment: center;
+            single-line: true;
+            input-type: root.password ? InputType.password : InputType.text;
+        }
+    }
+}
+
+// iOS-style switch with a caption, 44 px touch target.
+component Switch inherits Rectangle {
+    in property <bool> on;
+    in property <string> caption;
+    in property <float> s: 1.0;
+    callback toggled();
+
+    min-height: Tokens.touch-size(root.s);
+    width: 58px * root.s;
+    horizontal-stretch: 0;
+
+    Text {
+        y: 0;
+        width: parent.width;
+        height: 14px * root.s;
+        text: root.caption;
+        font-family: Tokens.font-sans;
+        font-size: 10.5px * root.s;
+        font-weight: 600;
+        color: #aab4c0;
+        horizontal-alignment: center;
+    }
+    track := Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 17px * root.s;
+        width: 44px * root.s;
+        height: 26px * root.s;
+        border-radius: self.height / 2;
+        background: root.on ? #ffffffee : #ffffff24;
+        animate background { duration: 160ms; }
+        Rectangle {
+            x: root.on ? parent.width - self.width - 3px * root.s : 3px * root.s;
+            y: 3px * root.s;
+            width: 20px * root.s;
+            height: 20px * root.s;
+            border-radius: self.height / 2;
+            background: root.on ? #0d1220 : #eef2f8;
+            animate x { duration: 160ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+        }
+    }
+    TouchArea {
+        clicked => { root.toggled(); }
+    }
+}
+
+// One segment of the provider selector.
+component Segment inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected;
+    in property <float> s: 1.0;
+    callback clicked();
+    min-height: 40px * root.s;
+    horizontal-stretch: 1;
+    border-radius: self.height / 2;
+    background: root.selected ? #ffffffee : touch.pressed ? #ffffff1f : transparent;
+    animate background { duration: 140ms; }
+    Text {
+        x: 4px;
+        width: parent.width - 8px;
+        height: parent.height;
+        text: root.label;
+        font-family: Tokens.font-sans;
+        font-size: 13px * root.s;
+        font-weight: 600;
+        color: root.selected ? #0d1220 : #eef2f8;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
 export component CalendarAccountsPage inherits Rectangle {
     in property <length> inset-left: 0px;
     in property <length> inset-top: 0px;
     in property <length> inset-right: 0px;
     in property <length> inset-bottom: 0px;
+    // Sky phase for the backdrop art.
+    in property <string> phase: "day";
 
     in property <[AccountRowData]> accounts: [];
     in property <[CalendarRowData]> calendars: [];
@@ -99,596 +275,508 @@ export component CalendarAccountsPage inherits Rectangle {
     callback set-add-mode(string);
     callback dismiss-status();
 
-    background: #101418;
-    private property <color> ink: #eef2f8;
-    private property <color> soft: #aab4c0;
-    private property <color> accent: #ff5a62;
-    private property <bool> portrait: Tokens.is-portrait(root.width, root.height);
-    private property <length> gutter: root.portrait ? 20px : Tokens.gutter(root.width);
-    private property <length> content-w: root.width - root.inset-left - root.inset-right - 2 * root.gutter;
-    private property <length> left-x: root.inset-left + root.gutter;
-    private property <length> left-w: root.portrait ? root.content-w : root.content-w * 0.44;
-    private property <length> right-x: root.portrait ? root.left-x : root.left-x + root.left-w + 16px;
-    private property <length> right-w: root.portrait
-        ? root.content-w
-        : root.width - root.inset-right - root.gutter - root.right-x;
-    private property <length> header-h: root.portrait ? 88px : 56px;
-    private property <length> top-y: root.inset-top + root.header-h;
-    private property <length> body-h: root.height - root.top-y - root.inset-bottom - 12px;
-    private property <length> account-h: root.portrait ? root.body-h * 0.20 : root.body-h * 0.50;
-    private property <length> calendar-h: root.portrait ? root.body-h * 0.20 : root.body-h * 0.50 - 42px;
-    private property <length> calendar-label-y: root.portrait
-        ? root.top-y + 18px + root.account-h + 10px
-        : root.top-y + 24px + root.body-h * 0.50;
-    private property <length> calendar-box-y: root.portrait
-        ? root.calendar-label-y + 16px
-        : root.top-y + 42px + root.body-h * 0.50;
-    // The direct sign-in form starts below the two lists in portrait and beside them in landscape.
-    private property <length> right-y: root.portrait
-        ? root.calendar-box-y + root.calendar-h + 12px
-        : root.top-y;
-    private property <length> form-height: root.add-mode == "caldav"
-        ? 246px
-        : root.add-mode == "ics" ? 200px : 254px;
+    background: @linear-gradient(180deg, #19213a 0%, #0d111b 100%);
 
-    // Header: where to sign in, plus Android's own phone-account screen entries.
-    private property <length> back-x: root.width - root.inset-right - root.gutter - 86px;
-    Text {
-        x: root.left-x;
-        y: root.inset-top + 4px;
-        width: root.portrait ? root.content-w - 76px : root.left-w;
-        height: 22px;
-        text: "CALENDAR ACCOUNTS";
-        font-family: Tokens.font-mono;
-        font-size: 18px;
+    private property <float> s: Tokens.ui-scale(root.width, root.height);
+    private property <length> gutter: 16px * root.s;
+    private property <length> avail-w: root.width - root.inset-left - root.inset-right - 2 * root.gutter;
+    private property <bool> wide: root.width > root.height;
+    private property <length> side-w: root.wide ? root.avail-w * 0.30 : 0px;
+    private property <length> content-w: root.wide ? root.avail-w - root.side-w - 24px * root.s
+        : min(root.avail-w, 980px * root.s);
+    private property <length> content-x: root.wide ? root.inset-left + root.gutter + root.side-w + 24px * root.s
+        : root.inset-left + root.gutter + (root.avail-w - root.content-w) / 2;
+    private property <length> header-h: root.wide ? 0px : 56px * root.s;
+    private property <length> list-y: root.inset-top + root.header-h;
+    private property <length> gap: 12px * root.s;
+    private property <length> side-x: root.inset-left + root.gutter;
+    private property <bool> advanced: false;
+
+    Image {
+        width: 100%;
+        height: 100%;
+        source: root.phase == "night" ? @image-url("bg-home-night-blur.png")
+            : root.phase == "dusk" ? @image-url("bg-home-dusk-blur.png")
+            : root.phase == "dawn" ? @image-url("bg-home-dawn-blur.png")
+            : @image-url("bg-home-day-blur.png");
+        image-fit: cover;
+        opacity: root.phase == "night" ? 0.55 : 0.22;
+    }
+    // Swallow touches so the page swipe underneath never sees them.
+    TouchArea { }
+
+    // Landscape title column: icon, title, Done, Sync now.
+    private property <length> icon-size: min(root.side-w * 0.36, root.height * 0.24);
+    private property <length> side-top: (root.height - root.icon-size - 200px * root.s) / 2;
+    if root.wide : Rectangle {
+        x: root.side-x + (root.side-w - root.icon-size) / 2;
+        y: root.side-top;
+        width: root.icon-size;
+        height: root.icon-size;
+        border-radius: root.icon-size * 0.24;
+        background: @linear-gradient(160deg, #ffffff 0%, #d9dee6 100%);
+        drop-shadow-color: #00000059;
+        drop-shadow-blur: root.icon-size * 0.25;
+        drop-shadow-offset-y: root.icon-size * 0.08;
+        Rectangle {
+            y: 0;
+            height: parent.height * 0.28;
+            border-top-left-radius: parent.border-radius;
+            border-top-right-radius: parent.border-radius;
+            background: #ff4b55;
+        }
+        Text {
+            y: parent.height * 0.28;
+            height: parent.height * 0.72;
+            text: "31";
+            font-family: Tokens.font-sans;
+            font-size: parent.height * 0.44;
+            font-weight: 600;
+            color: #1b1f27;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    if root.wide : Text {
+        x: root.side-x;
+        y: root.side-top + root.icon-size + 12px * root.s;
+        width: root.side-w;
+        height: 48px * root.s;
+        text: "Calendars";
+        font-family: Tokens.font-sans;
+        font-size: 34px * root.s;
         font-weight: 700;
-        letter-spacing: 1px;
-        color: root.ink;
+        color: #ffffff;
+        horizontal-alignment: center;
         vertical-alignment: center;
     }
-    Text {
-        x: root.left-x;
-        visible: !root.portrait;
-        y: root.inset-top + 25px;
-        width: root.left-w * 0.95;
-        height: 24px;
-        text: "Where to sign in: Add Google account uses Android's own account screen; Microsoft, iCloud/CalDAV and ICS sign in on the right.";
-        font-family: Tokens.font-sans;
-        font-size: 9px;
-        color: root.soft;
-        wrap: word-wrap;
-        max-lines: 2;
-        overflow: clip;
-    }
-    AccountsButton {
-        x: root.portrait ? root.left-x : root.back-x - 6px - 136px - 6px - 150px;
-        y: root.portrait ? root.inset-top + 40px : root.inset-top + 8px;
-        width: root.portrait ? (root.content-w - 8px) / 2 : 150px;
-        height: root.portrait ? 32px : 34px;
-        label: "Add Google account";
+    if root.wide : Pill {
+        x: root.side-x + (root.side-w - self.width) / 2;
+        y: root.side-top + root.icon-size + 70px * root.s;
+        width: 120px * root.s;
+        height: Tokens.touch-size(root.s);
+        s: root.s;
+        label: "Done";
         primary: true;
-        clicked => { root.add-phone-account("google"); }
-    }
-    AccountsButton {
-        x: root.portrait ? root.left-x + (root.content-w + 8px) / 2 : root.back-x - 6px - 136px;
-        y: root.portrait ? root.inset-top + 40px : root.inset-top + 8px;
-        width: root.portrait ? (root.content-w - 8px) / 2 : 136px;
-        height: root.portrait ? 32px : 34px;
-        label: "Add phone account";
-        clicked => { root.add-phone-account("phone"); }
-    }
-    AccountsButton {
-        x: root.portrait ? root.width - root.inset-right - root.gutter - 70px : root.back-x;
-        y: root.portrait ? root.inset-top + 4px : root.inset-top + 6px;
-        width: root.portrait ? 70px : 86px;
-        height: root.portrait ? 32px : 38px;
-        label: "Back";
         clicked => { root.close-requested(); }
     }
-    Rectangle {
-        x: root.left-x;
-        y: root.inset-top + (root.portrait ? 80px : 50px);
-        width: root.portrait ? root.content-w : root.width - root.left-x - root.inset-right - root.gutter;
-        height: 1px;
-        background: #ffffff1f;
+    if root.wide : Pill {
+        x: root.side-x + (root.side-w - self.width) / 2;
+        y: root.side-top + root.icon-size + 70px * root.s + Tokens.touch-size(root.s) + 10px * root.s;
+        width: 120px * root.s;
+        height: Tokens.touch-size(root.s);
+        s: root.s;
+        label: root.busy ? "Syncing…" : "Sync now";
+        active: !root.busy;
+        clicked => { root.sync-now(); }
     }
 
-    // Left column: accounts and calendars for the selected account.
-    Text {
-        x: root.left-x;
-        y: root.top-y;
-        height: 16px;
-        text: "ACCOUNTS";
-        font-family: Tokens.font-mono;
-        font-size: 11px;
+    // Portrait header.
+    if !root.wide : Text {
+        x: root.content-x;
+        y: root.inset-top;
+        width: root.content-w - 100px * root.s;
+        height: root.header-h;
+        text: "Calendars";
+        font-family: Tokens.font-sans;
+        font-size: 30px * root.s;
         font-weight: 700;
-        letter-spacing: 1px;
-        color: root.soft;
+        color: #eef2f8;
+        vertical-alignment: center;
+        overflow: elide;
     }
-    Rectangle {
-        x: root.left-x;
-        y: root.top-y + 18px;
-        width: root.left-w;
-        height: root.account-h;
-        border-radius: 8px;
-        background: #ffffff0a;
-        border-width: 1px;
-        border-color: #ffffff14;
-        clip: true;
+    if !root.wide : Pill {
+        x: root.content-x + root.content-w - self.width;
+        y: root.inset-top + (root.header-h - self.height) / 2;
+        width: 88px * root.s;
+        height: Tokens.touch-size(root.s);
+        s: root.s;
+        label: "Done";
+        primary: true;
+        clicked => { root.close-requested(); }
+    }
 
-        if root.accounts.length == 0 : Text {
-            x: 10px;
-            y: 8px;
-            width: parent.width - 20px;
-            text: root.empty-hint;
-            font-family: Tokens.font-sans;
-            font-size: 12px;
-            color: root.soft;
-            wrap: word-wrap;
-        }
+    private property <length> flick-x: root.wide ? root.content-x - root.gutter : 0px;
+    Flickable {
+        x: root.flick-x;
+        y: root.list-y;
+        width: root.width - root.flick-x;
+        height: root.height - root.list-y;
+        content-width: self.width;
+        content-height: column.preferred-height + 2 * root.gap + root.inset-bottom;
+        interactive: true;
 
-        ScrollView {
-            x: 0;
-            y: 0;
-            width: parent.width;
-            height: parent.height;
-            content-width: self.width;
-            content-height: root.accounts.length * 52px;
+        column := VerticalLayout {
+            x: root.content-x - root.flick-x;
+            y: root.gap;
+            width: root.content-w;
+            spacing: root.gap;
+            alignment: start;
 
-            for account[index] in root.accounts : Rectangle {
-                x: 0;
-                y: index * 52px;
-                width: root.left-w - 2px;
-                height: 50px;
-                background: account.id == root.selected-account ? #ffffff18 : transparent;
-                border-radius: 6px;
-
-                Text {
-                    x: 10px;
-                    y: 4px;
-                    width: parent.width - 110px;
-                    height: 20px;
-                    text: account.label;
-                    font-family: Tokens.font-sans;
-                    font-size: 13px;
-                    font-weight: 600;
-                    color: root.ink;
-                    vertical-alignment: center;
-                    wrap: no-wrap;
-                    overflow: clip;
+            // Status line, only when there is something to say.
+            if root.status-message != "" : Rectangle {
+                background: #ffffff1a;
+                border-radius: 16px * root.s;
+                border-width: 1px;
+                border-color: #ffffff24;
+                HorizontalLayout {
+                    padding-left: 16px * root.s;
+                    padding-right: 6px * root.s;
+                    padding-top: 4px * root.s;
+                    padding-bottom: 4px * root.s;
+                    spacing: 8px * root.s;
+                    Body {
+                        s: root.s;
+                        text: root.status-message;
+                        vertical-alignment: center;
+                        max-lines: 3;
+                        horizontal-stretch: 1;
+                    }
+                    Pill {
+                        s: root.s;
+                        label: "Dismiss";
+                        clicked => { root.dismiss-status(); }
+                    }
                 }
-                Text {
-                    x: 10px;
-                    y: 24px;
-                    width: parent.width - 110px;
-                    height: 20px;
-                    text: account.provider + " · " + account.status;
-                    font-family: Tokens.font-sans;
-                    font-size: 10px;
-                    color: root.soft;
-                    vertical-alignment: center;
-                    wrap: no-wrap;
-                    overflow: clip;
+            }
+
+            // Accounts.
+            Card {
+                s: root.s;
+                title: "ACCOUNTS";
+                if root.accounts.length == 0 : Body {
+                    s: root.s;
+                    muted: true;
+                    text: root.empty-hint;
                 }
-                AccountsButton {
-                    x: parent.width - 94px;
-                    y: 7px;
-                    width: 88px;
-                    height: 36px;
-                    label: account.needs-sign-in ? "Sign in" : "Remove";
-                    primary: account.needs-sign-in;
-                    clicked => {
-                        if (account.needs-sign-in) {
-                            root.begin-sign-in(account.id);
-                        } else {
-                            root.remove-account(account.id);
+                for account in root.accounts : Rectangle {
+                    min-height: 52px * root.s;
+                    border-radius: 12px * root.s;
+                    background: account.id == root.selected-account ? #ffffff12 : transparent;
+                    TouchArea {
+                        clicked => { root.select-account(account.id); }
+                    }
+                    HorizontalLayout {
+                        padding-left: 8px * root.s;
+                        padding-right: 4px * root.s;
+                        spacing: 10px * root.s;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 2px;
+                            Body {
+                                s: root.s;
+                                text: account.label;
+                                font-weight: 600;
+                                wrap: no-wrap;
+                            }
+                            Body {
+                                s: root.s;
+                                muted: true;
+                                text: account.provider + " · " + account.status;
+                                wrap: no-wrap;
+                            }
+                        }
+                        Pill {
+                            s: root.s;
+                            max-height: Tokens.touch-size(root.s);
+                            label: account.needs-sign-in ? "Sign in" : "Remove";
+                            primary: account.needs-sign-in;
+                            clicked => {
+                                if (account.needs-sign-in) {
+                                    root.begin-sign-in(account.id);
+                                } else {
+                                    root.remove-account(account.id);
+                                }
+                            }
                         }
                     }
                 }
-                TouchArea {
-                    x: 0;
-                    y: 0;
-                    width: parent.width - 96px;
-                    height: parent.height;
-                    clicked => { root.select-account(account.id); }
+                HorizontalLayout {
+                    spacing: 8px * root.s;
+                    alignment: start;
+                    Pill {
+                        s: root.s;
+                        label: root.wide ? "Add Google account" : "Add Google";
+                        primary: true;
+                        clicked => { root.add-phone-account("google"); }
+                    }
+                    Pill {
+                        s: root.s;
+                        label: root.wide ? "Add phone account" : "Add phone";
+                        clicked => { root.add-phone-account("phone"); }
+                    }
+                    if !root.wide : Pill {
+                        s: root.s;
+                        label: root.busy ? "Syncing…" : "Sync";
+                        active: !root.busy;
+                        clicked => { root.sync-now(); }
+                    }
                 }
             }
-        }
-    }
 
-    Text {
-        x: root.left-x;
-        y: root.calendar-label-y;
-        height: 16px;
-        text: "CALENDARS";
-        font-family: Tokens.font-mono;
-        font-size: 11px;
-        font-weight: 700;
-        letter-spacing: 1px;
-        color: root.soft;
-    }
-    Rectangle {
-        x: root.left-x;
-        y: root.calendar-box-y;
-        width: root.left-w;
-        height: root.calendar-h;
-        border-radius: 8px;
-        background: #ffffff0a;
-        border-width: 1px;
-        border-color: #ffffff14;
-        clip: true;
+            // Calendars of the selected account.
+            Card {
+                s: root.s;
+                title: "CALENDARS";
+                if root.calendars.length == 0 : Body {
+                    s: root.s;
+                    muted: true;
+                    text: "Select an account to manage its calendars.";
+                }
+                for calendar in root.calendars : HorizontalLayout {
+                    spacing: 10px * root.s;
+                    padding-left: 2px;
+                    // Colour dot: tap to change colour.
+                    Rectangle {
+                        width: Tokens.touch-size(root.s);
+                        min-height: Tokens.touch-size(root.s);
+                        horizontal-stretch: 0;
+                        Rectangle {
+                            width: 18px * root.s;
+                            height: 18px * root.s;
+                            border-radius: self.height / 2;
+                            background: calendar.color;
+                            border-width: 2px;
+                            border-color: dot-touch.pressed ? #ffffff : #ffffff40;
+                        }
+                        dot-touch := TouchArea {
+                            clicked => { root.cycle-color(calendar.account-id, calendar.calendar-id); }
+                        }
+                    }
+                    Body {
+                        s: root.s;
+                        text: calendar.name;
+                        font-weight: 600;
+                        color: calendar.hidden ? #7d8794 : #eef2f8;
+                        vertical-alignment: center;
+                        max-lines: 2;
+                        horizontal-stretch: 1;
+                    }
+                    Switch {
+                        s: root.s;
+                        caption: "Show";
+                        on: !calendar.hidden;
+                        toggled => { root.toggle-hidden(calendar.account-id, calendar.calendar-id); }
+                    }
+                    Switch {
+                        s: root.s;
+                        caption: "Home";
+                        on: calendar.include-on-home;
+                        toggled => { root.toggle-home(calendar.account-id, calendar.calendar-id); }
+                    }
+                }
+                if root.calendars.length > 0 : Body {
+                    s: root.s;
+                    muted: true;
+                    text: "Tap a dot to change its colour. Home shows the calendar on the Home screen.";
+                }
+            }
 
-        if root.calendars.length == 0 : Text {
-            x: 10px;
-            y: 8px;
-            width: parent.width - 20px;
-            text: "Select an account to manage its calendars.";
-            font-family: Tokens.font-sans;
-            font-size: 12px;
-            color: root.soft;
-            wrap: word-wrap;
-        }
-
-        ScrollView {
-            x: 0;
-            y: 0;
-            width: parent.width;
-            height: parent.height;
-            content-width: self.width;
-            content-height: root.calendars.length * 44px;
-
-            for calendar[index] in root.calendars : Rectangle {
-                x: 0;
-                y: index * 44px;
-                width: root.left-w - 2px;
-                height: 42px;
-
+            // Microsoft, iCloud/CalDAV and ICS links.
+            Card {
+                s: root.s;
+                title: "OTHER ACCOUNTS";
                 Rectangle {
-                    x: 8px;
-                    y: 13px;
-                    width: 12px;
-                    height: 12px;
-                    border-radius: 6px;
-                    background: calendar.color;
+                    background: #0000004d;
+                    border-radius: (40px * root.s + 8px * root.s) / 2;
+                    HorizontalLayout {
+                        padding: 4px * root.s;
+                        spacing: 4px * root.s;
+                        Segment {
+                            s: root.s;
+                            label: "Microsoft";
+                            selected: root.add-mode == "microsoft";
+                            clicked => { root.set-add-mode("microsoft"); }
+                        }
+                        Segment {
+                            s: root.s;
+                            label: root.wide ? "iCloud · CalDAV" : "iCloud";
+                            selected: root.add-mode == "caldav";
+                            clicked => { root.set-add-mode("caldav"); }
+                        }
+                        Segment {
+                            s: root.s;
+                            label: "ICS link";
+                            selected: root.add-mode == "ics";
+                            clicked => { root.set-add-mode("ics"); }
+                        }
+                    }
                 }
-                Text {
-                    x: 24px;
-                    y: 4px;
-                    width: parent.width - 206px;
-                    height: 34px;
-                    text: calendar.name;
-                    font-family: Tokens.font-sans;
-                    font-size: 12px;
-                    font-weight: 500;
-                    color: calendar.hidden ? #7d8794 : root.ink;
-                    vertical-alignment: center;
-                    wrap: no-wrap;
-                    overflow: clip;
+
+                Field {
+                    s: root.s;
+                    label: "Name";
+                    placeholder: "For example Work";
+                    text <=> root.add-label;
                 }
-                AccountsButton {
-                    x: parent.width - 180px;
-                    y: 4px;
-                    width: 56px;
-                    height: 34px;
-                    label: calendar.hidden ? "Show" : "Hide";
-                    clicked => { root.toggle-hidden(calendar.account-id, calendar.calendar-id); }
+
+                if root.add-mode == "microsoft" : VerticalLayout {
+                    spacing: 10px * root.s;
+                    Field {
+                        s: root.s;
+                        label: "Organisation";
+                        placeholder: "common, or your company domain";
+                        text <=> root.add-tenant;
+                    }
+                    Body {
+                        s: root.s;
+                        muted: true;
+                        text: "Signs in through your browser. Glance only reads your calendar.";
+                    }
+                    HorizontalLayout {
+                        spacing: 8px * root.s;
+                        alignment: start;
+                        Pill {
+                            s: root.s;
+                            label: "Sign in";
+                            primary: true;
+                            active: !root.busy;
+                            clicked => { root.add-microsoft(root.add-label, root.add-tenant); }
+                        }
+                        if root.sign-in-pending : Pill {
+                            s: root.s;
+                            label: "Open sign-in page again";
+                            active: !root.busy;
+                            clicked => { root.begin-sign-in(root.selected-account); }
+                        }
+                    }
                 }
-                AccountsButton {
-                    x: parent.width - 122px;
-                    y: 4px;
-                    width: 60px;
-                    height: 34px;
-                    label: calendar.include-on-home ? "Home on" : "Home off";
-                    primary: calendar.include-on-home;
-                    clicked => { root.toggle-home(calendar.account-id, calendar.calendar-id); }
+
+                if root.add-mode == "caldav" : VerticalLayout {
+                    spacing: 10px * root.s;
+                    Field {
+                        s: root.s;
+                        label: "Server";
+                        placeholder: "https://caldav.icloud.com/";
+                        text <=> root.add-server;
+                    }
+                    Field {
+                        s: root.s;
+                        label: "Apple ID or username";
+                        placeholder: "name@icloud.com";
+                        text <=> root.add-username;
+                    }
+                    Field {
+                        s: root.s;
+                        label: "App-specific password";
+                        placeholder: "From appleid.apple.com";
+                        password: true;
+                        text <=> root.add-password;
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        Pill {
+                            s: root.s;
+                            label: "Sign in";
+                            primary: true;
+                            active: !root.busy;
+                            clicked => { root.add-caldav(root.add-label, root.add-server, root.add-username, root.add-password); }
+                        }
+                    }
                 }
-                AccountsButton {
-                    x: parent.width - 60px;
-                    y: 4px;
-                    width: 56px;
-                    height: 34px;
-                    label: "Colour";
-                    clicked => { root.cycle-color(calendar.account-id, calendar.calendar-id); }
+
+                if root.add-mode == "ics" : VerticalLayout {
+                    spacing: 10px * root.s;
+                    Field {
+                        s: root.s;
+                        label: "Calendar link";
+                        placeholder: "https://…/calendar.ics";
+                        text <=> root.add-url;
+                    }
+                    Body {
+                        s: root.s;
+                        muted: true;
+                        text: "Useful when your company blocks Microsoft sign-in.";
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        Pill {
+                            s: root.s;
+                            label: "Add link";
+                            primary: true;
+                            active: !root.busy;
+                            clicked => { root.add-ics(root.add-label, root.add-url); }
+                        }
+                    }
+                }
+
+                // Advanced: manual redirect paste and custom Microsoft app id.
+                if root.add-mode == "microsoft" : Rectangle {
+                    min-height: Tokens.touch-size(root.s);
+                    HorizontalLayout {
+                        spacing: 8px * root.s;
+                        Text {
+                            text: "Advanced";
+                            font-family: Tokens.font-sans;
+                            font-size: 14px * root.s;
+                            font-weight: 600;
+                            color: #aab4c0;
+                            vertical-alignment: center;
+                            horizontal-stretch: 0;
+                        }
+                        Rectangle {
+                          width: 12px * root.s;
+                          horizontal-stretch: 0;
+                          Path {
+                            width: 12px * root.s;
+                            height: 12px * root.s;
+                            viewbox-width: 10;
+                            viewbox-height: 10;
+                            fill: transparent;
+                            stroke: #aab4c0;
+                            stroke-width: 1.8px * root.s;
+                            stroke-line-cap: round;
+                            stroke-line-join: round;
+                            commands: root.advanced ? "M1 3 L5 7 L9 3" : "M3 1 L7 5 L3 9";
+                          }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                    TouchArea {
+                        clicked => { root.advanced = !root.advanced; }
+                    }
+                }
+                if root.add-mode == "microsoft" && root.advanced : VerticalLayout {
+                    spacing: 10px * root.s;
+                    if root.sign-in-pending : Body {
+                        s: root.s;
+                        muted: true;
+                        text: root.sign-in-url;
+                        wrap: word-wrap;
+                        max-lines: 2;
+                    }
+                    Field {
+                        s: root.s;
+                        label: "Redirect address";
+                        placeholder: "Paste it here if the browser did not come back";
+                        text <=> root.redirect-url;
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        Pill {
+                            s: root.s;
+                            label: "Complete sign-in";
+                            active: root.sign-in-pending && !root.busy;
+                            clicked => { root.complete-sign-in(root.redirect-url); }
+                        }
+                    }
+                    Field {
+                        s: root.s;
+                        label: "Company app id";
+                        placeholder: "Only if your IT team gave you one";
+                        text <=> root.client-id-input;
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        Pill {
+                            s: root.s;
+                            label: "Save app id";
+                            clicked => { root.save-microsoft-client-id(root.client-id-input); }
+                        }
+                    }
                 }
             }
-        }
-    }
-
-    // Right column: add account form. The form scrolls when the panel is short.
-    ScrollView {
-        x: root.right-x;
-        y: root.right-y;
-        width: root.right-w;
-        height: root.height - root.inset-bottom - 84px - root.right-y;
-        content-width: self.width;
-        content-height: root.form-height;
-        Text {
-            x: 0;
-            y: 0;
-            height: 16px;
-            text: "DIRECT SIGN-IN";
-            font-family: Tokens.font-mono;
-            font-size: 11px;
-            font-weight: 700;
-            letter-spacing: 1px;
-            color: root.soft;
-        }
-        AccountsButton {
-            x: 0;
-            y: 16px;
-            width: root.right-w * 0.31;
-            height: 34px;
-            label: "Microsoft";
-            primary: root.add-mode == "microsoft";
-            clicked => { root.set-add-mode("microsoft"); }
-        }
-        AccountsButton {
-            x: root.right-w * 0.345;
-            y: 16px;
-            width: root.right-w * 0.31;
-            height: 34px;
-            label: "iCloud / CalDAV";
-            primary: root.add-mode == "caldav";
-            clicked => { root.set-add-mode("caldav"); }
-        }
-        AccountsButton {
-            x: root.right-w * 0.69;
-            y: 16px;
-            width: root.right-w * 0.31;
-            height: 34px;
-            label: "ICS link";
-            primary: root.add-mode == "ics";
-            clicked => { root.set-add-mode("ics"); }
-        }
-
-        // Label field is shared by all three providers.
-        LineEdit {
-            x: 0;
-            y: 52px;
-            width: root.right-w;
-            height: 30px;
-            text <=> root.add-label;
-            placeholder-text: "Account name (for example Work)";
-        }
-
-        if root.add-mode == "microsoft" : Rectangle {
-            x: 0;
-            y: 0;
-            width: 100%;
-            height: 100%;
-            background: transparent;
-            LineEdit {
-                x: 0;
-                y: 84px;
-                width: root.right-w;
-                height: 30px;
-                text <=> root.add-tenant;
-                placeholder-text: "Tenant (common or company domain)";
-            }
-            if root.sign-in-pending : LineEdit {
-                x: 0;
-                y: 116px;
-                width: root.right-w;
-                height: 26px;
-                text: root.sign-in-url;
-                read-only: true;
-            }
-            if !root.sign-in-pending : Text {
-                x: 0;
-                y: 116px;
-                width: root.right-w;
-                height: 26px;
-                text: "Uses browser PKCE; read-only Graph calendar access.";
-                font-family: Tokens.font-sans;
-                font-size: 11px;
-                color: root.soft;
-                wrap: word-wrap;
-            }
-            AccountsButton {
-                x: 0;
-                y: 142px;
-                width: root.right-w * 0.48;
-                height: 38px;
-                label: "Add and sign in";
-                primary: true;
-                active: !root.busy;
-                clicked => { root.add-microsoft(root.add-label, root.add-tenant); }
-            }
-            AccountsButton {
-                x: root.right-w * 0.52;
-                y: 142px;
-                width: root.right-w * 0.48;
-                height: 38px;
-                label: "Sync now";
-                active: !root.busy;
-                clicked => { root.sync-now(); }
-            }
-            LineEdit {
-                x: 0;
-                y: 180px;
-                width: root.right-w;
-                height: 30px;
-                text <=> root.redirect-url;
-                placeholder-text: "Paste redirect URL if browser did not return";
-            }
-            AccountsButton {
-                x: 0;
-                y: 212px;
-                width: root.right-w * 0.48;
-                height: 34px;
-                label: "Complete sign-in";
-                active: root.sign-in-pending && !root.busy;
-                clicked => { root.complete-sign-in(root.redirect-url); }
-            }
-            AccountsButton {
-                x: root.right-w * 0.52;
-                y: 212px;
-                width: root.right-w * 0.48;
-                height: 34px;
-                label: "Open sign-in URL";
-                active: root.sign-in-pending && !root.busy;
-                clicked => { root.begin-sign-in(root.selected-account); }
-            }
-        }
-
-        if root.add-mode == "caldav" : Rectangle {
-            x: 0;
-            y: 0;
-            width: 100%;
-            height: 100%;
-            background: transparent;
-            LineEdit {
-                x: 0;
-                y: 84px;
-                width: root.right-w;
-                height: 30px;
-                text <=> root.add-server;
-                placeholder-text: "CalDAV server URL";
-            }
-            LineEdit {
-                x: 0;
-                y: 116px;
-                width: root.right-w;
-                height: 30px;
-                text <=> root.add-username;
-                placeholder-text: "Apple ID or username";
-            }
-            LineEdit {
-                x: 0;
-                y: 148px;
-                width: root.right-w;
-                height: 30px;
-                text <=> root.add-password;
-                input-type: InputType.password;
-                placeholder-text: "App-specific password";
-            }
-            Text {
-                x: 0;
-                y: 180px;
-                width: root.right-w;
-                height: 28px;
-                text: "iCloud needs an app-specific password from appleid.apple.com.";
-                font-family: Tokens.font-sans;
-                font-size: 10px;
-                color: root.soft;
-                wrap: word-wrap;
-            }
-            AccountsButton {
-                x: 0;
-                y: 204px;
-                width: root.right-w * 0.48;
-                height: 38px;
-                label: "Add CalDAV";
-                primary: true;
-                active: !root.busy;
-                clicked => { root.add-caldav(root.add-label, root.add-server, root.add-username, root.add-password); }
-            }
-            AccountsButton {
-                x: root.right-w * 0.52;
-                y: 204px;
-                width: root.right-w * 0.48;
-                height: 38px;
-                label: "Sync now";
-                active: !root.busy;
-                clicked => { root.sync-now(); }
-            }
-        }
-
-        if root.add-mode == "ics" : Rectangle {
-            x: 0;
-            y: 0;
-            width: 100%;
-            height: 100%;
-            background: transparent;
-            LineEdit {
-                x: 0;
-                y: 84px;
-                width: root.right-w;
-                height: 30px;
-                text <=> root.add-url;
-                placeholder-text: "https://…/calendar.ics";
-            }
-            Text {
-                x: 0;
-                y: 116px;
-                width: root.right-w;
-                height: 44px;
-                text: "Use an ICS link when a company blocks Microsoft Graph. Repeats are expanded on the phone.";
-                font-family: Tokens.font-sans;
-                font-size: 11px;
-                color: root.soft;
-                wrap: word-wrap;
-            }
-            AccountsButton {
-                x: 0;
-                y: 158px;
-                width: root.right-w * 0.48;
-                height: 38px;
-                label: "Add ICS link";
-                primary: true;
-                active: !root.busy;
-                clicked => { root.add-ics(root.add-label, root.add-url); }
-            }
-            AccountsButton {
-                x: root.right-w * 0.52;
-                y: 158px;
-                width: root.right-w * 0.48;
-                height: 38px;
-                label: "Sync now";
-                active: !root.busy;
-                clicked => { root.sync-now(); }
-            }
-        }
-    }
-
-    // Microsoft app id override and status line sit at the bottom right.
-    LineEdit {
-        x: root.right-x;
-        y: root.inset-top + root.height - root.inset-bottom - 78px;
-        width: root.right-w - 88px;
-        height: 30px;
-        text <=> root.client-id-input;
-        placeholder-text: "Microsoft app id (company override)";
-    }
-    AccountsButton {
-        x: root.right-x + root.right-w - 82px;
-        y: root.inset-top + root.height - root.inset-bottom - 78px;
-        width: 82px;
-        height: 30px;
-        label: "Save id";
-        clicked => { root.save-microsoft-client-id(root.client-id-input); }
-    }
-    Rectangle {
-        x: root.right-x;
-        y: root.inset-top + root.height - root.inset-bottom - 42px;
-        width: root.right-w;
-        height: 36px;
-        Rectangle {
-            width: 100%;
-            height: 100%;
-            background: #ffffff0a;
-            border-radius: 6px;
-        }
-        Text {
-            x: 8px;
-            width: parent.width - 42px;
-            height: parent.height;
-            text: root.status-message;
-            font-family: Tokens.font-sans;
-            font-size: 11px;
-            color: root.ink;
-            vertical-alignment: center;
-            wrap: word-wrap;
-            max-lines: 2;
-            overflow: elide;
-        }
-        AccountsButton {
-            x: parent.width - 32px;
-            y: 3px;
-            width: 30px;
-            height: 30px;
-            label: "x";
-            clicked => { root.dismiss-status(); }
         }
     }
 }

@@ -1,6 +1,8 @@
 // Sessions page: AI coding sessions and GitHub review queue, styled after the PhoneBox Sessions screen.
 
 import { Tokens } from "tokens.slint";
+import { GlassCard, HeroScrim } from "components.slint";
+import { TvGeom, TvHero, TvListCard, TvStatCard } from "tv.slint";
 import { InsightRowData } from "work-types.slint";
 import { TallyBlock, WorkListSection, WorkPalette } from "work-components.slint";
 
@@ -9,6 +11,8 @@ export component SessionsPage inherits Rectangle {
     in property <length> inset-top: 0px;
     in property <length> inset-right: 0px;
     in property <length> inset-bottom: 0px;
+    // Background art switch from Settings.
+    in property <bool> show-art: true;
     in property <string> ai-working: "–";
     in property <string> reviews: "–";
     in property <[InsightRowData]> sessions;
@@ -16,6 +20,7 @@ export component SessionsPage inherits Rectangle {
     in property <string> sessions-empty: "No AI sessions running.";
     in property <string> github-empty: "Nothing waiting on GitHub.";
     in property <string> phase: "day";
+    callback refresh-requested();
 
     private property <bool> portrait: root.width < root.height;
     private property <length> base: root.portrait ? root.width : root.height;
@@ -54,16 +59,21 @@ export component SessionsPage inherits Rectangle {
     private property <length> p-sections-top: root.p-rule-top + root.p-rule-height + Tokens.cqh(root.base, 4.5);
     private property <length> p-section-gap: Tokens.cqh(root.base, 5.0);
     private property <length> p-dot-gap: Tokens.cqw(root.width, 2.0);
+    private property <color> ink: Tokens.ink-for(root.phase);
+    private property <float> ui-s: Tokens.ui-scale(root.width, root.height);
+    private property <length> refresh-size: Tokens.touch-size(root.ui-s);
     private property <length> l-tally-left: root.content-left + Tokens.gutter(root.width);
     private property <length> l-tally-top: root.content-top + Tokens.cqh(root.height, 5.0);
     private property <length> l-tally-width: Tokens.cqw(root.width, 19.0);
     private property <length> l-tally-gap: Tokens.cqh(root.height, 5.0);
     private property <length> l-rule-left: root.content-left + Tokens.cqw(root.width, 25.0);
     private property <length> l-rule-top: root.content-top + Tokens.cqh(root.height, 7.8);
-    private property <length> l-col-top: root.content-top + Tokens.cqh(root.height, 6.0);
+    private property <length> l-col-top: root.content-top + Tokens.cqh(root.height, 5.0);
     private property <length> l-ses-left: root.content-left + Tokens.cqw(root.width, 27.75);
-    private property <length> l-gh-left: root.content-left + Tokens.cqw(root.width, 63.0);
-    private property <length> l-col-width: Tokens.cqw(root.width, 32.5);
+    private property <length> l-gh-left: root.content-left + Tokens.cqw(root.width, 60.25);
+    private property <length> l-col-width: Tokens.cqw(root.width, 28.25);
+    private property <length> l-card-pad: Tokens.cqh(root.base, 3.0);
+    private property <length> l-card-height: root.tally-height * 2 + root.l-tally-gap + root.l-card-pad * 2;
 
     background: Tokens.sky-1;
 
@@ -72,6 +82,7 @@ export component SessionsPage inherits Rectangle {
         y: 0;
         width: 100%;
         height: 100%;
+        visible: root.show-art;
         source: root.phase == "night" ? @image-url("bg-sessions-night.png")
             : root.phase == "dusk" ? @image-url("bg-sessions-dusk.png")
             : root.phase == "dawn" ? @image-url("bg-sessions-dawn.png")
@@ -160,84 +171,118 @@ export component SessionsPage inherits Rectangle {
         }
     }
 
-    if (!root.portrait) : Rectangle {
-        x: 0;
-        y: 0;
-        width: 100%;
-        height: 100%;
-        background: transparent;
+    // ---------------------------------------------------------------- landscape (Top Shelf)
+    private property <length> dh: TvGeom.dh(root.width, root.height);
+    private property <length> dw: TvGeom.dw(root.width, root.height);
+    private property <length> t-side: root.inset-left + TvGeom.side(root.dw);
+    private property <length> t-row-w: root.dw - root.inset-left - root.inset-right - TvGeom.side(root.dw) * 2;
+    private property <length> t-gap: TvGeom.card-gap(root.dw);
+    private property <length> t-card-y: TvGeom.card-y(root.dh) - root.inset-bottom;
+    private property <length> t-stat-w: root.t-row-w * 0.22;
+    private property <length> t-list-w: (root.t-row-w - root.t-stat-w - root.t-gap * 2) / 2;
+    private property <image> blur-art: root.phase == "night" ? @image-url("bg-sessions-night-blur.png")
+        : root.phase == "dusk" ? @image-url("bg-sessions-dusk-blur.png")
+        : root.phase == "dawn" ? @image-url("bg-sessions-dawn-blur.png")
+        : @image-url("bg-sessions-day-blur.png");
 
+    // With nothing reported, the hero carries the single empty message and the cards are left out.
+    private property <bool> has-data: root.ai-working != "–" || root.reviews != "–"
+        || root.sessions.length > 0 || root.github.length > 0;
 
-        TallyBlock {
-            x: root.l-tally-left;
-            y: root.l-tally-top;
-            width: root.l-tally-width;
-            value: root.ai-working;
-            label: "AI WORKING";
-            phase: root.phase;
-            base: root.base;
-            num-size: root.num-size;
-            label-size: root.label-size;
+    if !root.portrait : HeroScrim {
+        width: root.width;
+        height: root.height;
+    }
+    if !root.portrait : TvHero {
+        x: root.t-side;
+        y: root.inset-top + TvGeom.eyebrow-y(root.dh);
+        width: Tokens.cqw(root.dw, 60.0);
+        height: Tokens.cqh(root.dh, 45.0);
+        unit: root.dh;
+        eyebrow: "Sessions";
+        value: root.ai-working;
+        sub: !root.has-data ? root.sessions-empty : root.ai-working == "–" ? "No AI sessions"
+            : root.ai-working == "1" ? "AI session working" : "AI sessions working";
+    }
+    if !root.portrait && root.has-data : TvStatCard {
+        x: root.t-side;
+        y: root.t-card-y;
+        width: root.t-stat-w;
+        height: TvGeom.card-h(root.dh);
+        radius: TvGeom.radius(root.dh);
+        phase: root.phase;
+        backdrop: root.blur-art;
+        page-w: root.width;
+        page-h: root.height;
+        unit: root.dh;
+        label: "Reviews for you";
+        value: root.reviews;
+        detail: root.reviews == "0" ? "All clear" : "";
+    }
+    if !root.portrait && root.has-data : TvListCard {
+        x: root.t-side + root.t-stat-w + root.t-gap;
+        y: root.t-card-y;
+        width: root.t-list-w;
+        height: TvGeom.card-h(root.dh);
+        radius: TvGeom.radius(root.dh);
+        phase: root.phase;
+        lifted: root.sessions.length > 0;
+        backdrop: root.blur-art;
+        page-w: root.width;
+        page-h: root.height;
+        unit: root.dh;
+        title: "Sessions";
+        count: root.sessions.length > 0 ? "\{root.sessions.length}" : "";
+        items: root.sessions;
+        empty-text: "None running";
+    }
+    if !root.portrait && root.has-data : TvListCard {
+        x: root.t-side + root.t-stat-w + root.t-list-w + root.t-gap * 2;
+        y: root.t-card-y;
+        width: root.t-list-w;
+        height: TvGeom.card-h(root.dh);
+        radius: TvGeom.radius(root.dh);
+        phase: root.phase;
+        backdrop: root.blur-art;
+        page-w: root.width;
+        page-h: root.height;
+        unit: root.dh;
+        title: "GitHub";
+        count: root.github.length > 0 ? "\{root.github.length}" : "";
+        items: root.github;
+        empty-text: "Queue clear";
+    }
+
+    // Manual refresh: top-right corner, clear of the tally columns.
+    Rectangle {
+        x: root.width - root.inset-right
+            - (root.portrait ? Tokens.gutter(root.width) : 16px * root.ui-s) - root.refresh-size;
+        y: root.portrait ? root.p-pad-top : root.inset-top + 16px * root.ui-s;
+        width: root.refresh-size;
+        height: root.refresh-size;
+        border-radius: root.refresh-size / 2;
+        background: refresh-touch.pressed
+            ? root.ink.with-alpha(0.16)
+            : root.ink.with-alpha(0.08);
+        border-width: 1px;
+        border-color: root.ink.with-alpha(0.30);
+        animate background { duration: 120ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+        transform-scale: refresh-touch.pressed ? 1.06 : 1.0;
+        animate transform-scale { duration: 160ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+
+        Text {
+            width: 100%;
+            height: 100%;
+            text: "↻";
+            font-family: Tokens.font-sans;
+            font-size: 22px * root.ui-s;
+            font-weight: 600;
+            color: Tokens.ink-for(root.phase);
+            horizontal-alignment: center;
+            vertical-alignment: center;
         }
-
-        TallyBlock {
-            x: root.l-tally-left;
-            y: root.l-tally-top + root.tally-height + root.l-tally-gap;
-            width: root.l-tally-width;
-            value: root.reviews;
-            label: "REVIEWS FOR YOU";
-            phase: root.phase;
-            base: root.base;
-            num-size: root.num-size;
-            label-size: root.label-size;
-        }
-
-        Rectangle {
-            x: root.l-rule-left;
-            y: root.l-rule-top;
-            width: Tokens.cqh(root.height, 0.28);
-            height: Tokens.cqh(root.height, 69.4);
-            background: Tokens.red-for(root.phase);
-        }
-
-        WorkListSection {
-            x: root.l-ses-left;
-            y: root.l-col-top;
-            width: root.l-col-width;
-            heading: "Sessions";
-            items: root.sessions;
-            empty-text: root.sessions-empty;
-            phase: root.phase;
-            base: root.base;
-            heading-size: root.heading-size;
-            empty-size: root.empty-size;
-            title-size: root.title-size;
-            sub-size: root.sub-size;
-            dot-size: Tokens.cqh(root.base, 1.8);
-            dot-gap: Tokens.cqw(root.width, 0.9);
-            heading-gap: root.heading-gap;
-            row-gap: root.row-gap;
-            row-height: root.row-height;
-        }
-
-        WorkListSection {
-            x: root.l-gh-left;
-            y: root.l-col-top;
-            width: root.l-col-width;
-            heading: "GitHub";
-            items: root.github;
-            empty-text: root.github-empty;
-            phase: root.phase;
-            base: root.base;
-            heading-size: root.heading-size;
-            empty-size: root.empty-size;
-            title-size: root.title-size;
-            sub-size: root.sub-size;
-            dot-size: Tokens.cqh(root.base, 1.8);
-            dot-gap: Tokens.cqw(root.width, 0.9);
-            heading-gap: root.heading-gap;
-            row-gap: root.row-gap;
-            row-height: root.row-height;
+        refresh-touch := TouchArea {
+            clicked => { root.refresh-requested(); }
         }
     }
 }

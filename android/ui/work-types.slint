@@ -1,4 +1,4 @@
-// Shared data shapes for the Claude, Sessions and Ship pages.
+// Shared data shapes for the AI Usages, Sessions and Ship pages.
 
 export struct ClaudeAccountView {
     label: string,
@@ -15,4 +15,12 @@ export struct InsightRowData {
     dot: string,
     title: string,
     subtitle: string,
+}
+
+// One frosted limit card in the AI Usages landscape card row.
+export struct LimitCardView {
+    label: string,
+    pct: string,
+    bar: float,
+    reset: string,
 }

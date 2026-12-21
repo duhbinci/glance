@@ -126,9 +126,9 @@ export component TallyBlock inherits Rectangle {
         height: root.num-line;
         text: root.value;
         font-family: Tokens.font-sans;
-        font-size: root.num-size;
-        font-weight: 600;
-        color: Tokens.ink-for(root.phase);
+        font-size: root.value == "–" ? root.num-size * 0.6 : root.num-size;
+        font-weight: root.value == "–" ? 400 : 600;
+        color: root.value == "–" ? Tokens.soft-for(root.phase) : Tokens.ink-for(root.phase);
         horizontal-alignment: left;
         vertical-alignment: center;
         wrap: no-wrap;

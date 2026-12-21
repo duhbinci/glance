@@ -1,0 +1,341 @@
+// Shared tvOS "Top Shelf" pieces for the landscape page layouts: geometry, hero text block,
+// and frosted list/stat cards. Everything is white-on-glass and sized from the 20:9 design
+// box height (`unit`).
+
+import { Tokens } from "tokens.slint";
+import { Marquee, GlassCard } from "components.slint";
+import { InsightRowData } from "work-types.slint";
+
+export global TvGeom {
+    // 20:9 design box inside the window.
+    public pure function dh(w: length, h: length) -> length { min(h, w * 0.45); }
+    public pure function dw(w: length, h: length) -> length { min(h, w * 0.45) * 2.2222; }
+    public pure function side(dw: length) -> length { Tokens.cqw(dw, 4.0); }
+    public pure function eyebrow-y(dh: length) -> length { Tokens.cqh(dh, 8.0); }
+    public pure function card-h(dh: length) -> length { Tokens.cqh(dh, 28.0); }
+    public pure function card-gap(dw: length) -> length { Tokens.cqw(dw, 1.5); }
+    // Card row top, measured from the design box top.
+    public pure function card-y(dh: length) -> length { dh - Tokens.cqh(dh, 8.0) - Tokens.cqh(dh, 28.0); }
+    public pure function radius(dh: length) -> length { Tokens.cqh(dh, 3.4); }
+    // Width of one card when `n` equal cards share the row width `row-w`.
+    public pure function card-w(row-w: length, n: int, dw: length) -> length {
+        (row-w - Tokens.cqw(dw, 1.5) * (n - 1)) / n
+    }
+}
+
+/// Eyebrow line, a huge value, an optional white track, and a soft sub line.
+export component TvHero inherits Rectangle {
+    in property <string> eyebrow;
+    in property <string> value;
+    in property <string> sub;
+    in property <bool> show-bar: false;
+    in property <float> bar: 0;
+    in property <length> unit: 360px;
+    // Value size as % of unit; long values (sentences) should use a smaller one.
+    in property <float> value-pct: 29.0;
+    in property <length> bar-w: 300px;
+
+    private property <length> eyebrow-size: Tokens.cqh(root.unit, 4.6);
+    // No data yet: the status sentence takes the hero slot instead of a lone dash.
+    private property <bool> empty: root.value == "–" || root.value == "";
+    private property <length> value-size: Tokens.cqh(root.unit, root.empty ? 7.5 : root.value-pct);
+    private property <length> value-y: root.eyebrow-size * 1.2;
+    private property <length> value-h: root.empty ? Tokens.cqh(root.unit, 20.0) : root.value-size * 1.08;
+    private property <length> bar-y: root.value-y + root.value-h;
+    private property <length> sub-y: root.bar-y + (root.show-bar ? Tokens.cqh(root.unit, 2.6) : Tokens.cqh(root.unit, 0.6));
+
+    background: transparent;
+
+    Text {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.eyebrow-size * 1.2;
+        text: root.eyebrow;
+        font-family: Tokens.font-sans;
+        font-size: root.eyebrow-size;
+        font-weight: 500;
+        color: #ffffffcc;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: elide;
+    }
+    Text {
+        x: -root.value-size * 0.04;
+        y: root.value-y;
+        width: root.width;
+        height: root.value-h;
+        text: root.empty ? root.sub : root.value;
+        font-family: Tokens.font-sans;
+        font-size: root.value-size;
+        font-weight: 600;
+        letter-spacing: -(root.value-size * (root.empty ? 0.01 : 0.035));
+        color: #ffffff;
+        vertical-alignment: root.empty ? top : center;
+        wrap: root.empty ? word-wrap : no-wrap;
+        overflow: elide;
+    }
+    if root.show-bar && !root.empty : Rectangle {
+        x: 0;
+        y: root.bar-y;
+        width: root.bar-w;
+        height: Tokens.cqh(root.unit, 1.0);
+        border-radius: self.height / 2;
+        background: #ffffff38;
+        Rectangle {
+            x: 0;
+            width: parent.width * clamp(root.bar, 0.0, 1.0);
+            border-radius: self.height / 2;
+            background: #ffffff;
+        }
+    }
+    if !root.empty : Text {
+        x: 0;
+        y: root.sub-y;
+        width: root.width;
+        height: Tokens.cqh(root.unit, 5.2);
+        text: root.sub;
+        font-family: Tokens.font-sans;
+        font-size: Tokens.cqh(root.unit, 4.0);
+        color: #ffffffa6;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: elide;
+    }
+}
+
+export component TvDot inherits Rectangle {
+    in property <string> kind: "none";
+    in property <length> dot-size: 8px;
+
+    width: root.dot-size;
+    height: root.dot-size;
+    border-radius: self.width / 2;
+    opacity: root.kind == "none" ? 0 : 1;
+    background: root.kind == "busy" || root.kind == "ok" || root.kind == "success" ? #5ee08a
+        : root.kind == "waiting" || root.kind == "fail" || root.kind == "failure"
+            || root.kind == "timed_out" || root.kind == "cancelled" || root.kind == "startup_failure"
+            ? #ff6b6b
+        : root.kind == "run" || root.kind == "running" ? #f2c230
+        : #ffffff99;
+}
+
+/// Frosted card: a title with an optional count on the right, then up to three one-line rows
+/// (dot, title, soft subtitle on the right) or an empty prompt.
+export component TvListCard inherits GlassCard {
+    in property <string> title;
+    in property <string> count;
+    in property <[InsightRowData]> items;
+    in property <string> empty-text;
+    in property <length> unit: 360px;
+
+    private property <length> pad: Tokens.cqh(root.unit, 3.6);
+    private property <length> title-h: Tokens.cqh(root.unit, 6.0);
+    private property <length> row-size: Tokens.cqh(root.unit, 3.9);
+    private property <length> row-h: root.row-size * 1.35;
+    private property <length> row-gap: Tokens.cqh(root.unit, 1.2);
+    private property <length> rows-y: root.pad + root.title-h + Tokens.cqh(root.unit, 1.6);
+    private property <length> dot: Tokens.cqh(root.unit, 1.7);
+    private property <length> inner-w: root.width - root.pad * 2;
+
+    Text {
+        x: root.pad;
+        y: root.pad;
+        width: root.inner-w * 0.7;
+        height: root.title-h;
+        text: root.title;
+        font-family: Tokens.font-sans;
+        font-size: Tokens.cqh(root.unit, 4.8);
+        font-weight: 600;
+        color: #ffffff;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: elide;
+    }
+    Text {
+        x: root.pad + root.inner-w * 0.7;
+        y: root.pad;
+        width: root.inner-w * 0.3;
+        height: root.title-h;
+        text: root.count;
+        font-family: Tokens.font-sans;
+        font-size: Tokens.cqh(root.unit, 4.8);
+        font-weight: 600;
+        color: #ffffffa6;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        wrap: no-wrap;
+    }
+    if root.items.length == 0 : Text {
+        x: root.pad;
+        y: root.rows-y;
+        width: root.inner-w;
+        height: root.row-h * 2;
+        text: root.empty-text;
+        font-family: Tokens.font-sans;
+        font-size: root.row-size;
+        color: #ffffffa6;
+        vertical-alignment: top;
+        wrap: word-wrap;
+    }
+    for item[i] in root.items : Rectangle {
+        visible: i < 3;
+        x: root.pad;
+        y: root.rows-y + i * (root.row-h + root.row-gap);
+        width: root.inner-w;
+        height: root.row-h;
+
+        TvDot {
+            x: 0;
+            y: (root.row-h - root.dot) / 2;
+            dot-size: root.dot;
+            kind: item.dot;
+        }
+        Marquee {
+            x: root.dot * 2;
+            y: 0;
+            width: (parent.width - root.dot * 2) * 0.62;
+            height: root.row-h;
+            text: item.title;
+            font-size: root.row-size;
+            font-weight: 500;
+            text-color: #ffffff;
+            active: true;
+        }
+        Text {
+            x: root.dot * 2 + (parent.width - root.dot * 2) * 0.64;
+            y: 0;
+            width: (parent.width - root.dot * 2) * 0.36;
+            height: root.row-h;
+            text: item.subtitle;
+            font-family: Tokens.font-sans;
+            font-size: root.row-size;
+            color: #ffffffa6;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            wrap: no-wrap;
+            overflow: elide;
+        }
+    }
+}
+
+/// Frosted stat card: label, one big value with an optional unit, and a soft detail line.
+export component TvStatCard inherits GlassCard {
+    in property <string> label;
+    in property <string> value;
+    in property <string> value-unit;
+    in property <string> detail;
+    in property <float> bar: -1;
+    in property <length> unit: 360px;
+
+    private property <length> pad: Tokens.cqh(root.unit, 3.6);
+    private property <length> big: Tokens.cqh(root.unit, root.value == "–" ? 7.0 : 10.0);
+    private property <bool> has-bar: root.bar >= 0;
+
+    Text {
+        x: root.pad;
+        y: root.pad;
+        width: root.width - root.pad * 2;
+        height: Tokens.cqh(root.unit, 5.4);
+        text: root.label;
+        font-family: Tokens.font-sans;
+        font-size: Tokens.cqh(root.unit, 4.2);
+        font-weight: 500;
+        color: #ffffffcc;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: elide;
+    }
+    value-text := Text {
+        x: root.pad;
+        y: root.pad + Tokens.cqh(root.unit, 5.6);
+        height: Tokens.cqh(root.unit, 11.0);
+        text: root.value;
+        font-family: Tokens.font-sans;
+        font-size: root.big;
+        font-weight: root.value == "–" ? 400 : 600;
+        letter-spacing: -(root.big * 0.03);
+        color: root.value == "–" ? #ffffff80 : #ffffff;
+        vertical-alignment: center;
+        wrap: no-wrap;
+    }
+    if root.value != "–" && root.value-unit != "" : Text {
+        x: value-text.x + value-text.preferred-width + Tokens.cqh(root.unit, 0.6);
+        y: value-text.y + Tokens.cqh(root.unit, 1.6);
+        height: Tokens.cqh(root.unit, 9.0);
+        text: root.value-unit;
+        font-family: Tokens.font-sans;
+        font-size: Tokens.cqh(root.unit, 4.8);
+        font-weight: 600;
+        color: #ffffffcc;
+        vertical-alignment: bottom;
+        wrap: no-wrap;
+    }
+    if root.has-bar : Rectangle {
+        x: root.pad;
+        y: root.height - root.pad - Tokens.cqh(root.unit, 5.0) - Tokens.cqh(root.unit, 2.0);
+        width: root.width - root.pad * 2;
+        height: Tokens.cqh(root.unit, 0.9);
+        border-radius: self.height / 2;
+        background: #ffffff38;
+        Rectangle {
+            x: 0;
+            width: parent.width * clamp(root.bar, 0.0, 1.0);
+            border-radius: self.height / 2;
+            background: #ffffff;
+        }
+    }
+    Text {
+        x: root.pad;
+        y: root.height - root.pad - Tokens.cqh(root.unit, 5.0);
+        width: root.width - root.pad * 2;
+        height: Tokens.cqh(root.unit, 5.0);
+        text: root.detail;
+        font-family: Tokens.font-sans;
+        font-size: Tokens.cqh(root.unit, 3.6);
+        color: #ffffffa6;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: elide;
+    }
+}
+
+/// Frosted pill button that lifts while pressed (tvOS focus feel). `primary` is solid white.
+export component TvPill inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    in property <length> unit: 360px;
+    callback clicked();
+
+    height: Tokens.cqh(root.unit, 9.0);
+    border-radius: self.height / 2;
+    background: root.primary ? #ffffffee : touch.pressed ? #ffffff4d : #ffffff2e;
+    border-width: 1px;
+    border-color: root.primary ? #ffffff : #ffffff40;
+    drop-shadow-color: #00000040;
+    drop-shadow-blur: touch.pressed ? self.height * 0.6 : self.height * 0.35;
+    drop-shadow-offset-y: touch.pressed ? self.height * 0.25 : self.height * 0.12;
+    transform-scale: touch.pressed ? 1.06 : 1.0;
+    animate transform-scale, drop-shadow-blur, drop-shadow-offset-y, background {
+        duration: 200ms;
+        easing: cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+
+    Text {
+        x: root.height * 0.45;
+        width: root.width - root.height * 0.9;
+        height: root.height;
+        text: root.label;
+        font-family: Tokens.font-sans;
+        font-size: Tokens.cqh(root.unit, 4.0);
+        font-weight: 600;
+        color: root.primary ? #0d1220 : #ffffff;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: elide;
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}

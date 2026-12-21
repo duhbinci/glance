@@ -1,6 +1,8 @@
 // Ship page: merged pull requests, deploys and failed Actions runs, styled after the PhoneBox Ship screen.
 
 import { Tokens } from "tokens.slint";
+import { GlassCard, HeroScrim } from "components.slint";
+import { TvGeom, TvHero, TvListCard, TvStatCard } from "tv.slint";
 import { InsightRowData } from "work-types.slint";
 import { TallyBlock, WorkListSection, WorkPalette } from "work-components.slint";
 
@@ -9,6 +11,8 @@ export component ShipPage inherits Rectangle {
     in property <length> inset-top: 0px;
     in property <length> inset-right: 0px;
     in property <length> inset-bottom: 0px;
+    // Background art switch from Settings.
+    in property <bool> show-art: true;
     in property <string> merged-today: "–";
     in property <string> failed-runs: "–";
     in property <[InsightRowData]> shipped;
@@ -16,6 +20,7 @@ export component ShipPage inherits Rectangle {
     in property <string> shipped-empty: "Waiting for GitHub…";
     in property <string> failed-empty: "All green.";
     in property <string> phase: "day";
+    callback refresh-requested();
 
     private property <bool> portrait: root.width < root.height;
     private property <length> base: root.portrait ? root.width : root.height;
@@ -54,17 +59,22 @@ export component ShipPage inherits Rectangle {
     private property <length> p-sections-top: root.p-rule-top + root.p-rule-height + Tokens.cqh(root.base, 4.5);
     private property <length> p-section-gap: Tokens.cqh(root.base, 5.0);
     private property <length> p-dot-gap: Tokens.cqw(root.width, 2.0);
+    private property <color> ink: Tokens.ink-for(root.phase);
+    private property <float> ui-s: Tokens.ui-scale(root.width, root.height);
+    private property <length> refresh-size: Tokens.touch-size(root.ui-s);
     private property <length> l-tally-left: root.content-left + Tokens.gutter(root.width);
     private property <length> l-tally-top: root.content-top + Tokens.cqh(root.height, 5.0);
     private property <length> l-tally-width: Tokens.cqw(root.width, 19.0);
     private property <length> l-tally-gap: Tokens.cqh(root.height, 5.0);
     private property <length> l-rule-left: root.content-left + Tokens.cqw(root.width, 25.0);
     private property <length> l-rule-top: root.content-top + Tokens.cqh(root.height, 7.8);
-    private property <length> l-col-top: root.content-top + Tokens.cqh(root.height, 6.0);
+    private property <length> l-col-top: root.content-top + Tokens.cqh(root.height, 5.0);
     private property <length> l-shp-left: root.content-left + Tokens.cqw(root.width, 27.75);
-    private property <length> l-fl-left: root.content-left + Tokens.cqw(root.width, 69.25);
-    private property <length> l-shp-width: Tokens.cqw(root.width, 38.75);
-    private property <length> l-fl-width: Tokens.cqw(root.width, 26.25);
+    private property <length> l-fl-left: root.content-left + Tokens.cqw(root.width, 64.4);
+    private property <length> l-shp-width: Tokens.cqw(root.width, 32.4);
+    private property <length> l-card-pad: Tokens.cqh(root.base, 3.0);
+    private property <length> l-card-height: root.tally-height * 2 + root.l-tally-gap + root.l-card-pad * 2;
+    private property <length> l-fl-width: Tokens.cqw(root.width, 24.1);
 
     background: Tokens.sky-1;
 
@@ -73,6 +83,7 @@ export component ShipPage inherits Rectangle {
         y: 0;
         width: 100%;
         height: 100%;
+        visible: root.show-art;
         source: root.phase == "night" ? @image-url("bg-ship-night.png")
             : root.phase == "dusk" ? @image-url("bg-ship-dusk.png")
             : root.phase == "dawn" ? @image-url("bg-ship-dawn.png")
@@ -161,84 +172,118 @@ export component ShipPage inherits Rectangle {
         }
     }
 
-    if (!root.portrait) : Rectangle {
-        x: 0;
-        y: 0;
-        width: 100%;
-        height: 100%;
-        background: transparent;
+    // ---------------------------------------------------------------- landscape (Top Shelf)
+    private property <length> dh: TvGeom.dh(root.width, root.height);
+    private property <length> dw: TvGeom.dw(root.width, root.height);
+    private property <length> t-side: root.inset-left + TvGeom.side(root.dw);
+    private property <length> t-row-w: root.dw - root.inset-left - root.inset-right - TvGeom.side(root.dw) * 2;
+    private property <length> t-gap: TvGeom.card-gap(root.dw);
+    private property <length> t-card-y: TvGeom.card-y(root.dh) - root.inset-bottom;
+    private property <length> t-stat-w: root.t-row-w * 0.22;
+    private property <length> t-list-w: (root.t-row-w - root.t-stat-w - root.t-gap * 2) / 2;
+    private property <image> blur-art: root.phase == "night" ? @image-url("bg-ship-night-blur.png")
+        : root.phase == "dusk" ? @image-url("bg-ship-dusk-blur.png")
+        : root.phase == "dawn" ? @image-url("bg-ship-dawn-blur.png")
+        : @image-url("bg-ship-day-blur.png");
 
+    // With nothing reported, the hero carries the single empty message and the cards are left out.
+    private property <bool> has-data: root.merged-today != "–" || root.failed-runs != "–"
+        || root.shipped.length > 0 || root.failed.length > 0;
 
-        TallyBlock {
-            x: root.l-tally-left;
-            y: root.l-tally-top;
-            width: root.l-tally-width;
-            value: root.merged-today;
-            label: "MERGED TODAY";
-            phase: root.phase;
-            base: root.base;
-            num-size: root.num-size;
-            label-size: root.label-size;
+    if !root.portrait : HeroScrim {
+        width: root.width;
+        height: root.height;
+    }
+    if !root.portrait : TvHero {
+        x: root.t-side;
+        y: root.inset-top + TvGeom.eyebrow-y(root.dh);
+        width: Tokens.cqw(root.dw, 60.0);
+        height: Tokens.cqh(root.dh, 45.0);
+        unit: root.dh;
+        eyebrow: "Ship";
+        value: root.merged-today;
+        sub: !root.has-data ? root.shipped-empty : root.merged-today == "–" ? "Nothing merged yet"
+            : root.merged-today == "1" ? "pull request merged today" : "pull requests merged today";
+    }
+    if !root.portrait && root.has-data : TvListCard {
+        x: root.t-side;
+        y: root.t-card-y;
+        width: root.t-list-w;
+        height: TvGeom.card-h(root.dh);
+        radius: TvGeom.radius(root.dh);
+        phase: root.phase;
+        lifted: root.shipped.length > 0;
+        backdrop: root.blur-art;
+        page-w: root.width;
+        page-h: root.height;
+        unit: root.dh;
+        title: "Shipped";
+        count: root.shipped.length > 0 ? "\{root.shipped.length}" : "";
+        items: root.shipped;
+        empty-text: "Nothing merged yet";
+    }
+    if !root.portrait && root.has-data : TvStatCard {
+        x: root.t-side + root.t-list-w + root.t-gap;
+        y: root.t-card-y;
+        width: root.t-stat-w;
+        height: TvGeom.card-h(root.dh);
+        radius: TvGeom.radius(root.dh);
+        phase: root.phase;
+        backdrop: root.blur-art;
+        page-w: root.width;
+        page-h: root.height;
+        unit: root.dh;
+        label: "Failed runs";
+        value: root.failed-runs;
+        detail: "Last 24 hours";
+    }
+    if !root.portrait && root.has-data : TvListCard {
+        x: root.t-side + root.t-list-w + root.t-stat-w + root.t-gap * 2;
+        y: root.t-card-y;
+        width: root.t-list-w;
+        height: TvGeom.card-h(root.dh);
+        radius: TvGeom.radius(root.dh);
+        phase: root.phase;
+        backdrop: root.blur-art;
+        page-w: root.width;
+        page-h: root.height;
+        unit: root.dh;
+        title: "Failed actions";
+        count: root.failed.length > 0 ? "\{root.failed.length}" : "";
+        items: root.failed;
+        empty-text: "All green";
+    }
+
+    // Manual refresh: top-right corner, clear of the tally columns.
+    Rectangle {
+        x: root.width - root.inset-right
+            - (root.portrait ? Tokens.gutter(root.width) : 16px * root.ui-s) - root.refresh-size;
+        y: root.portrait ? root.p-pad-top : root.inset-top + 16px * root.ui-s;
+        width: root.refresh-size;
+        height: root.refresh-size;
+        border-radius: root.refresh-size / 2;
+        background: refresh-touch.pressed
+            ? root.ink.with-alpha(0.16)
+            : root.ink.with-alpha(0.08);
+        border-width: 1px;
+        border-color: root.ink.with-alpha(0.30);
+        animate background { duration: 120ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+        transform-scale: refresh-touch.pressed ? 1.06 : 1.0;
+        animate transform-scale { duration: 160ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+
+        Text {
+            width: 100%;
+            height: 100%;
+            text: "↻";
+            font-family: Tokens.font-sans;
+            font-size: 22px * root.ui-s;
+            font-weight: 600;
+            color: Tokens.ink-for(root.phase);
+            horizontal-alignment: center;
+            vertical-alignment: center;
         }
-
-        TallyBlock {
-            x: root.l-tally-left;
-            y: root.l-tally-top + root.tally-height + root.l-tally-gap;
-            width: root.l-tally-width;
-            value: root.failed-runs;
-            label: "FAILED RUNS · 24H";
-            phase: root.phase;
-            base: root.base;
-            num-size: root.num-size;
-            label-size: root.label-size;
-        }
-
-        Rectangle {
-            x: root.l-rule-left;
-            y: root.l-rule-top;
-            width: Tokens.cqh(root.height, 0.28);
-            height: Tokens.cqh(root.height, 69.4);
-            background: Tokens.red-for(root.phase);
-        }
-
-        WorkListSection {
-            x: root.l-shp-left;
-            y: root.l-col-top;
-            width: root.l-shp-width;
-            heading: "Shipped";
-            items: root.shipped;
-            empty-text: root.shipped-empty;
-            phase: root.phase;
-            base: root.base;
-            heading-size: root.heading-size;
-            empty-size: root.empty-size;
-            title-size: root.title-size;
-            sub-size: root.sub-size;
-            dot-size: Tokens.cqh(root.base, 1.8);
-            dot-gap: Tokens.cqw(root.width, 0.9);
-            heading-gap: root.heading-gap;
-            row-gap: root.row-gap;
-            row-height: root.row-height;
-        }
-
-        WorkListSection {
-            x: root.l-fl-left;
-            y: root.l-col-top;
-            width: root.l-fl-width;
-            heading: "Failed actions";
-            items: root.failed;
-            empty-text: root.failed-empty;
-            phase: root.phase;
-            base: root.base;
-            heading-size: root.heading-size;
-            empty-size: root.empty-size;
-            title-size: root.title-size;
-            sub-size: root.sub-size;
-            dot-size: Tokens.cqh(root.base, 1.8);
-            dot-gap: Tokens.cqw(root.width, 0.9);
-            heading-gap: root.heading-gap;
-            row-gap: root.row-gap;
-            row-height: root.row-height;
+        refresh-touch := TouchArea {
+            clicked => { root.refresh-requested(); }
         }
     }
 }

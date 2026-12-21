@@ -1,7 +1,8 @@
-// Focus page styled after the PhoneBox Pomodoro screen, with a portrait arrangement.
+// Focus page. Landscape uses the tvOS "Top Shelf" layout: full-bleed art, one big hero
+// countdown, and a single row of frosted cards. Portrait keeps the ring arrangement.
 
 import { Tokens } from "tokens.slint";
-import { Marquee } from "components.slint";
+import { Marquee, GlassCard, HeroScrim } from "components.slint";
 import { FocusSessionRow } from "focus-types.slint";
 
 component RoundButton inherits Rectangle {
@@ -42,16 +43,21 @@ component FocusRowView inherits Rectangle {
     in property <string> phase: "day";
     in property <length> page-unit: 360px;
     in property <length> base-width: 800px;
+    // Landscape draws white text on glass; portrait follows the phase ink.
+    in property <bool> on-glass: false;
+    in property <bool> single-line: false;
 
     background: transparent;
+    private property <color> ink: root.on-glass ? #ffffff : Tokens.ink-for(root.phase);
+    private property <color> soft: root.on-glass ? #ffffffa6 : Tokens.ink-for(root.phase);
     private property <length> dot-size: Tokens.cqh(root.page-unit, 1.8);
     private property <length> dot-gap: Tokens.cqw(root.base-width, 0.9);
-    private property <length> title-size: Tokens.text-key(root.page-unit);
+    private property <length> title-size: root.on-glass ? Tokens.text-body(root.page-unit) : Tokens.text-key(root.page-unit);
     private property <length> note-size: Tokens.text-note(root.page-unit);
-    private property <length> title-line: root.title-size * 1.25;
-    private property <length> note-line: root.note-size * 1.3;
+    private property <length> title-line: root.title-size * 1.3;
+    private property <length> note-line: root.single-line ? 0px : root.note-size * 1.3;
     private property <length> text-x: root.dot-size + root.dot-gap;
-    private property <color> ok-color: root.phase == "night" ? #4cc46c : #1e7a3a;
+    private property <color> ok-color: root.on-glass ? #5ee08a : root.phase == "night" ? #4cc46c : #1e7a3a;
 
     height: root.title-line + root.note-line;
 
@@ -71,13 +77,13 @@ component FocusRowView inherits Rectangle {
         height: root.title-line;
         text: root.session.title;
         font-size: root.title-size;
-        font-weight: 600;
+        font-weight: root.on-glass ? 500 : 600;
         font-family: Tokens.font-sans;
-        text-color: Tokens.ink-for(root.phase);
+        text-color: root.ink;
         active: true;
     }
 
-    Marquee {
+    if !root.single-line : Marquee {
         x: root.text-x;
         y: root.title-line;
         width: max(0px, root.width - root.text-x);
@@ -86,8 +92,51 @@ component FocusRowView inherits Rectangle {
         font-size: root.note-size;
         font-weight: 500;
         font-family: Tokens.font-sans;
-        text-color: Tokens.ink-for(root.phase);
+        text-color: root.soft;
         active: true;
+    }
+}
+
+/// Square frosted control card (Reset / Start / Skip) for the landscape card row.
+component ControlCard inherits GlassCard {
+    // reset | play | pause | skip, drawn so no font glyph is needed.
+    in property <string> icon;
+    in property <string> caption;
+    in property <length> page-unit: 360px;
+
+    private property <color> fg: root.solid ? #0d1220 : #ffffff;
+
+    Path {
+        x: (root.width - self.width) / 2;
+        y: root.height * 0.39 - self.height / 2;
+        width: Tokens.cqh(root.page-unit, 8.0);
+        height: Tokens.cqh(root.page-unit, 8.0);
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fill: root.icon == "reset" ? transparent : root.fg;
+        stroke: root.icon == "reset" ? root.fg : transparent;
+        stroke-width: root.icon == "reset" ? Tokens.cqh(root.page-unit, 8.0) * (2.4 / 24.0) : 0px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        commands: root.icon == "reset" ? "M5 12a7 7 0 1 0 2.1 -5M4 4v4h4"
+            : root.icon == "pause" ? "M6 4h4v16H6zM14 4h4v16h-4z"
+            : root.icon == "skip" ? "M3 5v14l8 -7zM12 5v14l8 -7zM20 5h2v14h-2z"
+            : "M7 4v16l13 -8z";
+    }
+    Text {
+        x: 0;
+        y: root.height * 0.62;
+        width: root.width;
+        height: root.height * 0.2;
+        text: root.caption;
+        font-family: Tokens.font-sans;
+        font-size: Tokens.text-note(root.page-unit);
+        font-weight: 500;
+        color: root.solid ? #0d1220a6 : #ffffffa6;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
     }
 }
 
@@ -96,6 +145,8 @@ export component FocusPage inherits Rectangle {
     in property <length> inset-top: 0px;
     in property <length> inset-right: 0px;
     in property <length> inset-bottom: 0px;
+    // Background art switch from Settings.
+    in property <bool> show-art: true;
     in property <string> focus-time: "25:00";
     in property <string> focus-hint: "Tap to start";
     in property <string> focus-mode: "Focus";
@@ -128,6 +179,7 @@ export component FocusPage inherits Rectangle {
         y: 0;
         width: 100%;
         height: 100%;
+        visible: root.show-art;
         source: root.phase == "night" ? @image-url("bg-focus-night.png")
             : root.phase == "dusk" ? @image-url("bg-focus-dusk.png")
             : root.phase == "dawn" ? @image-url("bg-focus-dawn.png")
@@ -135,26 +187,229 @@ export component FocusPage inherits Rectangle {
         image-fit: cover;
     }
 
-    // Ring, left in landscape and centered near the top in portrait.
-    private property <length> ring-size: root.portrait
-        ? Tokens.cqw(root.dw, 56.0)
-        : Tokens.cqh(root.dh, 65.3);
-    private property <length> ring-x: root.portrait
-        ? root.content-left + (root.dw - root.inset-left - root.inset-right - root.ring-size) / 2
-        : root.content-left + root.gut;
-    private property <length> ring-y: root.portrait
-        ? root.content-top + Tokens.cqw(root.dw, 5.0)
-        : root.content-top + Tokens.cqh(root.dh, 8.3);
+    // ---------------------------------------------------------------- landscape (Top Shelf)
+    private property <length> l-side: root.content-left + Tokens.cqw(root.dw, 4.0);
+    private property <length> l-right: root.dw - root.inset-right - Tokens.cqw(root.dw, 4.0);
+    private property <length> l-eyebrow-size: Tokens.cqh(root.dh, 4.6);
+    private property <length> l-eyebrow-y: root.content-top + Tokens.cqh(root.dh, 8.0);
+    private property <length> l-time-size: Tokens.cqh(root.dh, 29.0);
+    private property <length> l-time-y: root.l-eyebrow-y + root.l-eyebrow-size * 1.2;
+    private property <length> l-time-w: Tokens.cqw(root.dw, 44.0);
+    private property <length> l-track-y: root.l-time-y + root.l-time-size * 1.08;
+    private property <length> l-track-w: Tokens.cqw(root.dw, 30.0);
+    private property <length> l-track-h: Tokens.cqh(root.dh, 1.0);
+    private property <length> l-hint-y: root.l-track-y + Tokens.cqh(root.dh, 2.6);
+    private property <length> l-hint-size: Tokens.cqh(root.dh, 4.0);
+
+    private property <length> l-card-gap: Tokens.cqw(root.dw, 1.5);
+    private property <length> l-card-h: Tokens.cqh(root.dh, 28.0);
+    private property <length> l-card-y: root.dh - root.inset-bottom - Tokens.cqh(root.dh, 8.0) - root.l-card-h;
+    private property <length> l-ctl-w: root.l-card-h;
+    private property <length> l-today-x: root.l-side + (root.l-ctl-w + root.l-card-gap) * 3;
+    private property <length> l-today-w: root.l-right - root.l-today-x;
+    private property <length> l-radius: Tokens.cqh(root.dh, 3.4);
+    private property <length> l-pad: Tokens.cqh(root.dh, 3.6);
+    private property <bool> running: root.focus-play == "Pause";
+
+    private property <image> blur-art: root.phase == "night" ? @image-url("bg-focus-night-blur.png")
+        : root.phase == "dusk" ? @image-url("bg-focus-dusk-blur.png")
+        : root.phase == "dawn" ? @image-url("bg-focus-dawn-blur.png")
+        : @image-url("bg-focus-day-blur.png");
+
+    if !root.portrait : HeroScrim {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+    }
+
+    if !root.portrait : Text {
+        x: root.l-side;
+        y: root.l-eyebrow-y;
+        width: root.l-time-w;
+        height: root.l-eyebrow-size * 1.2;
+        text: root.focus-mode + "  ·  " + root.focus-round;
+        font-family: Tokens.font-sans;
+        font-size: root.l-eyebrow-size;
+        font-weight: 500;
+        color: #ffffffcc;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: elide;
+    }
+    if !root.portrait : Text {
+        x: root.l-side - root.l-time-size * 0.04;
+        y: root.l-time-y;
+        width: root.l-time-w;
+        height: root.l-time-size * 1.08;
+        text: root.focus-time;
+        font-family: Tokens.font-sans;
+        font-size: root.l-time-size;
+        font-weight: 600;
+        letter-spacing: -(root.l-time-size * 0.035);
+        color: #ffffff;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+    // Remaining-time track (white fill drains as the session runs).
+    if !root.portrait : Rectangle {
+        x: root.l-side;
+        y: root.l-track-y;
+        width: root.l-track-w;
+        height: root.l-track-h;
+        border-radius: self.height / 2;
+        background: #ffffff38;
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: parent.width * clamp(root.focus-progress, 0.0, 1.0);
+            height: parent.height;
+            border-radius: self.height / 2;
+            background: #ffffff;
+        }
+    }
+    if !root.portrait : Text {
+        x: root.l-side;
+        y: root.l-hint-y;
+        width: root.l-time-w;
+        height: root.l-hint-size * 1.3;
+        text: root.focus-hint;
+        font-family: Tokens.font-sans;
+        font-size: root.l-hint-size;
+        font-weight: 400;
+        color: #ffffffa6;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: elide;
+    }
+
+    if !root.portrait : ControlCard {
+        x: root.l-side;
+        y: root.l-card-y;
+        width: root.l-ctl-w;
+        height: root.l-card-h;
+        radius: root.l-radius;
+        phase: root.phase;
+        backdrop: root.blur-art;
+        page-w: root.width;
+        page-h: root.height;
+        page-unit: root.dh;
+        icon: "reset";
+        caption: "Reset";
+    }
+    if !root.portrait : ControlCard {
+        x: root.l-side + root.l-ctl-w + root.l-card-gap;
+        y: root.l-card-y;
+        width: root.l-ctl-w;
+        height: root.l-card-h;
+        radius: root.l-radius;
+        phase: root.phase;
+        backdrop: root.blur-art;
+        page-w: root.width;
+        page-h: root.height;
+        page-unit: root.dh;
+        solid: true;
+        lifted: true;
+        icon: root.running ? "pause" : "play";
+        caption: root.focus-play;
+    }
+    if !root.portrait : ControlCard {
+        x: root.l-side + (root.l-ctl-w + root.l-card-gap) * 2;
+        y: root.l-card-y;
+        width: root.l-ctl-w;
+        height: root.l-card-h;
+        radius: root.l-radius;
+        phase: root.phase;
+        backdrop: root.blur-art;
+        page-w: root.width;
+        page-h: root.height;
+        page-unit: root.dh;
+        icon: "skip";
+        caption: "Skip";
+    }
+
+    // Today card: title, total, at most three sessions.
+    private property <length> l-row-h: Tokens.text-body(root.dh) * 1.3;
+    private property <length> l-row-gap: Tokens.cqh(root.dh, 1.6);
+    if !root.portrait : GlassCard {
+        x: root.l-today-x;
+        y: root.l-card-y;
+        width: root.l-today-w;
+        height: root.l-card-h;
+        radius: root.l-radius;
+        phase: root.phase;
+        backdrop: root.blur-art;
+        page-w: root.width;
+        page-h: root.height;
+
+        Text {
+            x: root.l-pad;
+            y: root.l-pad;
+            width: parent.width * 0.4;
+            height: Tokens.cqh(root.dh, 5.6);
+            text: "Today";
+            font-family: Tokens.font-sans;
+            font-size: Tokens.cqh(root.dh, 4.8);
+            font-weight: 600;
+            color: #ffffff;
+            vertical-alignment: center;
+            wrap: no-wrap;
+        }
+        Text {
+            x: parent.width * 0.4;
+            y: root.l-pad;
+            width: parent.width * 0.6 - root.l-pad;
+            height: Tokens.cqh(root.dh, 5.6);
+            text: root.focus-total;
+            font-family: Tokens.font-sans;
+            font-size: Tokens.text-note(root.dh);
+            font-weight: 500;
+            color: #ffffffa6;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            wrap: no-wrap;
+            overflow: elide;
+        }
+        if root.focus-sessions.length == 0 : Text {
+            x: root.l-pad;
+            y: root.l-pad + Tokens.cqh(root.dh, 8.0);
+            width: parent.width - root.l-pad * 2;
+            height: root.l-row-h;
+            text: "No focus sessions yet.";
+            font-family: Tokens.font-sans;
+            font-size: Tokens.text-body(root.dh);
+            color: #ffffffa6;
+            vertical-alignment: center;
+            wrap: no-wrap;
+        }
+        for row[i] in root.focus-sessions : FocusRowView {
+            visible: i < 3;
+            x: root.l-pad;
+            y: root.l-pad + Tokens.cqh(root.dh, 8.0) + i * (root.l-row-h + root.l-row-gap);
+            width: parent.width - root.l-pad * 2;
+            session: row;
+            phase: root.phase;
+            page-unit: root.dh;
+            base-width: root.dw;
+            on-glass: true;
+            single-line: true;
+        }
+    }
+
+    // ---------------------------------------------------------------- portrait (ring)
+    private property <length> ring-size: Tokens.cqw(root.dw, 56.0);
+    private property <length> ring-x: root.content-left + (root.dw - root.inset-left - root.inset-right - root.ring-size) / 2;
+    private property <length> ring-y: root.content-top + Tokens.cqw(root.dw, 5.0);
     private property <length> ring-stroke: root.ring-size * 0.06;
-    private property <length> ring-time-size: Tokens.cqh(root.unit, 16.7);
+    private property <length> ring-time-size: Tokens.cqh(root.unit, 14.5);
     private property <length> ring-hint-size: Tokens.text-caption(root.unit);
     private property <length> ring-content-h: root.ring-time-size + root.ring-hint-size * 1.3
         + Tokens.cqh(root.unit, 1.2);
     private property <length> ring-time-y: root.ring-y + (root.ring-size - root.ring-content-h) / 2;
     private property <length> ring-hint-y: root.ring-time-y + root.ring-time-size * 1.05;
 
-    // Track circle.
-    Path {
+    if root.portrait : Path {
         x: root.ring-x;
         y: root.ring-y;
         width: root.ring-size;
@@ -167,26 +422,10 @@ export component FocusPage inherits Rectangle {
         stroke: root.track-color;
         stroke-width: root.ring-stroke;
         MoveTo { x: 20; y: 2; }
-        ArcTo {
-            x: 20;
-            y: 38;
-            radius-x: 18;
-            radius-y: 18;
-            large-arc: false;
-            sweep: true;
-        }
-        ArcTo {
-            x: 20;
-            y: 2;
-            radius-x: 18;
-            radius-y: 18;
-            large-arc: false;
-            sweep: true;
-        }
+        ArcTo { x: 20; y: 38; radius-x: 18; radius-y: 18; large-arc: false; sweep: true; }
+        ArcTo { x: 20; y: 2; radius-x: 18; radius-y: 18; large-arc: false; sweep: true; }
     }
-
-    // Draining red arc: full at the start, gone at the end.
-    if root.focus-progress >= 0.999 : Path {
+    if root.portrait && root.focus-progress >= 0.999 : Path {
         x: root.ring-x;
         y: root.ring-y;
         width: root.ring-size;
@@ -199,24 +438,10 @@ export component FocusPage inherits Rectangle {
         stroke: Tokens.red-for(root.phase);
         stroke-width: root.ring-stroke;
         MoveTo { x: 20; y: 2; }
-        ArcTo {
-            x: 20;
-            y: 38;
-            radius-x: 18;
-            radius-y: 18;
-            large-arc: false;
-            sweep: true;
-        }
-        ArcTo {
-            x: 20;
-            y: 2;
-            radius-x: 18;
-            radius-y: 18;
-            large-arc: false;
-            sweep: true;
-        }
+        ArcTo { x: 20; y: 38; radius-x: 18; radius-y: 18; large-arc: false; sweep: true; }
+        ArcTo { x: 20; y: 2; radius-x: 18; radius-y: 18; large-arc: false; sweep: true; }
     }
-    if root.focus-progress > 0.001 && root.focus-progress < 0.999 : Path {
+    if root.portrait && root.focus-progress > 0.001 && root.focus-progress < 0.999 : Path {
         x: root.ring-x;
         y: root.ring-y;
         width: root.ring-size;
@@ -240,7 +465,7 @@ export component FocusPage inherits Rectangle {
         }
     }
 
-    Text {
+    if root.portrait : Text {
         x: root.ring-x;
         y: root.ring-time-y;
         width: root.ring-size;
@@ -256,7 +481,7 @@ export component FocusPage inherits Rectangle {
         wrap: no-wrap;
         overflow: clip;
     }
-    Text {
+    if root.portrait : Text {
         x: root.ring-x;
         y: root.ring-hint-y;
         width: root.ring-size;
@@ -272,41 +497,24 @@ export component FocusPage inherits Rectangle {
         overflow: clip;
     }
 
-    // Middle column: mode, round, controls, total.
-    private property <length> side-x: root.portrait
-        ? root.content-left + root.gut
-        : root.content-left + Tokens.cqw(root.dw, 37.5);
-    private property <length> side-w: root.portrait
-        ? root.dw - root.inset-left - root.inset-right - root.gut * 2
-        : Tokens.cqw(root.dw, 27.5);
+    private property <length> side-x: root.content-left + root.gut;
+    private property <length> side-w: root.dw - root.inset-left - root.inset-right - root.gut * 2;
     private property <length> mode-size: Tokens.text-heading(root.unit);
     private property <length> mode-line: root.mode-size * 1.2;
     private property <length> small-size: Tokens.text-body(root.unit);
     private property <length> small-line: root.small-size * 1.3;
-    private property <length> side-gap: root.portrait
-        ? Tokens.cqw(root.dw, 1.5)
-        : Tokens.cqh(root.dh, 3.9);
-    private property <length> side-y: root.portrait
-        ? root.ring-y + root.ring-size + Tokens.cqw(root.dw, 2.5)
-        : root.content-top + Tokens.cqh(root.dh, 8.3);
+    private property <length> side-gap: Tokens.cqw(root.dw, 1.5);
+    private property <length> side-y: root.ring-y + root.ring-size + Tokens.cqw(root.dw, 2.5);
     private property <length> round-y: root.side-y + root.mode-line + root.side-gap;
-    private property <length> small-btn: root.portrait
-        ? Tokens.cqw(root.dw, 15.0)
-        : Tokens.cqh(root.dh, 15.3);
-    private property <length> big-btn: root.portrait
-        ? Tokens.cqw(root.dw, 20.4)
-        : Tokens.cqh(root.dh, 20.8);
-    private property <length> ctl-gap: root.portrait
-        ? Tokens.cqw(root.dw, 4.0)
-        : Tokens.cqw(root.dw, 1.25);
+    private property <length> small-btn: Tokens.cqw(root.dw, 15.0);
+    private property <length> big-btn: Tokens.cqw(root.dw, 20.4);
+    private property <length> ctl-gap: Tokens.cqw(root.dw, 4.0);
     private property <length> ctl-width: root.small-btn * 2 + root.big-btn + root.ctl-gap * 2;
-    private property <length> ctl-x: root.portrait
-        ? root.content-left + (root.dw - root.inset-left - root.inset-right - root.ctl-width) / 2
-        : root.side-x;
+    private property <length> ctl-x: root.content-left + (root.dw - root.inset-left - root.inset-right - root.ctl-width) / 2;
     private property <length> ctl-y: root.round-y + root.small-line + root.side-gap;
     private property <length> total-y: root.ctl-y + root.big-btn + root.side-gap;
 
-    Text {
+    if root.portrait : Text {
         x: root.side-x;
         y: root.side-y;
         width: root.side-w;
@@ -316,12 +524,12 @@ export component FocusPage inherits Rectangle {
         font-size: root.mode-size;
         font-weight: 600;
         color: Tokens.ink-for(root.phase);
-        horizontal-alignment: root.portrait ? center : left;
+        horizontal-alignment: center;
         vertical-alignment: center;
         wrap: no-wrap;
         overflow: clip;
     }
-    Text {
+    if root.portrait : Text {
         x: root.side-x;
         y: root.round-y;
         width: root.side-w;
@@ -331,13 +539,12 @@ export component FocusPage inherits Rectangle {
         font-size: root.small-size;
         font-weight: 500;
         color: Tokens.ink-for(root.phase);
-        horizontal-alignment: root.portrait ? center : left;
+        horizontal-alignment: center;
         vertical-alignment: center;
         wrap: no-wrap;
         overflow: clip;
     }
-
-    RoundButton {
+    if root.portrait : RoundButton {
         x: root.ctl-x;
         y: root.ctl-y + (root.big-btn - root.small-btn) / 2;
         width: root.small-btn;
@@ -346,7 +553,7 @@ export component FocusPage inherits Rectangle {
         phase: root.phase;
         page-unit: root.unit;
     }
-    RoundButton {
+    if root.portrait : RoundButton {
         x: root.ctl-x + root.small-btn + root.ctl-gap;
         y: root.ctl-y;
         width: root.big-btn;
@@ -356,7 +563,7 @@ export component FocusPage inherits Rectangle {
         phase: root.phase;
         page-unit: root.unit;
     }
-    RoundButton {
+    if root.portrait : RoundButton {
         x: root.ctl-x + root.small-btn + root.ctl-gap + root.big-btn + root.ctl-gap;
         y: root.ctl-y + (root.big-btn - root.small-btn) / 2;
         width: root.small-btn;
@@ -365,8 +572,7 @@ export component FocusPage inherits Rectangle {
         phase: root.phase;
         page-unit: root.unit;
     }
-
-    Text {
+    if root.portrait : Text {
         x: root.side-x;
         y: root.total-y;
         width: root.side-w;
@@ -376,80 +582,49 @@ export component FocusPage inherits Rectangle {
         font-size: root.small-size;
         font-weight: 500;
         color: Tokens.ink-for(root.phase);
-        horizontal-alignment: root.portrait ? center : left;
+        horizontal-alignment: center;
         vertical-alignment: center;
         wrap: no-wrap;
         overflow: clip;
     }
 
-    // Red rule divides the timer from today's list.
-    private property <length> rule-x: root.portrait
-        ? root.content-left + root.gut
-        : root.content-left + Tokens.cqw(root.dw, 66.9);
-    private property <length> rule-y: root.portrait
-        ? root.total-y + root.small-line + Tokens.cqw(root.dw, 3.0)
-        : root.content-top + Tokens.cqh(root.dh, 7.8);
-    private property <length> rule-w: root.portrait
-        ? root.side-w
-        : Tokens.rule-width(root.dh);
-    private property <length> rule-h: root.portrait
-        ? Tokens.cqw(root.dw, 0.4)
-        : Tokens.cqh(root.dh, 66.7);
-
-    Rectangle {
-        x: root.rule-x;
+    private property <length> rule-y: root.total-y + root.small-line + Tokens.cqw(root.dw, 3.0);
+    if root.portrait : Rectangle {
+        x: root.side-x;
         y: root.rule-y;
-        width: root.rule-w;
-        height: root.rule-h;
+        width: root.side-w;
+        height: Tokens.cqw(root.dw, 0.4);
         background: Tokens.red-for(root.phase);
     }
 
-    // Today list.
-    private property <length> today-x: root.portrait
-        ? root.content-left + root.gut
-        : root.content-left + Tokens.cqw(root.dw, 69.4);
-    private property <length> today-y: root.portrait
-        ? root.rule-y + Tokens.cqw(root.dw, 4.0)
-        : root.content-top + Tokens.cqh(root.dh, 6.0);
-    private property <length> today-w: root.portrait
-        ? root.side-w
-        : Tokens.cqw(root.dw, 26.1);
+    private property <length> today-y: root.rule-y + Tokens.cqw(root.dw, 4.0);
     private property <length> label-size: Tokens.text-label(root.unit);
     private property <length> label-line: root.label-size * 1.25;
-    private property <length> today-gap: root.portrait
-        ? Tokens.cqw(root.dw, 2.5)
-        : Tokens.cqh(root.dh, 3.9);
-    private property <length> list-y: root.today-y + root.label-line + root.today-gap;
-    private property <length> row-gap: root.portrait
-        ? Tokens.cqw(root.dw, 2.0)
-        : Tokens.cqh(root.dh, 3.0);
+    private property <length> list-y: root.today-y + root.label-line + Tokens.cqw(root.dw, 2.5);
+    private property <length> row-gap: Tokens.cqw(root.dw, 2.0);
     private property <length> row-title: Tokens.text-key(root.unit);
     private property <length> row-note: Tokens.text-note(root.unit);
     private property <length> row-height: root.row-title * 1.25 + root.row-note * 1.3;
-    private property <length> list-h: root.portrait
-        ? root.dh - root.inset-bottom - root.list-y - Tokens.cqw(root.dw, 24.0)
-        : Tokens.cqh(root.dh, 68.0);
+    private property <length> list-h: root.dh - root.inset-bottom - root.list-y - Tokens.cqw(root.dw, 24.0);
 
-    Text {
-        x: root.today-x;
+    if root.portrait : Text {
+        x: root.side-x;
         y: root.today-y;
-        width: root.today-w;
+        width: root.side-w;
         height: root.label-line;
-        text: "TODAY";
-        font-family: Tokens.font-mono;
-        font-size: root.label-size;
-        font-weight: 700;
-        letter-spacing: Tokens.text-label(root.unit) * 0.08;
+        text: "Today";
+        font-family: Tokens.font-sans;
+        font-size: root.label-size * 1.2;
+        font-weight: 600;
         color: Tokens.soft-for(root.phase);
         vertical-alignment: center;
         wrap: no-wrap;
         overflow: clip;
     }
-
-    Rectangle {
-        x: root.today-x;
+    if root.portrait : Rectangle {
+        x: root.side-x;
         y: root.list-y;
-        width: root.today-w;
+        width: root.side-w;
         height: max(0px, root.list-h);
         background: transparent;
         clip: true;
@@ -457,7 +632,7 @@ export component FocusPage inherits Rectangle {
         if root.focus-sessions.length == 0 : Text {
             x: 0;
             y: 0;
-            width: root.today-w;
+            width: root.side-w;
             height: root.row-title * 1.3;
             text: "No focus sessions yet.";
             font-family: Tokens.font-sans;
@@ -468,11 +643,10 @@ export component FocusPage inherits Rectangle {
             wrap: no-wrap;
             overflow: clip;
         }
-
         for row[i] in root.focus-sessions : FocusRowView {
             x: 0;
             y: i * (root.row-height + root.row-gap);
-            width: root.today-w;
+            width: root.side-w;
             session: row;
             phase: root.phase;
             page-unit: root.unit;
@@ -480,30 +654,36 @@ export component FocusPage inherits Rectangle {
         }
     }
 
-    // Hit-test geometry shared with the runtime.
-    out property <length> hit-ring-cx: root.ring-x + root.ring-size / 2;
-    out property <length> hit-ring-cy: root.ring-y + root.ring-size / 2;
-    out property <length> hit-ring-radius: root.ring-size / 2;
+    // ---------------------------------------------------------------- hit-test geometry
+    // Shared with the runtime, which routes taps in Rust. Landscape: tapping the hero time
+    // toggles, and each control card is a circle inscribed in the card.
+    private property <length> l-ctl-r: root.l-card-h / 2;
+    private property <length> l-ctl-cy: root.l-card-y + root.l-card-h / 2;
 
-    private property <length> reset-cx: root.ctl-x + root.small-btn / 2;
-    private property <length> reset-cy: root.ctl-y + root.big-btn / 2;
-    private property <length> play-cx: root.ctl-x + root.small-btn + root.ctl-gap + root.big-btn / 2;
-    private property <length> play-cy: root.ctl-y + root.big-btn / 2;
-    private property <length> skip-cx: root.ctl-x + root.small-btn + root.ctl-gap + root.big-btn
-        + root.ctl-gap + root.small-btn / 2;
-    private property <length> skip-cy: root.ctl-y + root.big-btn / 2;
+    out property <length> hit-ring-cx: root.portrait ? root.ring-x + root.ring-size / 2
+        : root.l-side + root.l-time-w * 0.35;
+    out property <length> hit-ring-cy: root.portrait ? root.ring-y + root.ring-size / 2
+        : root.l-time-y + root.l-time-size * 0.54;
+    out property <length> hit-ring-radius: root.portrait ? root.ring-size / 2 : root.l-time-size * 0.75;
 
-    out property <length> hit-reset-cx: root.reset-cx;
-    out property <length> hit-reset-cy: root.reset-cy;
-    out property <length> hit-reset-radius: root.small-btn / 2 + Tokens.cqh(root.unit, 1.5);
-    out property <length> hit-play-cx: root.play-cx;
-    out property <length> hit-play-cy: root.play-cy;
-    out property <length> hit-play-radius: root.big-btn / 2 + Tokens.cqh(root.unit, 1.5);
-    out property <length> hit-skip-cx: root.skip-cx;
-    out property <length> hit-skip-cy: root.skip-cy;
-    out property <length> hit-skip-radius: root.small-btn / 2 + Tokens.cqh(root.unit, 1.5);
+    out property <length> hit-reset-cx: root.portrait ? root.ctl-x + root.small-btn / 2
+        : root.l-side + root.l-ctl-r;
+    out property <length> hit-reset-cy: root.portrait ? root.ctl-y + root.big-btn / 2 : root.l-ctl-cy;
+    out property <length> hit-reset-radius: root.portrait ? root.small-btn / 2 + Tokens.cqh(root.unit, 1.5)
+        : root.l-ctl-r;
+    out property <length> hit-play-cx: root.portrait ? root.ctl-x + root.small-btn + root.ctl-gap + root.big-btn / 2
+        : root.l-side + root.l-ctl-w + root.l-card-gap + root.l-ctl-r;
+    out property <length> hit-play-cy: root.portrait ? root.ctl-y + root.big-btn / 2 : root.l-ctl-cy;
+    out property <length> hit-play-radius: root.portrait ? root.big-btn / 2 + Tokens.cqh(root.unit, 1.5)
+        : root.l-ctl-r;
+    out property <length> hit-skip-cx: root.portrait
+        ? root.ctl-x + root.small-btn + root.ctl-gap + root.big-btn + root.ctl-gap + root.small-btn / 2
+        : root.l-side + (root.l-ctl-w + root.l-card-gap) * 2 + root.l-ctl-r;
+    out property <length> hit-skip-cy: root.portrait ? root.ctl-y + root.big-btn / 2 : root.l-ctl-cy;
+    out property <length> hit-skip-radius: root.portrait ? root.small-btn / 2 + Tokens.cqh(root.unit, 1.5)
+        : root.l-ctl-r;
 
-    // Homebar for the non-Home page.
+    // Homebar.
     private property <length> bar-width: root.portrait
         ? Tokens.cqw(root.dw, 22.0)
         : Tokens.homebar-width(root.dw);
@@ -520,6 +700,6 @@ export component FocusPage inherits Rectangle {
         width: root.bar-width;
         height: root.bar-height;
         border-radius: self.height / 2;
-        background: Tokens.homebar-for(root.phase);
+        background: root.portrait ? Tokens.homebar-for(root.phase) : #ffffff73;
     }
 }

@@ -1,7 +1,8 @@
 // Calendar page styled after PhoneBox: Now/Next hero and a multi-day agenda.
 
 import { Tokens } from "tokens.slint";
-import { Marquee } from "components.slint";
+import { Marquee, GlassCard, HeroScrim } from "components.slint";
+import { TvGeom, TvHero, TvPill } from "tv.slint";
 import { AgendaRow } from "calendar_types.slint";
 
 component ActionButton inherits Rectangle {
@@ -45,11 +46,76 @@ component ActionButton inherits Rectangle {
     }
 }
 
+/// One agenda event as a frosted card: day and time, title, detail.
+component EventCard inherits GlassCard {
+    in property <string> when;
+    in property <string> title;
+    in property <string> detail;
+    in property <color> dot-color;
+    in property <length> unit: 360px;
+
+    private property <length> pad: Tokens.cqh(root.unit, 3.6);
+    private property <length> dot: Tokens.cqh(root.unit, 1.8);
+
+    Rectangle {
+        x: root.pad;
+        y: root.pad + (Tokens.cqh(root.unit, 5.4) - root.dot) / 2;
+        width: root.dot;
+        height: root.dot;
+        border-radius: self.width / 2;
+        background: root.dot-color;
+    }
+    Text {
+        x: root.pad + root.dot * 1.8;
+        y: root.pad;
+        width: root.width - root.pad * 2 - root.dot * 1.8;
+        height: Tokens.cqh(root.unit, 5.4);
+        text: root.when;
+        font-family: Tokens.font-sans;
+        font-size: Tokens.cqh(root.unit, 3.8);
+        font-weight: 500;
+        color: #ffffffcc;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: elide;
+    }
+    Text {
+        x: root.pad;
+        y: root.pad + Tokens.cqh(root.unit, 7.0);
+        width: root.width - root.pad * 2;
+        height: Tokens.cqh(root.unit, 11.0);
+        text: root.title;
+        font-family: Tokens.font-sans;
+        font-size: Tokens.cqh(root.unit, 4.8);
+        font-weight: 600;
+        color: #ffffff;
+        vertical-alignment: top;
+        wrap: word-wrap;
+        max-lines: 2;
+        overflow: elide;
+    }
+    Text {
+        x: root.pad;
+        y: root.height - root.pad - Tokens.cqh(root.unit, 5.0);
+        width: root.width - root.pad * 2;
+        height: Tokens.cqh(root.unit, 5.0);
+        text: root.detail;
+        font-family: Tokens.font-sans;
+        font-size: Tokens.cqh(root.unit, 3.6);
+        color: #ffffffa6;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: elide;
+    }
+}
+
 export component CalendarPage inherits Rectangle {
     in property <length> inset-left: 0px;
     in property <length> inset-top: 0px;
     in property <length> inset-right: 0px;
     in property <length> inset-bottom: 0px;
+    // Background art switch from Settings.
+    in property <bool> show-art: true;
     in property <string> phase: "day";
     in property <bool> permission-needed: false;
 
@@ -68,6 +134,7 @@ export component CalendarPage inherits Rectangle {
 
     callback open-accounts();
     callback request-permission();
+    callback refresh-requested();
     callback pointer-down(length, length);
     callback pointer-move(length, length);
     callback pointer-up(length, length);
@@ -78,6 +145,8 @@ export component CalendarPage inherits Rectangle {
     private property <color> ink: Tokens.ink-for(root.phase);
     private property <color> soft: Tokens.soft-for(root.phase);
     private property <color> red: Tokens.red-for(root.phase);
+    private property <float> ui-s: Tokens.ui-scale(root.width, root.height);
+    private property <length> refresh-size: Tokens.touch-size(root.ui-s);
 
     private property <bool> portrait: Tokens.is-portrait(root.width, root.height);
     // Landscape content is laid out in a 20:9 design box so it keeps its proportions on wider
@@ -118,6 +187,7 @@ export component CalendarPage inherits Rectangle {
         y: 0;
         width: 100%;
         height: 100%;
+        visible: root.show-art;
         source: root.phase == "night" ? @image-url("bg-home-night.png")
             : root.phase == "dusk" ? @image-url("bg-home-dusk.png")
             : root.phase == "dawn" ? @image-url("bg-home-dawn.png")
@@ -144,7 +214,7 @@ export component CalendarPage inherits Rectangle {
         }
     }
 
-    Text {
+    if root.portrait : Text {
         x: root.content-left + Tokens.gutter(root.dw);
         y: root.content-top + Tokens.cqh(root.unit, 3.8);
         height: Tokens.cqh(root.unit, 4.4);
@@ -157,7 +227,7 @@ export component CalendarPage inherits Rectangle {
         vertical-alignment: center;
     }
 
-    ActionButton {
+    if root.portrait : ActionButton {
         x: root.dw - root.inset-right - root.gutter
             - Tokens.cqw(root.dw, root.portrait ? 25.0 : 17.0);
         y: root.content-top + Tokens.cqh(root.unit, 2.4);
@@ -172,7 +242,7 @@ export component CalendarPage inherits Rectangle {
 
     // Left hero: Now / Next, big time, in / until, 3-line title and location.
     Rectangle {
-        visible: root.hero-kind != "none";
+        visible: root.portrait && root.hero-kind != "none";
         x: root.hero-x;
         y: root.hero-y;
         width: root.badge-width;
@@ -199,7 +269,7 @@ export component CalendarPage inherits Rectangle {
     }
 
     HorizontalLayout {
-        visible: root.hero-kind != "none";
+        visible: root.portrait && root.hero-kind != "none";
         x: root.hero-x;
         y: root.hero-y + Tokens.cqh(root.unit, 8.2);
         width: root.hero-width;
@@ -231,7 +301,7 @@ export component CalendarPage inherits Rectangle {
     }
 
     Text {
-        visible: root.hero-kind != "none";
+        visible: root.portrait && root.hero-kind != "none";
         x: root.hero-x;
         y: root.hero-y + Tokens.cqh(root.unit, 30.0);
         width: root.hero-width;
@@ -247,7 +317,7 @@ export component CalendarPage inherits Rectangle {
     }
 
     Text {
-        visible: root.hero-kind != "none";
+        visible: root.portrait && root.hero-kind != "none";
         x: root.hero-x;
         y: root.hero-y + Tokens.cqh(root.unit, 37.0);
         width: root.hero-width;
@@ -264,7 +334,7 @@ export component CalendarPage inherits Rectangle {
     }
 
     HorizontalLayout {
-        visible: root.hero-kind != "none" && (root.hero-location != "" || root.hero-calendar != "");
+        visible: root.portrait && root.hero-kind != "none" && (root.hero-location != "" || root.hero-calendar != "");
         x: root.hero-x;
         y: root.hero-y + Tokens.cqh(root.unit, 62.4);
         width: root.hero-width;
@@ -291,7 +361,7 @@ export component CalendarPage inherits Rectangle {
         }
     }
 
-    if root.hero-kind == "none" : Rectangle {
+    if root.portrait && root.hero-kind == "none" : Rectangle {
         x: root.hero-x;
         y: root.hero-y + Tokens.cqh(root.unit, 9.0);
         width: root.hero-width;
@@ -340,13 +410,6 @@ export component CalendarPage inherits Rectangle {
         }
     }
 
-    if !root.portrait : Rectangle {
-        x: root.content-left + root.gutter + Tokens.cqw(root.dw, 29.2);
-        y: root.content-top + Tokens.cqh(root.unit, 11.0);
-        width: Tokens.cqh(root.unit, 0.28);
-        height: Tokens.cqh(root.unit, 64.0);
-        background: root.red;
-    }
     if root.portrait : Rectangle {
         x: root.agenda-x;
         y: root.agenda-label-y - Tokens.cqh(root.unit, 2.2);
@@ -356,7 +419,7 @@ export component CalendarPage inherits Rectangle {
     }
 
     // Right multi-day agenda (below the hero in portrait).
-    Text {
+    if root.portrait : Text {
         x: root.agenda-x;
         y: root.agenda-label-y;
         height: Tokens.cqh(root.unit, 4.4);
@@ -370,6 +433,7 @@ export component CalendarPage inherits Rectangle {
     }
 
     for row[i] in root.agenda : Rectangle {
+        visible: root.portrait;
         x: root.agenda-x;
         y: root.agenda-top + i * root.row-height;
         width: root.agenda-w;
@@ -436,7 +500,7 @@ export component CalendarPage inherits Rectangle {
         }
     }
 
-    if root.agenda-total == 0 : Text {
+    if root.portrait && root.agenda-total == 0 : Text {
         x: root.agenda-x;
         y: root.agenda-top + Tokens.cqh(root.unit, 4.0);
         width: root.agenda-w;
@@ -451,7 +515,7 @@ export component CalendarPage inherits Rectangle {
         overflow: elide;
     }
 
-    if root.agenda-more > 0 : Text {
+    if root.portrait && root.agenda-more > 0 : Text {
         x: root.agenda-x;
         y: root.agenda-top + root.agenda.length * root.row-height + Tokens.cqh(root.unit, 1.0);
         width: root.agenda-w;
@@ -464,6 +528,135 @@ export component CalendarPage inherits Rectangle {
         vertical-alignment: center;
     }
 
+    // ---------------------------------------------------------------- landscape (Top Shelf)
+    // Hero: the current or next meeting. Cards: the next agenda events, live one lifted.
+    private property <length> t-side: root.inset-left + TvGeom.side(root.dw);
+    private property <length> t-row-w: root.dw - root.inset-left - root.inset-right - TvGeom.side(root.dw) * 2;
+    private property <length> t-gap: TvGeom.card-gap(root.dw);
+    private property <length> t-card-y: TvGeom.card-y(root.dh) - root.inset-bottom;
+    private property <length> t-card-w: TvGeom.card-w(root.t-row-w, 2, root.dw);
+    private property <image> blur-art: root.phase == "night" ? @image-url("bg-home-night-blur.png")
+        : root.phase == "dusk" ? @image-url("bg-home-dusk-blur.png")
+        : root.phase == "dawn" ? @image-url("bg-home-dawn-blur.png")
+        : @image-url("bg-home-day-blur.png");
+
+    if !root.portrait : HeroScrim {
+        width: root.width;
+        height: root.height;
+    }
+    if !root.portrait && root.hero-kind != "none" : TvHero {
+        x: root.t-side;
+        y: root.inset-top + TvGeom.eyebrow-y(root.dh);
+        width: Tokens.cqw(root.dw, 62.0);
+        height: Tokens.cqh(root.dh, 45.0);
+        unit: root.dh;
+        value-pct: 24.0;
+        eyebrow: (root.hero-kind == "now" ? "Now" : "Up next")
+            + (root.hero-detail == "" ? "" : "  ·  " + root.hero-detail);
+        value: root.hero-time + (root.hero-ampm == "" ? "" : " " + root.hero-ampm);
+        sub: root.hero-title;
+    }
+    if !root.portrait && root.hero-kind == "none" : TvHero {
+        x: root.t-side;
+        y: root.inset-top + TvGeom.eyebrow-y(root.dh);
+        width: Tokens.cqw(root.dw, 56.0);
+        height: Tokens.cqh(root.dh, 30.0);
+        unit: root.dh;
+        eyebrow: "Calendar";
+        value: "";
+        sub: root.permission-needed ? "Calendar access needed" : "No meetings yet";
+    }
+    if !root.portrait && root.hero-kind == "none" : Text {
+        x: root.t-side;
+        y: root.inset-top + Tokens.cqh(root.dh, 26.0);
+        width: Tokens.cqw(root.dw, 46.0);
+        height: Tokens.cqh(root.dh, 12.0);
+        text: root.permission-needed
+            ? "Allow calendar access, then add a Google account in Android's own account screen."
+            : "Add a Google account on the phone, or sign in to Microsoft, iCloud, CalDAV or ICS.";
+        font-family: Tokens.font-sans;
+        font-size: Tokens.cqh(root.dh, 4.0);
+        color: #ffffffa6;
+        wrap: word-wrap;
+        max-lines: 2;
+        overflow: elide;
+    }
+    if !root.portrait && root.permission-needed : TvPill {
+        x: root.t-side;
+        y: root.inset-top + Tokens.cqh(root.dh, 40.0);
+        width: Tokens.cqw(root.dw, 22.0);
+        unit: root.dh;
+        primary: true;
+        label: "Allow calendar access";
+        clicked => { root.request-permission(); }
+    }
+    if !root.portrait : TvPill {
+        x: root.dw - root.inset-right - TvGeom.side(root.dw) - Tokens.cqw(root.dw, 14.0);
+        y: root.inset-top + Tokens.cqh(root.dh, 6.0);
+        width: Tokens.cqw(root.dw, 14.0);
+        unit: root.dh;
+        label: "Accounts";
+        clicked => { root.open-accounts(); }
+    }
+
+    if !root.portrait && root.agenda-total == 0 : GlassCard {
+        x: root.t-side;
+        y: root.t-card-y;
+        width: root.t-card-w;
+        height: TvGeom.card-h(root.dh);
+        radius: TvGeom.radius(root.dh);
+        phase: root.phase;
+        backdrop: root.blur-art;
+        page-w: root.width;
+        page-h: root.height;
+
+        Text {
+            x: Tokens.cqh(root.dh, 3.6);
+            y: Tokens.cqh(root.dh, 3.6);
+            width: parent.width - Tokens.cqh(root.dh, 7.2);
+            height: Tokens.cqh(root.dh, 6.0);
+            text: "Agenda";
+            font-family: Tokens.font-sans;
+            font-size: Tokens.cqh(root.dh, 4.8);
+            font-weight: 600;
+            color: #ffffff;
+            vertical-alignment: center;
+        }
+        Text {
+            x: Tokens.cqh(root.dh, 3.6);
+            y: Tokens.cqh(root.dh, 11.0);
+            width: parent.width - Tokens.cqh(root.dh, 7.2);
+            height: Tokens.cqh(root.dh, 6.0);
+            text: root.permission-needed ? "Allow calendar access to see events" : "No events in the next three days";
+            font-family: Tokens.font-sans;
+            font-size: Tokens.cqh(root.dh, 3.9);
+            color: #ffffffa6;
+            vertical-alignment: center;
+            wrap: no-wrap;
+            overflow: elide;
+        }
+    }
+
+    // Two wide cards so title and time fit; the place is left out because it is often a raw
+    // meeting URL that Slint cannot recognise.
+    for row[i] in root.agenda : EventCard {
+        visible: !root.portrait && i < 2;
+        x: root.t-side + (root.t-card-w + root.t-gap) * i;
+        y: root.t-card-y;
+        width: root.t-card-w;
+        height: TvGeom.card-h(root.dh);
+        radius: TvGeom.radius(root.dh);
+        phase: root.phase;
+        lifted: row.live;
+        backdrop: root.blur-art;
+        page-w: root.width;
+        page-h: root.height;
+        unit: root.dh;
+        when: row.day_label + "  ·  " + row.time;
+        title: row.title;
+        detail: "";
+        dot-color: row.color;
+    }
     Rectangle {
         x: (root.dw - Tokens.homebar-width(root.dw)) / 2;
         y: root.dh - root.inset-bottom - Tokens.homebar-bottom(root.dh)
@@ -472,5 +665,45 @@ export component CalendarPage inherits Rectangle {
         height: Tokens.homebar-height(root.dh);
         border-radius: self.height / 2;
         background: Tokens.homebar-for(root.phase);
+    }
+
+    // Manual refresh: just left of the Accounts button/pill, out of the agenda's way.
+    Rectangle {
+        x: root.portrait
+            ? root.dw - root.inset-right - root.gutter - Tokens.cqw(root.dw, 25.0)
+                - 8px * root.ui-s - root.refresh-size
+            : root.dw - root.inset-right - TvGeom.side(root.dw) - Tokens.cqw(root.dw, 14.0)
+                - 8px * root.ui-s - root.refresh-size;
+        y: root.portrait
+            ? root.content-top + max(8px * root.ui-s,
+                Tokens.cqh(root.unit, 2.4) + (Tokens.cqh(root.unit, 7.2) - root.refresh-size) / 2)
+            : root.inset-top + Tokens.cqh(root.dh, 6.0)
+                + (Tokens.cqh(root.dh, 9.0) - root.refresh-size) / 2;
+        width: root.refresh-size;
+        height: root.refresh-size;
+        border-radius: root.refresh-size / 2;
+        background: refresh-touch.pressed
+            ? root.ink.with-alpha(0.16)
+            : root.ink.with-alpha(0.08);
+        border-width: 1px;
+        border-color: root.ink.with-alpha(0.30);
+        animate background { duration: 120ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+        transform-scale: refresh-touch.pressed ? 1.06 : 1.0;
+        animate transform-scale { duration: 160ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+
+        Text {
+            width: 100%;
+            height: 100%;
+            text: "↻";
+            font-family: Tokens.font-sans;
+            font-size: 22px * root.ui-s;
+            font-weight: 600;
+            color: root.ink;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        refresh-touch := TouchArea {
+            clicked => { root.refresh-requested(); }
+        }
     }
 }

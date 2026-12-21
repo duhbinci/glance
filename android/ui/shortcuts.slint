@@ -1,7 +1,8 @@
 // Shortcuts page styled after the PhoneBox Shortcuts screen, with a responsive portrait layout.
 
 import { Tokens } from "tokens.slint";
-import { Marquee } from "components.slint";
+import { Marquee, GlassCard, HeroScrim } from "components.slint";
+import { TvGeom, TvPill } from "tv.slint";
 
 export struct ShortcutItem {
     id: string,
@@ -69,7 +70,7 @@ component ShortcutGlyph inherits Rectangle {
         icon-color: root.icon-color;
     }
     if root.icon == "settings" : LineIcon {
-        commands-text: "M12 8a4 4 0 1 0 0 8a4 4 0 0 0 0 -8zM12 2v4M12 18v4M2 12h4M18 12h4M5 5l3 3M16 16l3 3M19 5l-3 3M8 16l-3 3";
+        commands-text: "M9.71 4.54 L10.54 4.34 L10.80 1.87 L13.20 1.87 L13.46 4.34 L14.29 4.54 L15.65 5.11 L16.38 5.55 L18.31 3.99 L20.01 5.69 L18.45 7.62 L18.89 8.35 L19.46 9.71 L19.66 10.54 L22.13 10.80 L22.13 13.20 L19.66 13.46 L19.46 14.29 L18.89 15.65 L18.45 16.38 L20.01 18.31 L18.31 20.01 L16.38 18.45 L15.65 18.89 L14.29 19.46 L13.46 19.66 L13.20 22.13 L10.80 22.13 L10.54 19.66 L9.71 19.46 L8.35 18.89 L7.62 18.45 L5.69 20.01 L3.99 18.31 L5.55 16.38 L5.11 15.65 L4.54 14.29 L4.34 13.46 L1.87 13.20 L1.87 10.80 L4.34 10.54 L4.54 9.71 L5.11 8.35 L5.55 7.62 L3.99 5.69 L5.69 3.99 L7.62 5.55 L8.35 5.11Z M12 8.8a3.2 3.2 0 1 0 0 6.4a3.2 3.2 0 1 0 0 -6.4z";
         icon-size: root.icon-size;
         icon-color: root.icon-color;
     }
@@ -124,7 +125,7 @@ component ShortcutGlyph inherits Rectangle {
     }
 }
 
-component ShortcutTile inherits Rectangle {
+component ShortcutTile inherits GlassCard {
     in property <ShortcutItem> item;
     in property <bool> portrait: false;
     in property <length> unit: 360px;
@@ -144,8 +145,8 @@ component ShortcutTile inherits Rectangle {
     private property <length> label-size: root.portrait ? root.unit * 0.040 : root.unit * 0.047;
     private property <length> pad-x: root.portrait ? root.unit * 0.014 : root.unit * 0.0278;
 
-    background: root.tile-color;
-    border-radius: root.unit * 0.024;
+    radius: root.unit * 0.034;
+    lifted: ta.pressed;
     opacity: root.done ? 0.6 : 1.0;
     animate opacity { duration: 120ms; }
 
@@ -191,19 +192,31 @@ component ShortcutTile inherits Rectangle {
         symbol: root.item.symbol;
         icon-color: root.ink;
     }
-    Marquee {
-        x: root.portrait ? root.pad-x : root.pad-x + root.icon-size + root.unit * 0.0222;
-        y: root.portrait ? root.height * 0.56 : 0;
-        width: root.portrait
-            ? root.width - 2 * root.pad-x
-            : root.width - (root.pad-x + root.icon-size + root.unit * 0.0222) - root.pad-x;
-        height: root.portrait ? root.height * 0.30 : root.height;
+    if root.portrait : Text {
+        x: root.pad-x;
+        y: root.height * 0.54;
+        width: root.width - 2 * root.pad-x;
+        height: root.height * 0.36;
+        text: root.item.label;
+        font-size: root.label-size;
+        font-weight: 600;
+        font-family: Tokens.font-sans;
+        color: root.ink;
+        horizontal-alignment: center;
+        vertical-alignment: top;
+        wrap: word-wrap;
+        overflow: elide;
+    }
+    if !root.portrait : Marquee {
+        x: root.pad-x + root.icon-size + root.unit * 0.0222;
+        y: 0;
+        width: root.width - (root.pad-x + root.icon-size + root.unit * 0.0222) - root.pad-x;
+        height: root.height;
         text: root.item.label;
         font-size: root.label-size;
         font-weight: 600;
         font-family: Tokens.font-sans;
         text-color: root.ink;
-        centered: root.portrait;
     }
 }
 
@@ -212,6 +225,8 @@ export component ShortcutsPage inherits Rectangle {
     in property <length> inset-top: 0px;
     in property <length> inset-right: 0px;
     in property <length> inset-bottom: 0px;
+    // Background art switch from Settings.
+    in property <bool> show-art: true;
     in property <string> phase: "day";
     in property <[ShortcutItem]> items: [];
 
@@ -231,15 +246,19 @@ export component ShortcutsPage inherits Rectangle {
     private property <length> u: min(root.width, root.height);
     private property <length> gutter: Tokens.gutter(root.width);
     private property <length> content-w: root.width - root.inset-left - root.inset-right - 2 * root.gutter;
-    private property <color> ink: Tokens.ink-for(root.phase);
+    private property <color> ink: root.portrait ? Tokens.ink-for(root.phase) : #ffffff;
     private property <color> tile-color: root.phase == "night" ? #ffffff1f : #ffffff57;
 
     private property <length> grid-x: root.inset-left + root.gutter;
-    private property <length> grid-y: root.inset-top + (root.portrait ? root.height * 0.12 : root.height * 0.056);
+    private property <length> grid-y: root.inset-top + (root.portrait ? root.height * 0.12 : root.height * 0.20);
     private property <length> gap-x: root.portrait ? root.u * 0.03 : root.width * 0.011;
-    private property <length> gap-y: root.portrait ? root.height * 0.022 : root.height * 0.025;
+    private property <length> gap-y: root.portrait ? root.height * 0.022 : root.height * 0.03;
     private property <length> tile-w: (root.content-w - 3 * root.gap-x) / 4;
-    private property <length> tile-h: root.portrait ? root.height * 0.145 : root.height * 0.186;
+    private property <length> tile-h: root.portrait ? root.height * 0.145 : root.height * 0.215;
+    private property <image> blur-art: root.phase == "night" ? @image-url("bg-shortcuts-night-blur.png")
+        : root.phase == "dusk" ? @image-url("bg-shortcuts-dusk-blur.png")
+        : root.phase == "dawn" ? @image-url("bg-shortcuts-dawn-blur.png")
+        : @image-url("bg-shortcuts-day-blur.png");
 
     private property <length> all-h: root.portrait ? root.height * 0.085 : root.height * 0.115;
     private property <length> all-x: root.inset-left + root.gutter;
@@ -252,6 +271,7 @@ export component ShortcutsPage inherits Rectangle {
         y: 0;
         width: 100%;
         height: 100%;
+        visible: root.show-art;
         source: root.phase == "night" ? @image-url("bg-shortcuts-night.png")
             : root.phase == "dusk" ? @image-url("bg-shortcuts-dusk.png")
             : root.phase == "dawn" ? @image-url("bg-shortcuts-dawn.png")
@@ -259,15 +279,58 @@ export component ShortcutsPage inherits Rectangle {
         image-fit: fill;
     }
 
+    if !root.portrait : HeroScrim {
+        width: root.width;
+        height: root.height;
+        strength: 0.35;
+    }
+    if !root.portrait : Text {
+        x: root.grid-x;
+        y: root.inset-top + root.height * 0.06;
+        width: root.content-w * 0.5;
+        height: root.height * 0.09;
+        text: "Shortcuts";
+        font-family: Tokens.font-sans;
+        font-size: root.height * 0.064;
+        font-weight: 600;
+        color: #ffffff;
+        vertical-alignment: center;
+    }
+    if !root.portrait : TvPill {
+        x: root.grid-x + root.content-w - root.width * 0.14;
+        y: root.inset-top + root.height * 0.06;
+        width: root.width * 0.14;
+        unit: root.height;
+        label: "All apps";
+        clicked => { root.open-apps(); }
+    }
+
+    // Landscape: the 4x3 launcher grid is reflowed into two calm rows of six.
+    private property <length> l-gap-x: root.width * 0.024;
+    private property <length> l-gap-y: root.height * 0.04;
+    private property <length> l-tile-w: (root.content-w - 5 * root.l-gap-x) / 6;
+    private property <length> l-tile-h: root.height * 0.21;
+    private property <length> l-grid-y: root.inset-top + root.height * 0.25;
+
     for entry in root.items : ShortcutTile {
-        x: root.grid-x + entry.col * (root.tile-w + root.gap-x);
-        y: root.grid-y + entry.row * (root.tile-h + root.gap-y);
-        width: root.tile-w;
-        height: root.tile-h;
+        private property <int> idx: entry.row * 4 + entry.col;
+        x: root.portrait
+            ? root.grid-x + entry.col * (root.tile-w + root.gap-x)
+            : root.grid-x + mod(self.idx, 6) * (root.l-tile-w + root.l-gap-x);
+        y: root.portrait
+            ? root.grid-y + entry.row * (root.tile-h + root.gap-y)
+            : root.l-grid-y + floor(self.idx / 6) * (root.l-tile-h + root.l-gap-y);
+        width: root.portrait ? root.tile-w : root.l-tile-w;
+        height: root.portrait ? root.tile-h : root.l-tile-h;
         visible: entry.col >= 0 && entry.col < 4 && entry.row >= 0 && entry.row < 3;
         item: entry;
-        portrait: root.portrait;
-        unit: root.u;
+        // Icon above the label in both orientations (tvOS app-tile style).
+        portrait: true;
+        phase: root.phase;
+        backdrop: root.blur-art;
+        page-w: root.portrait ? 0px : root.width;
+        page-h: root.height;
+        unit: root.portrait ? root.u : root.u * 0.88;
         ink: root.ink;
         tile-color: root.tile-color;
         activated(id) => { root.action(id); }
@@ -277,7 +340,7 @@ export component ShortcutsPage inherits Rectangle {
         pointer-cancel => { root.pointer-cancel(); }
     }
 
-    Rectangle {
+    if root.portrait : Rectangle {
         x: root.all-x;
         y: root.all-y;
         width: root.content-w;

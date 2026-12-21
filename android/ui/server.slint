@@ -5,7 +5,7 @@
 import { Tokens } from "tokens.slint";
 import { Marquee } from "components.slint";
 import { ScrollView } from "std-widgets.slint";
-import { ServerContainerRow } from "server_types.slint";
+import { ServerContainerRow, ServerDownloadRow, ServerMediaRow } from "server_types.slint";
 
 component ServerButton inherits Rectangle {
     in property <string> label;
@@ -143,6 +143,229 @@ component ServerTile inherits Rectangle {
     }
 }
 
+component ServerDownloadPanel inherits Rectangle {
+    in property <color> ink: #141414;
+    in property <color> soft: #141414b8;
+    in property <color> accent: #c3262e;
+    in property <length> label-size: 11px;
+    in property <length> unit: 360px;
+    in property <string> summary: "-";
+    in property <string> placeholder: "";
+    in property <[ServerDownloadRow]> rows: [];
+
+    background: #ffffff42;
+    border-radius: root.label-size * 0.8;
+
+    Text {
+        x: root.label-size * 0.9;
+        y: root.label-size * 0.55;
+        width: parent.width * 0.32;
+        height: root.label-size * 1.2;
+        text: "DOWNLOADS";
+        font-family: Tokens.font-mono;
+        font-size: root.label-size;
+        font-weight: 700;
+        letter-spacing: root.label-size * 0.08;
+        color: root.soft;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+    Text {
+        x: parent.width * 0.32;
+        y: root.label-size * 0.55;
+        width: parent.width * 0.68 - root.label-size * 0.9;
+        height: root.label-size * 1.2;
+        text: root.summary;
+        font-family: Tokens.font-mono;
+        font-size: root.label-size;
+        font-weight: 600;
+        color: root.soft;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+
+    if (root.placeholder != "") : Text {
+        x: root.label-size * 0.9;
+        y: root.label-size * 2.0;
+        width: parent.width - root.label-size * 1.8;
+        height: parent.height - root.label-size * 2.4;
+        text: root.placeholder;
+        font-family: Tokens.font-sans;
+        font-size: max(Tokens.text-floor(root.unit), root.unit * 0.036);
+        font-weight: 500;
+        color: root.ink;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        wrap: word-wrap;
+        overflow: elide;
+    }
+
+    if (root.placeholder == "") : Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        background: transparent;
+
+        for row[i] in root.rows : Rectangle {
+            x: root.label-size * 0.55;
+            y: root.label-size * 2.0 + i * max(Tokens.text-floor(root.unit) * 2.5, root.unit * 0.078);
+            width: parent.width - root.label-size * 1.1;
+            height: max(Tokens.text-floor(root.unit) * 2.5, root.unit * 0.078);
+            background: transparent;
+
+            Text {
+                x: 0;
+                y: 0;
+                width: parent.width * 0.52;
+                height: parent.height * 0.62;
+                text: row.name;
+                font-family: Tokens.font-sans;
+                font-size: max(Tokens.text-floor(root.unit), root.unit * 0.032);
+                font-weight: 600;
+                color: row.bad ? root.accent : root.ink;
+                vertical-alignment: center;
+                wrap: no-wrap;
+                overflow: elide;
+            }
+            Text {
+                x: parent.width * 0.52;
+                y: 0;
+                width: parent.width * 0.48;
+                height: parent.height * 0.62;
+                text: row.detail;
+                font-family: Tokens.font-mono;
+                font-size: max(Tokens.text-floor(root.unit), root.unit * 0.030);
+                font-weight: 600;
+                color: root.soft;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                wrap: no-wrap;
+                overflow: elide;
+            }
+            Rectangle {
+                x: 0;
+                y: parent.height - 4px;
+                width: parent.width;
+                height: 3px;
+                border-radius: self.height / 2;
+                background: root.soft;
+
+                Rectangle {
+                    x: 0;
+                    y: 0;
+                    width: parent.width * (row.progress > 1 ? 1 : (row.progress < 0 ? 0 : row.progress));
+                    height: parent.height;
+                    border-radius: self.height / 2;
+                    background: row.bad ? root.accent : root.ink;
+                }
+            }
+        }
+    }
+}
+
+component ServerMediaPanel inherits Rectangle {
+    in property <color> ink: #141414;
+    in property <color> soft: #141414b8;
+    in property <color> accent: #c3262e;
+    in property <length> label-size: 11px;
+    in property <length> unit: 360px;
+    in property <string> label;
+    in property <string> placeholder: "";
+    in property <[ServerMediaRow]> rows: [];
+
+    background: #ffffff42;
+    border-radius: root.label-size * 0.8;
+
+    Text {
+        x: root.label-size * 0.9;
+        y: root.label-size * 0.55;
+        width: parent.width - root.label-size * 1.8;
+        height: root.label-size * 1.2;
+        text: root.label;
+        font-family: Tokens.font-mono;
+        font-size: root.label-size;
+        font-weight: 700;
+        letter-spacing: root.label-size * 0.08;
+        color: root.soft;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: clip;
+    }
+
+    if (root.placeholder != "") : Text {
+        x: root.label-size * 0.9;
+        y: root.label-size * 2.0;
+        width: parent.width - root.label-size * 1.8;
+        height: parent.height - root.label-size * 2.4;
+        text: root.placeholder;
+        font-family: Tokens.font-sans;
+        font-size: max(Tokens.text-floor(root.unit), root.unit * 0.036);
+        font-weight: 500;
+        color: root.ink;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        wrap: word-wrap;
+        overflow: elide;
+    }
+
+    if (root.placeholder == "") : Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        background: transparent;
+
+        for row[i] in root.rows : Rectangle {
+            x: root.label-size * 0.55;
+            y: root.label-size * 2.0 + i * max(Tokens.text-floor(root.unit) * 2.5, root.unit * 0.078);
+            width: parent.width - root.label-size * 1.1;
+            height: max(Tokens.text-floor(root.unit) * 2.5, root.unit * 0.078);
+            background: transparent;
+
+            Rectangle {
+                x: 0;
+                y: parent.height * 0.36 - root.label-size * 0.32;
+                width: root.label-size * 0.65;
+                height: root.label-size * 0.65;
+                border-radius: self.width / 2;
+                background: row.bad ? root.accent : #1e7a3a;
+            }
+            Text {
+                x: root.label-size * 1.15;
+                y: 0;
+                width: parent.width - root.label-size * 1.15;
+                height: parent.height * 0.48;
+                text: row.title;
+                font-family: Tokens.font-sans;
+                font-size: max(Tokens.text-floor(root.unit), root.unit * 0.032);
+                font-weight: 600;
+                color: row.bad ? root.accent : root.ink;
+                vertical-alignment: center;
+                wrap: no-wrap;
+                overflow: elide;
+            }
+            Text {
+                x: root.label-size * 1.15;
+                y: parent.height * 0.48;
+                width: parent.width - root.label-size * 1.15;
+                height: parent.height * 0.48;
+                text: row.detail;
+                font-family: Tokens.font-mono;
+                font-size: max(Tokens.text-floor(root.unit), root.unit * 0.028);
+                font-weight: 500;
+                color: root.soft;
+                vertical-alignment: center;
+                wrap: no-wrap;
+                overflow: elide;
+            }
+        }
+    }
+}
+
 export component ServerPage inherits Rectangle {
     in property <length> inset-left: 0px;
     in property <length> inset-top: 0px;
@@ -169,6 +392,13 @@ export component ServerPage inherits Rectangle {
     in property <string> containers-summary: "–";
     in property <string> docker-placeholder: "Docker status needs a paired helper";
     in property <[ServerContainerRow]> container-rows: [];
+    in property <string> downloads-summary: "-";
+    in property <string> downloads-placeholder: "Pair a helper to see downloads";
+    in property <[ServerDownloadRow]> download-rows: [];
+    in property <string> activity-placeholder: "Pair a helper to see media activity";
+    in property <[ServerMediaRow]> activity-rows: [];
+    in property <string> upcoming-placeholder: "Pair a helper to see upcoming media";
+    in property <[ServerMediaRow]> upcoming-rows: [];
     in property <string> footer: "Up –  ·  Containers –  ·  Load –";
     in property <bool> has-helper: false;
     in property <bool> can-cycle: false;
@@ -211,6 +441,24 @@ export component ServerPage inherits Rectangle {
     private property <length> tile-h: (root.tile-area-h - root.tile-gap) / 2;
     private property <length> docker-y: root.right-y + root.tile-area-h + root.tile-gap;
     private property <length> docker-h: root.right-h - root.tile-area-h - root.tile-gap;
+    private property <length> list-row-h: max(Tokens.text-floor(root.u) * 2.5, root.u * 0.078);
+    private property <length> panel-head-h: root.label-size * 2.15;
+    private property <length> docker-panel-h: max(
+        root.u * 0.32,
+        root.panel-head-h + max(1, root.container-rows.length) * root.u * 0.085 + root.label-size * 0.35
+    );
+    private property <length> downloads-panel-h: max(
+        root.u * 0.20,
+        root.panel-head-h + (root.download-rows.length > 0 ? root.download-rows.length * root.list-row-h : root.label-size * 1.6) + root.label-size * 0.35
+    );
+    private property <length> activity-panel-h: max(
+        root.u * 0.20,
+        root.panel-head-h + (root.activity-rows.length > 0 ? root.activity-rows.length * root.list-row-h : root.label-size * 1.6) + root.label-size * 0.35
+    );
+    private property <length> upcoming-panel-h: max(
+        root.u * 0.20,
+        root.panel-head-h + (root.upcoming-rows.length > 0 ? root.upcoming-rows.length * root.list-row-h : root.label-size * 1.6) + root.label-size * 0.35
+    );
 
     // Sky and drawn alpine peak band.
     Rectangle {
@@ -528,112 +776,157 @@ export component ServerPage inherits Rectangle {
         font-size: root.label-size;
     }
 
-    // Docker panel with a placeholder when no helper or Docker module is available.
-    Rectangle {
+    // Docker, downloads, activity and upcoming panels scroll together.
+    ScrollView {
         x: root.right-x;
         y: root.docker-y;
         width: root.right-w;
         height: root.docker-h;
-        background: #ffffff42;
-        border-radius: root.label-size * 0.8;
+        content-width: self.width;
 
-        Text {
-            x: root.label-size * 0.9;
-            y: root.label-size * 0.55;
-            width: parent.width * 0.5;
-            height: root.label-size * 1.2;
-            text: "DOCKER";
-            font-family: Tokens.font-mono;
-            font-size: root.label-size;
-            font-weight: 700;
-            letter-spacing: root.label-size * 0.08;
-            color: root.soft;
-            vertical-alignment: center;
-        }
-        Text {
-            x: parent.width * 0.5;
-            y: root.label-size * 0.55;
-            width: parent.width * 0.5 - root.label-size * 0.9;
-            height: root.label-size * 1.2;
-            text: root.containers-summary;
-            font-family: Tokens.font-sans;
-            font-size: root.label-size * 1.05;
-            font-weight: 600;
-            color: root.ink;
-            horizontal-alignment: right;
-            vertical-alignment: center;
-            wrap: no-wrap;
-            overflow: clip;
-        }
+        VerticalLayout {
+            padding: 0px;
+            spacing: root.label-size * 0.5;
 
-        if (root.docker-placeholder != "") : Text {
-            x: root.label-size * 0.9;
-            y: root.label-size * 2.0;
-            width: parent.width - 2 * root.label-size * 0.9;
-            height: parent.height - root.label-size * 2.4;
-            text: root.docker-placeholder;
-            font-family: Tokens.font-sans;
-            font-size: max(Tokens.text-floor(root.u), root.u * 0.038);
-            font-weight: 500;
-            color: root.ink;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-            wrap: word-wrap;
-            overflow: elide;
-        }
+            Rectangle {
+                height: root.docker-panel-h;
+                background: #ffffff42;
+                border-radius: root.label-size * 0.8;
 
-        if (root.docker-placeholder == "") : ScrollView {
-            x: root.label-size * 0.55;
-            y: root.label-size * 2.0;
-            width: parent.width - root.label-size * 1.1;
-            height: parent.height - root.label-size * 2.35;
-            content-width: self.width;
-            content-height: max(1, root.container-rows.length) * root.u * 0.085;
-
-            for row[i] in root.container-rows : Rectangle {
-                x: 0;
-                y: i * root.u * 0.085;
-                width: parent.width;
-                height: root.u * 0.085;
-                background: transparent;
-
-                Rectangle {
-                    x: 0;
-                    y: (parent.height - root.label-size * 0.65) / 2;
-                    width: root.label-size * 0.65;
-                    height: root.label-size * 0.65;
-                    border-radius: self.width / 2;
-                    background: row.bad ? #c3262e : #1e7a3a;
-                }
                 Text {
-                    x: root.label-size * 1.15;
-                    y: 0;
-                    width: parent.width * 0.58;
-                    height: parent.height;
-                    text: row.name;
-                    font-family: Tokens.font-sans;
-                    font-size: max(Tokens.text-floor(root.u), root.u * 0.034);
-                    font-weight: 600;
-                    color: root.ink;
-                    vertical-alignment: center;
-                    wrap: no-wrap;
-                    overflow: clip;
-                }
-                Text {
-                    x: parent.width * 0.58;
-                    y: 0;
-                    width: parent.width * 0.42;
-                    height: parent.height;
-                    text: row.status;
+                    x: root.label-size * 0.9;
+                    y: root.label-size * 0.55;
+                    width: parent.width * 0.5;
+                    height: root.label-size * 1.2;
+                    text: "DOCKER";
                     font-family: Tokens.font-mono;
                     font-size: root.label-size;
-                    font-weight: 600;
+                    font-weight: 700;
+                    letter-spacing: root.label-size * 0.08;
                     color: root.soft;
+                    vertical-alignment: center;
+                }
+                Text {
+                    x: parent.width * 0.5;
+                    y: root.label-size * 0.55;
+                    width: parent.width * 0.5 - root.label-size * 0.9;
+                    height: root.label-size * 1.2;
+                    text: root.containers-summary;
+                    font-family: Tokens.font-sans;
+                    font-size: root.label-size * 1.05;
+                    font-weight: 600;
+                    color: root.ink;
                     horizontal-alignment: right;
                     vertical-alignment: center;
                     wrap: no-wrap;
                     overflow: clip;
                 }
+
+                if (root.docker-placeholder != "") : Text {
+                    x: root.label-size * 0.9;
+                    y: root.label-size * 2.0;
+                    width: parent.width - 2 * root.label-size * 0.9;
+                    height: parent.height - root.label-size * 2.4;
+                    text: root.docker-placeholder;
+                    font-family: Tokens.font-sans;
+                    font-size: max(Tokens.text-floor(root.u), root.u * 0.038);
+                    font-weight: 500;
+                    color: root.ink;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                    overflow: elide;
+                }
+
+                if (root.docker-placeholder == "") : Rectangle {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: parent.height;
+                    background: transparent;
+
+                    for row[i] in root.container-rows : Rectangle {
+                        x: root.label-size * 0.55;
+                        y: root.label-size * 2.0 + i * root.u * 0.085;
+                        width: parent.width - root.label-size * 1.1;
+                        height: root.u * 0.085;
+                        background: transparent;
+
+                        Rectangle {
+                            x: 0;
+                            y: (parent.height - root.label-size * 0.65) / 2;
+                            width: root.label-size * 0.65;
+                            height: root.label-size * 0.65;
+                            border-radius: self.width / 2;
+                            background: row.bad ? #c3262e : #1e7a3a;
+                        }
+                        Text {
+                            x: root.label-size * 1.15;
+                            y: 0;
+                            width: parent.width * 0.58;
+                            height: parent.height;
+                            text: row.name;
+                            font-family: Tokens.font-sans;
+                            font-size: max(Tokens.text-floor(root.u), root.u * 0.034);
+                            font-weight: 600;
+                            color: root.ink;
+                            vertical-alignment: center;
+                            wrap: no-wrap;
+                            overflow: elide;
+                        }
+                        Text {
+                            x: parent.width * 0.58;
+                            y: 0;
+                            width: parent.width * 0.42;
+                            height: parent.height;
+                            text: row.status;
+                            font-family: Tokens.font-mono;
+                            font-size: root.label-size;
+                            font-weight: 600;
+                            color: root.soft;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                            wrap: no-wrap;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+
+            ServerDownloadPanel {
+                height: root.downloads-panel-h;
+                ink: root.ink;
+                soft: root.soft;
+                accent: root.accent;
+                label-size: root.label-size;
+                unit: root.u;
+                summary: root.downloads-summary;
+                placeholder: root.downloads-placeholder;
+                rows: root.download-rows;
+            }
+
+            ServerMediaPanel {
+                height: root.activity-panel-h;
+                ink: root.ink;
+                soft: root.soft;
+                accent: root.accent;
+                label-size: root.label-size;
+                unit: root.u;
+                label: "ACTIVITY";
+                placeholder: root.activity-placeholder;
+                rows: root.activity-rows;
+            }
+
+            ServerMediaPanel {
+                height: root.upcoming-panel-h;
+                ink: root.ink;
+                soft: root.soft;
+                accent: root.accent;
+                label-size: root.label-size;
+                unit: root.u;
+                label: "UPCOMING";
+                placeholder: root.upcoming-placeholder;
+                rows: root.upcoming-rows;
             }
         }
     }

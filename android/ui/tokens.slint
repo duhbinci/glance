@@ -1,8 +1,10 @@
 // PhoneBox theme tokens: colours, type scale, spacing and dial geometry.
 
-import "fonts/NotoSans-Regular.ttf";
-import "fonts/NotoSans-Medium.ttf";
-import "fonts/NotoSans-Bold.ttf";
+// Inter stands in for SF Pro (which cannot be bundled on Android). SIL OFL, see fonts/Inter-LICENSE.txt.
+import "fonts/Inter-Regular.ttf";
+import "fonts/Inter-Medium.ttf";
+import "fonts/Inter-SemiBold.ttf";
+import "fonts/Inter-Bold.ttf";
 import "fonts/NotoSansMono-Bold.ttf";
 import "fonts/Mukta-Regular.ttf";
 import "fonts/Mukta-Medium.ttf";
@@ -22,7 +24,7 @@ export global Tokens {
     out property <color> tick: #141414b3;
     out property <color> homebar: #1414144d;
 
-    out property <string> font-sans: "Noto Sans";
+    out property <string> font-sans: "Inter";
     out property <string> font-mono: "Noto Sans Mono";
     out property <string> font-deva: "Mukta";
 

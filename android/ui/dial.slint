@@ -138,7 +138,9 @@ export component Dial inherits Rectangle {
                 height: 15px * root.text-scale;
                 horizontal-alignment: center;
                 vertical-alignment: center;
-                font-family: Tokens.font-mono;
+                // Mukta carries both Latin and Devanagari digits, so the time follows
+                // the Latin / Nepali setting without missing glyphs.
+                font-family: Tokens.font-deva;
                 font-size: 12px * root.text-scale;
                 font-weight: 500;
                 letter-spacing: -0.3px * root.text-scale;

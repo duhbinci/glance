@@ -1,0 +1,331 @@
+// API keys screen: OpenCode Go key for AI Usages and a GitHub token for Sessions and Ship.
+// Same tvOS look as Calendars: title column with Done on the left, frosted cards on the right.
+// Keys are typed into masked fields and never shown back; only the last four characters are.
+
+import { Tokens } from "tokens.slint";
+
+// Pill button: solid white for the primary action, subtle glass otherwise.
+component Pill inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: true;
+    in property <bool> primary: false;
+    in property <float> s: 1.0;
+    callback clicked();
+
+    min-height: Tokens.touch-size(root.s);
+    min-width: Tokens.touch-size(root.s);
+    preferred-width: label-text.preferred-width + 32px * root.s;
+    horizontal-stretch: 0;
+    border-radius: self.height / 2;
+    border-width: 1px;
+    border-color: root.active ? #ffffff2e : #ffffff14;
+    background: !root.active
+        ? #ffffff0d
+        : (touch.pressed
+            ? (root.primary ? #ffffffcc : #ffffff33)
+            : (root.primary ? #ffffffee : #ffffff1f));
+    animate background { duration: 120ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+
+    label-text := Text {
+        x: 4px * root.s;
+        width: parent.width - 8px * root.s;
+        height: parent.height;
+        text: root.label;
+        font-family: Tokens.font-sans;
+        font-size: 14px * root.s;
+        font-weight: 600;
+        color: !root.active ? #7d8794 : root.primary ? #0d1220 : #eef2f8;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: elide;
+    }
+    touch := TouchArea {
+        clicked => {
+            if (root.active) {
+                root.clicked();
+            }
+        }
+    }
+}
+
+// Frosted card with a small uppercase grey label, like the Settings sections.
+component Card inherits Rectangle {
+    in property <string> title;
+    in property <float> s: 1.0;
+    background: #ffffff14;
+    border-radius: 22px * root.s;
+    border-width: 1px;
+    border-color: #ffffff24;
+    drop-shadow-color: #00000040;
+    drop-shadow-blur: 24px * root.s;
+    drop-shadow-offset-y: 10px * root.s;
+
+    VerticalLayout {
+        padding: 18px * root.s;
+        spacing: 10px * root.s;
+        Text {
+            text: root.title;
+            font-family: Tokens.font-sans;
+            font-size: 12.5px * root.s;
+            font-weight: 600;
+            letter-spacing: 0.6px;
+            color: #ffffff8c;
+            wrap: no-wrap;
+            overflow: elide;
+        }
+        @children
+    }
+}
+
+component Body inherits Text {
+    in property <float> s: 1.0;
+    in property <bool> muted: false;
+    font-family: Tokens.font-sans;
+    font-size: (root.muted ? 12.5px : 14px) * root.s;
+    font-weight: root.muted ? 400 : 500;
+    color: root.muted ? #aab4c0 : #eef2f8;
+    wrap: word-wrap;
+    overflow: elide;
+}
+
+// Labelled dark rounded text input.
+component Field inherits VerticalLayout {
+    in property <string> label;
+    in property <string> placeholder;
+    in property <bool> password: false;
+    in property <float> s: 1.0;
+    in-out property <string> text;
+    spacing: 4px * root.s;
+
+    Text {
+        text: root.label;
+        font-family: Tokens.font-sans;
+        font-size: 12px * root.s;
+        font-weight: 600;
+        color: #aab4c0;
+        wrap: no-wrap;
+        overflow: elide;
+    }
+    Rectangle {
+        min-height: Tokens.touch-size(root.s);
+        border-radius: 12px * root.s;
+        background: #0e151d;
+        border-width: 1px;
+        border-color: input.has-focus ? #ffffff66 : #ffffff1f;
+        clip: true;
+        if root.text == "" : Text {
+            x: 14px * root.s;
+            width: parent.width - 28px * root.s;
+            height: parent.height;
+            text: root.placeholder;
+            font-family: Tokens.font-sans;
+            font-size: 14px * root.s;
+            color: #6b7583;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        input := TextInput {
+            x: 14px * root.s;
+            width: parent.width - 28px * root.s;
+            height: parent.height;
+            text <=> root.text;
+            font-family: Tokens.font-sans;
+            font-size: 14px * root.s;
+            color: #eef2f8;
+            vertical-alignment: center;
+            single-line: true;
+            input-type: root.password ? InputType.password : InputType.text;
+        }
+    }
+}
+
+export component KeysPage inherits Rectangle {
+    in property <length> inset-left: 0px;
+    in property <length> inset-top: 0px;
+    in property <length> inset-right: 0px;
+    in property <length> inset-bottom: 0px;
+    // Sky phase for the backdrop art.
+    in property <string> phase: "day";
+
+    in property <string> opencode-status: "No key saved.";
+    in property <bool> opencode-saved: false;
+    in property <string> github-status: "No token saved.";
+    in property <bool> github-saved: false;
+    in property <string> message: "";
+    in-out property <string> opencode-input;
+    in-out property <string> github-input;
+
+    callback close-requested();
+    callback save-key(string, string);
+    callback remove-key(string);
+
+    background: @linear-gradient(180deg, #19213a 0%, #0d111b 100%);
+
+    private property <float> s: Tokens.ui-scale(root.width, root.height);
+    private property <length> gutter: 16px * root.s;
+    private property <length> avail-w: root.width - root.inset-left - root.inset-right - 2 * root.gutter;
+    private property <bool> wide: root.width > root.height;
+    private property <length> side-w: root.wide ? root.avail-w * 0.30 : 0px;
+    private property <length> content-w: root.wide ? root.avail-w - root.side-w - 24px * root.s
+        : min(root.avail-w, 980px * root.s);
+    private property <length> content-x: root.wide ? root.inset-left + root.gutter + root.side-w + 24px * root.s
+        : root.inset-left + root.gutter + (root.avail-w - root.content-w) / 2;
+    private property <length> header-h: root.wide ? 0px : 56px * root.s;
+    private property <length> list-y: root.inset-top + root.header-h;
+    private property <length> gap: 12px * root.s;
+    private property <length> side-x: root.inset-left + root.gutter;
+
+    Image {
+        width: 100%;
+        height: 100%;
+        source: root.phase == "night" ? @image-url("bg-home-night-blur.png")
+            : root.phase == "dusk" ? @image-url("bg-home-dusk-blur.png")
+            : root.phase == "dawn" ? @image-url("bg-home-dawn-blur.png")
+            : @image-url("bg-home-day-blur.png");
+        image-fit: cover;
+        opacity: root.phase == "night" ? 0.55 : 0.22;
+    }
+    // Swallow touches so the page swipe underneath never sees them.
+    TouchArea { }
+
+    if root.wide : Text {
+        x: root.side-x;
+        y: (root.height - 120px * root.s) / 2;
+        width: root.side-w;
+        height: 48px * root.s;
+        text: "API keys";
+        font-family: Tokens.font-sans;
+        font-size: 34px * root.s;
+        font-weight: 700;
+        color: #ffffff;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if root.wide : Pill {
+        x: root.side-x + (root.side-w - self.width) / 2;
+        y: (root.height - 120px * root.s) / 2 + 60px * root.s;
+        width: 120px * root.s;
+        height: Tokens.touch-size(root.s);
+        s: root.s;
+        label: "Done";
+        primary: true;
+        clicked => { root.close-requested(); }
+    }
+    if !root.wide : Text {
+        x: root.content-x;
+        y: root.inset-top;
+        width: root.content-w - 100px * root.s;
+        height: root.header-h;
+        text: "API keys";
+        font-family: Tokens.font-sans;
+        font-size: 30px * root.s;
+        font-weight: 700;
+        color: #eef2f8;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if !root.wide : Pill {
+        x: root.content-x + root.content-w - self.width;
+        y: root.inset-top + (root.header-h - self.height) / 2;
+        width: 88px * root.s;
+        height: Tokens.touch-size(root.s);
+        s: root.s;
+        label: "Done";
+        primary: true;
+        clicked => { root.close-requested(); }
+    }
+
+    private property <length> flick-x: root.wide ? root.content-x - root.gutter : 0px;
+    Flickable {
+        x: root.flick-x;
+        y: root.list-y;
+        width: root.width - root.flick-x;
+        height: root.height - root.list-y;
+        content-width: self.width;
+        content-height: column.preferred-height + 2 * root.gap + root.inset-bottom;
+        interactive: true;
+
+        column := VerticalLayout {
+            x: root.content-x - root.flick-x;
+            y: root.gap;
+            width: root.content-w;
+            spacing: root.gap;
+            alignment: start;
+
+            if root.message != "" : Card {
+                s: root.s;
+                title: "STATUS";
+                Body { s: root.s; text: root.message; }
+            }
+
+            Card {
+                s: root.s;
+                title: "OPENCODE GO  \u{00b7}  AI USAGES";
+                Body { s: root.s; text: root.opencode-status; }
+                Body {
+                    s: root.s;
+                    muted: true;
+                    text: "Use your OpenCode Go API key from the OpenCode console. Glance reads your 5-hour, weekly and monthly usage from opencode.ai every 5 minutes.";
+                }
+                Field {
+                    s: root.s;
+                    label: root.opencode-saved ? "Replace key" : "API key";
+                    placeholder: "Paste key";
+                    password: true;
+                    text <=> root.opencode-input;
+                }
+                HorizontalLayout {
+                    spacing: 10px * root.s;
+                    alignment: end;
+                    if root.opencode-saved : Pill {
+                        s: root.s;
+                        label: "Remove";
+                        clicked => { root.remove-key("opencode"); }
+                    }
+                    Pill {
+                        s: root.s;
+                        label: "Save";
+                        primary: true;
+                        active: root.opencode-input != "";
+                        clicked => { root.save-key("opencode", root.opencode-input); }
+                    }
+                }
+            }
+
+            Card {
+                s: root.s;
+                title: "GITHUB  \u{00b7}  SESSIONS AND SHIP";
+                Body { s: root.s; text: root.github-status; }
+                Body {
+                    s: root.s;
+                    muted: true;
+                    text: "Fine-grained token (read-only, on the repos you want): Pull requests, Actions, Commit statuses; Metadata is added automatically. Classic token: repo, or public_repo for public repos only.";
+                }
+                Field {
+                    s: root.s;
+                    label: root.github-saved ? "Replace token" : "Personal access token";
+                    placeholder: "github_pat_\u{2026} or ghp_\u{2026}";
+                    password: true;
+                    text <=> root.github-input;
+                }
+                HorizontalLayout {
+                    spacing: 10px * root.s;
+                    alignment: end;
+                    if root.github-saved : Pill {
+                        s: root.s;
+                        label: "Remove";
+                        clicked => { root.remove-key("github"); }
+                    }
+                    Pill {
+                        s: root.s;
+                        label: "Save";
+                        primary: true;
+                        active: root.github-input != "";
+                        clicked => { root.save-key("github", root.github-input); }
+                    }
+                }
+            }
+        }
+    }
+}

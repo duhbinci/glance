@@ -2,6 +2,72 @@
 
 import { Tokens } from "tokens.slint";
 
+/// Translucent rounded "glass" panel, the tvOS-style card every redesigned page sits on.
+/// `lifted` gives the tvOS focus look: the card scales up with a deeper shadow.
+export component GlassCard inherits Rectangle {
+    in property <string> phase: "day";
+    in property <length> radius: 28px;
+    in property <bool> lifted: false;
+    // Solid white "focused" fill, used for the selected settings row and primary buttons.
+    in property <bool> solid: false;
+    // Frosted glass: a pre-blurred copy of the page art, drawn at page coordinates and
+    // clipped to the card. The card must be a direct child of the page for x/y to line up.
+    in property <image> backdrop;
+    in property <length> page-w: 0px;
+    in property <length> page-h: 0px;
+    private property <bool> frosted: !root.solid && root.page-w > 0px;
+    private property <color> tint: root.phase == "night" ? #141822a6
+        : root.frosted ? #1a24384d : #ffffff38;
+
+    border-radius: root.radius;
+    clip: root.frosted;
+    background: root.solid ? #ffffffee : root.frosted ? transparent : root.tint;
+
+    if root.frosted : Image {
+        x: -root.x;
+        y: -root.y;
+        width: root.page-w;
+        height: root.page-h;
+        source: root.backdrop;
+        image-fit: cover;
+    }
+    if root.frosted : Rectangle {
+        width: root.width;
+        height: root.height;
+        background: root.tint;
+    }
+    border-width: 1px;
+    border-color: root.solid ? #ffffff : #ffffff30;
+    drop-shadow-color: root.lifted ? #00000073 : #00000047;
+    drop-shadow-blur: root.lifted ? root.radius * 2.2 : root.radius * 1.4;
+    drop-shadow-offset-y: root.lifted ? root.radius * 1.2 : root.radius * 0.7;
+    transform-scale: root.lifted ? 1.06 : 1.0;
+    animate transform-scale, drop-shadow-blur, drop-shadow-offset-y, drop-shadow-color {
+        duration: 260ms;
+        easing: cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+
+    // Faint top highlight, like light catching the glass edge.
+    if !root.solid : Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height * 0.45;
+        border-top-left-radius: root.radius;
+        border-top-right-radius: root.radius;
+        background: @linear-gradient(180deg, #ffffff1f 0%, #ffffff00 100%);
+    }
+
+    @children
+}
+
+/// Dark-to-clear scrim so white hero text reads over bright flat art.
+export component HeroScrim inherits Rectangle {
+    in property <float> strength: 0.55;
+    background: @linear-gradient(90deg, #0a0f1a8c 0%, #0a0f1a40 45%, #0a0f1a00 75%);
+    opacity: root.strength / 0.55;
+}
+
 export component Marquee inherits Rectangle {
     in property <string> text;
     in property <length> font-size;

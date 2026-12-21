@@ -134,6 +134,8 @@ export component PairingPage inherits Rectangle {
     in property <length> inset-top: 0px;
     in property <length> inset-right: 0px;
     in property <length> inset-bottom: 0px;
+    // Sky phase for the backdrop art.
+    in property <string> phase: "day";
 
     in property <string> status-text: "No helpers paired";
     in property <bool> busy: false;
@@ -170,8 +172,33 @@ export component PairingPage inherits Rectangle {
     private property <length> inner-w: root.form-w - 2 * root.pad;
     private property <length> button-h: root.u * 0.115;
     private property <length> input-h: root.u * 0.10;
+    private property <length> form-content-h: root.pad + root.label-size * 2.6
+        + 2 * root.button-h + root.input-h + 2 * root.u * 0.030
+        + root.label-size * 1.2 + root.pad;
+    private property <length> form-keyboard-clearance: root.input-h + root.button-h;
+    private property <length> perm-head-y: root.pad * 0.55;
+    private property <length> perm-head-h: root.label-size * 1.1;
+    private property <length> perm-gap: root.label-size * 0.25;
+    private property <length> perm-row-y: root.perm-head-y + root.perm-head-h + root.perm-gap;
+    private property <length> perm-row-h: root.u * 0.040;
+    private property <length> divider-y: root.perm-row-y + root.perm-row-h + root.perm-gap;
+    private property <length> paired-head-y: root.divider-y + 1px + root.perm-gap;
+    private property <length> paired-head-h: root.label-size * 1.15;
+    private property <length> paired-list-y: root.paired-head-y + root.paired-head-h + root.perm-gap;
 
-    background: #101418;
+    background: @linear-gradient(180deg, #19213a 0%, #0d111b 100%);
+
+    // Frosted backdrop art, matching the Settings and dashboard material.
+    Image {
+        width: 100%;
+        height: 100%;
+        source: root.phase == "night" ? @image-url("bg-home-night-blur.png")
+            : root.phase == "dusk" ? @image-url("bg-home-dusk-blur.png")
+            : root.phase == "dawn" ? @image-url("bg-home-dawn-blur.png")
+            : @image-url("bg-home-day-blur.png");
+        image-fit: cover;
+        opacity: root.phase == "night" ? 0.55 : 0.22;
+    }
 
     // Header.
     Text {
@@ -224,137 +251,149 @@ export component PairingPage inherits Rectangle {
         border-color: #ffffff14;
         clip: true;
 
-        Text {
-            x: root.pad;
-            y: root.pad;
-            width: root.inner-w;
-            height: root.label-size * 1.2;
-            text: "PAIR A HELPER";
-            font-family: Tokens.font-mono;
-            font-size: root.label-size;
-            font-weight: 700;
-            letter-spacing: root.label-size * 0.08;
-            color: #aab4c0;
-            vertical-alignment: center;
-        }
+        ScrollView {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            content-width: self.width;
+            // Keep extra scroll range even when the whole form fits without the keyboard.
+            content-height: max(root.form-content-h, self.height + root.form-keyboard-clearance);
 
-        PairingButton {
-            x: root.pad;
-            y: root.pad + root.label-size * 1.4;
-            width: root.inner-w;
-            height: root.button-h;
-            label: root.busy ? "Pairing…" : "Scan QR code";
-            primary: true;
-            enabled: !root.busy;
-            clicked => { root.scan-qr(); }
-        }
-
-        Text {
-            x: root.pad;
-            y: root.pad + root.label-size * 1.4 + root.button-h + root.u * 0.022;
-            width: root.inner-w;
-            height: root.label-size;
-            text: "OR TYPE ADDRESS AND 12-CHARACTER CODE";
-            font-family: Tokens.font-mono;
-            font-size: max(9px, root.label-size * 0.86);
-            font-weight: 700;
-            letter-spacing: root.label-size * 0.04;
-            color: #aab4c0;
-            vertical-alignment: center;
-            wrap: no-wrap;
-            overflow: clip;
-        }
-
-        Rectangle {
-            x: root.pad;
-            y: root.pad + root.label-size * 2.6 + root.button-h + root.u * 0.030;
-            width: root.inner-w * 0.56;
-            height: root.input-h;
-            background: #0d111a;
-            border-radius: 6px;
-            border-width: 1px;
-            border-color: #ffffff1f;
-
-            address_input := TextInput {
-                x: 8px;
-                y: 0;
-                width: parent.width - 16px;
-                height: parent.height;
-                font-family: Tokens.font-mono;
-                font-size: max(10px, root.u * 0.032);
-                color: #eef2f8;
-                vertical-alignment: center;
-                single-line: true;
-            }
             Text {
-                x: 8px;
-                width: parent.width - 16px;
-                height: parent.height;
-                visible: address_input.text == "";
-                text: "192.0.2.10:47800";
+                x: root.pad;
+                y: root.pad;
+                width: root.inner-w;
+                height: root.label-size * 1.2;
+                text: "PAIR A HELPER";
                 font-family: Tokens.font-mono;
-                font-size: max(10px, root.u * 0.032);
-                color: #eef2f84d;
+                font-size: root.label-size;
+                font-weight: 700;
+                letter-spacing: root.label-size * 0.08;
+                color: #aab4c0;
                 vertical-alignment: center;
             }
-        }
-        Rectangle {
-            x: root.pad + root.inner-w * 0.59;
-            y: root.pad + root.label-size * 2.6 + root.button-h + root.u * 0.030;
-            width: root.inner-w * 0.41;
-            height: root.input-h;
-            background: #0d111a;
-            border-radius: 6px;
-            border-width: 1px;
-            border-color: #ffffff1f;
 
-            code_input := TextInput {
-                x: 8px;
-                y: 0;
-                width: parent.width - 16px;
-                height: parent.height;
-                font-family: Tokens.font-mono;
-                font-size: max(10px, root.u * 0.032);
-                color: #eef2f8;
-                vertical-alignment: center;
-                single-line: true;
+            PairingButton {
+                x: root.pad;
+                y: root.pad + root.label-size * 1.4;
+                width: root.inner-w;
+                height: root.button-h;
+                label: root.busy ? "Pairing…" : "Scan QR code";
+                primary: true;
+                enabled: !root.busy;
+                clicked => { root.scan-qr(); }
             }
+
             Text {
-                x: 8px;
-                width: parent.width - 16px;
-                height: parent.height;
-                visible: code_input.text == "";
-                text: "XXXX-XXXX-XXXX";
+                x: root.pad;
+                y: root.pad + root.label-size * 1.4 + root.button-h + root.u * 0.022;
+                width: root.inner-w;
+                height: root.label-size;
+                text: "OR TYPE ADDRESS AND 12-CHARACTER CODE";
                 font-family: Tokens.font-mono;
-                font-size: max(10px, root.u * 0.032);
-                color: #eef2f84d;
+                font-size: max(9px, root.label-size * 0.86);
+                font-weight: 700;
+                letter-spacing: root.label-size * 0.04;
+                color: #aab4c0;
                 vertical-alignment: center;
+                wrap: no-wrap;
+                overflow: clip;
             }
-        }
 
-        PairingButton {
-            x: root.pad;
-            y: root.pad + root.label-size * 2.6 + root.button-h + root.u * 0.030 + root.input-h + root.u * 0.016;
-            width: root.inner-w;
-            height: root.button-h;
-            label: "Pair with code";
-            enabled: !root.busy;
-            clicked => { root.pair-typed(address_input.text, code_input.text); }
-        }
+            Rectangle {
+                x: root.pad;
+                y: root.pad + root.label-size * 2.6 + root.button-h + root.u * 0.030;
+                width: root.inner-w * 0.62;
+                height: root.input-h;
+                background: #0d111a;
+                border-radius: 6px;
+                border-width: 1px;
+                border-color: #ffffff1f;
+                clip: true;
 
-        Text {
-            x: root.pad;
-            y: root.pad + root.label-size * 2.6 + 2 * root.button-h + root.input-h + 2 * root.u * 0.030;
-            width: root.inner-w;
-            height: root.label-size * 1.2;
-            text: "Code works once and expires after 2 minutes. Credentials stay in Android Keystore.";
-            font-family: Tokens.font-sans;
-            font-size: max(9px, root.u * 0.027);
-            font-weight: 500;
-            color: #8f9aa8;
-            vertical-alignment: center;
-            wrap: no-wrap;
-            overflow: clip;
+                address_input := TextInput {
+                    x: 8px;
+                    y: 0;
+                    width: parent.width - 16px;
+                    height: parent.height;
+                    font-family: Tokens.font-mono;
+                    font-size: max(9px, root.u * 0.025);
+                    color: #eef2f8;
+                    vertical-alignment: center;
+                    single-line: true;
+                }
+                Text {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    height: parent.height;
+                    visible: address_input.text == "";
+                    text: "192.0.2.10:47800";
+                    font-family: Tokens.font-mono;
+                    font-size: max(9px, root.u * 0.025);
+                    color: #eef2f84d;
+                    vertical-alignment: center;
+                }
+            }
+            Rectangle {
+                x: root.pad + root.inner-w * 0.63;
+                y: root.pad + root.label-size * 2.6 + root.button-h + root.u * 0.030;
+                width: root.inner-w * 0.37;
+                height: root.input-h;
+                background: #0d111a;
+                border-radius: 6px;
+                border-width: 1px;
+                border-color: #ffffff1f;
+                clip: true;
+
+                code_input := TextInput {
+                    x: 8px;
+                    y: 0;
+                    width: parent.width - 16px;
+                    height: parent.height;
+                    font-family: Tokens.font-mono;
+                    font-size: max(9px, root.u * 0.025);
+                    color: #eef2f8;
+                    vertical-alignment: center;
+                    single-line: true;
+                }
+                Text {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    height: parent.height;
+                    visible: code_input.text == "";
+                    text: "XXXX-XXXX-XXXX";
+                    font-family: Tokens.font-mono;
+                    font-size: max(9px, root.u * 0.025);
+                    color: #eef2f84d;
+                    vertical-alignment: center;
+                }
+            }
+
+            PairingButton {
+                x: root.pad;
+                y: root.pad + root.label-size * 2.6 + root.button-h + root.u * 0.030 + root.input-h + root.u * 0.016;
+                width: root.inner-w;
+                height: root.button-h;
+                label: "Pair with code";
+                enabled: !root.busy;
+                clicked => { root.pair-typed(address_input.text, code_input.text); }
+            }
+
+            Text {
+                x: root.pad;
+                y: root.pad + root.label-size * 2.6 + 2 * root.button-h + root.input-h + 2 * root.u * 0.030;
+                width: root.inner-w;
+                height: root.label-size * 1.2;
+                text: "Code works once and expires after 2 minutes. Credentials stay in Android Keystore.";
+                font-family: Tokens.font-sans;
+                font-size: max(9px, root.u * 0.027);
+                font-weight: 500;
+                color: #8f9aa8;
+                vertical-alignment: center;
+                wrap: no-wrap;
+                overflow: clip;
+            }
         }
     }
 
@@ -372,9 +411,9 @@ export component PairingPage inherits Rectangle {
 
         Text {
             x: root.pad;
-            y: root.pad * 0.55;
+            y: root.perm-head-y;
             width: parent.width - 2 * root.pad;
-            height: root.label-size * 1.1;
+            height: root.perm-head-h;
             text: "PERMISSIONS";
             font-family: Tokens.font-mono;
             font-size: root.label-size;
@@ -385,10 +424,10 @@ export component PairingPage inherits Rectangle {
         }
         Text {
             x: root.pad;
-            y: root.pad * 0.55 + root.label-size * 1.35;
+            y: root.perm-row-y;
             width: parent.width * 0.34;
-            height: root.u * 0.040;
-            text: (root.permission-view ? "✓ " : "– ") + "view";
+            height: root.perm-row-h;
+            text: "view " + (root.permission-view ? "on" : "off");
             font-family: Tokens.font-sans;
             font-size: max(10px, root.u * 0.032);
             font-weight: 600;
@@ -399,10 +438,10 @@ export component PairingPage inherits Rectangle {
         }
         Text {
             x: parent.width * 0.34;
-            y: root.pad * 0.55 + root.label-size * 1.35;
+            y: root.perm-row-y;
             width: parent.width * 0.33;
-            height: root.u * 0.040;
-            text: (root.permission-media ? "✓ " : "– ") + "media";
+            height: root.perm-row-h;
+            text: "media " + (root.permission-media ? "on" : "off");
             font-family: Tokens.font-sans;
             font-size: max(10px, root.u * 0.032);
             font-weight: 600;
@@ -413,10 +452,10 @@ export component PairingPage inherits Rectangle {
         }
         Text {
             x: parent.width * 0.67;
-            y: root.pad * 0.55 + root.label-size * 1.35;
+            y: root.perm-row-y;
             width: parent.width * 0.33 - root.pad;
-            height: root.u * 0.040;
-            text: (root.permission-actions ? "✓ " : "– ") + "actions";
+            height: root.perm-row-h;
+            text: "actions " + (root.permission-actions ? "on" : "off");
             font-family: Tokens.font-sans;
             font-size: max(10px, root.u * 0.032);
             font-weight: 600;
@@ -428,7 +467,7 @@ export component PairingPage inherits Rectangle {
 
         Rectangle {
             x: root.pad * 0.6;
-            y: root.pad * 0.55 + root.label-size * 2.35;
+            y: root.divider-y;
             width: parent.width - root.pad * 1.2;
             height: 1px;
             background: #ffffff1a;
@@ -436,9 +475,9 @@ export component PairingPage inherits Rectangle {
 
         Text {
             x: root.pad;
-            y: root.pad * 0.55 + root.label-size * 2.55;
+            y: root.paired-head-y;
             width: parent.width - 2 * root.pad;
-            height: root.label-size * 1.15;
+            height: root.paired-head-h;
             text: "PAIRED HELPERS";
             font-family: Tokens.font-mono;
             font-size: root.label-size;
@@ -450,7 +489,7 @@ export component PairingPage inherits Rectangle {
 
         if (root.helpers.length == 0) : Text {
             x: root.pad;
-            y: root.pad * 0.55 + root.label-size * 4.1;
+            y: root.paired-list-y + root.label-size * 0.2;
             width: parent.width - 2 * root.pad;
             height: root.u * 0.09;
             text: root.discovered.length > 0
@@ -466,9 +505,9 @@ export component PairingPage inherits Rectangle {
 
         ScrollView {
             x: root.pad * 0.6;
-            y: root.pad * 0.55 + root.label-size * 3.9;
+            y: root.paired-list-y;
             width: parent.width - root.pad * 1.2;
-            height: parent.height - (root.pad * 0.55 + root.label-size * 3.9) - root.pad * 0.4;
+            height: parent.height - root.paired-list-y - root.pad * 0.4;
             content-width: self.width;
             content-height: root.helpers.length * root.u * 0.245
                 + (root.discovered.length > 0 ? root.label-size * 1.8 + root.discovered.length * root.u * 0.14 : 0px)

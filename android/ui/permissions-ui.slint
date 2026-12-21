@@ -114,6 +114,8 @@ export component PermissionsPage inherits Rectangle {
     in property <length> inset-top: 0px;
     in property <length> inset-right: 0px;
     in property <length> inset-bottom: 0px;
+    // Sky phase for the backdrop art.
+    in property <string> phase: "day";
 
     in property <string> location-status: "Not asked";
     in property <bool> location-granted: false;
@@ -134,7 +136,19 @@ export component PermissionsPage inherits Rectangle {
     callback open-settings();
     callback close-requested();
 
-    background: #101418;
+    background: @linear-gradient(180deg, #19213a 0%, #0d111b 100%);
+
+    // Frosted backdrop art, matching the Settings and dashboard material.
+    Image {
+        width: 100%;
+        height: 100%;
+        source: root.phase == "night" ? @image-url("bg-home-night-blur.png")
+            : root.phase == "dusk" ? @image-url("bg-home-dusk-blur.png")
+            : root.phase == "dawn" ? @image-url("bg-home-dawn-blur.png")
+            : @image-url("bg-home-day-blur.png");
+        image-fit: cover;
+        opacity: root.phase == "night" ? 0.55 : 0.22;
+    }
 
     private property <bool> portrait: Tokens.is-portrait(root.width, root.height);
     private property <length> unit: root.portrait ? root.width : root.height;
