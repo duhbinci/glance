@@ -44,13 +44,13 @@ pub fn default_data_dir() -> Option<PathBuf> {
     Some(PathBuf::from(home).join(".local/share/glance"))
 }
 
-/// On Android returns the activity's private files directory through the Kotlin bridge.
 #[cfg(target_os = "android")]
-pub fn platform_data_dir() -> Option<PathBuf> {
+fn read_android_data_dir() -> Option<String> {
     let vm = jni::JavaVM::singleton().ok()?;
     let result = vm.attach_current_thread(|env| -> jni::errors::Result<Option<String>> {
+        let class = crate::android_bridge::activity_class_for(env)?;
         let value = env.call_static_method(
-            jni::jni_str!("dev/duhbinci/glance/GlanceActivity"),
+            class,
             jni::jni_str!("dataDir"),
             jni::jni_sig!("()Ljava/lang/String;"),
             &[],
@@ -64,13 +64,29 @@ pub fn platform_data_dir() -> Option<PathBuf> {
         Ok(if text.is_empty() { None } else { Some(text) })
     });
     match result {
-        Ok(Some(path)) => Some(PathBuf::from(path)),
-        Ok(None) => None,
+        Ok(value) => value,
         Err(error) => {
             eprintln!("Glance: data directory lookup failed: {error}");
             None
         }
     }
+}
+
+/// On Android returns the activity's private files directory through the Kotlin bridge.
+/// The native thread can start before `GlanceActivity.onCreate` publishes the activity, so
+/// wait briefly for the directory instead of falling back to a temporary location.
+#[cfg(target_os = "android")]
+pub fn platform_data_dir() -> Option<PathBuf> {
+    for attempt in 0..300 {
+        if let Some(path) = read_android_data_dir() {
+            return Some(PathBuf::from(path));
+        }
+        if attempt == 299 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    None
 }
 
 /// On desktop builds there is no Android files directory.
@@ -104,6 +120,22 @@ mod tests {
         write_atomic(&path, "two").unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "two");
         assert!(!path.with_extension("txt.tmp").exists());
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn atomic_write_removes_the_temp_file_when_the_rename_fails() {
+        let directory = env::temp_dir().join(format!(
+            "glance-storage-fail-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |value| value.as_nanos())
+        ));
+        let target = directory.join("target");
+        fs::create_dir_all(&target).unwrap();
+        assert!(write_atomic(&target, "data").is_err());
+        assert!(!directory.join("target.tmp").exists());
         let _ = fs::remove_dir_all(directory);
     }
 }

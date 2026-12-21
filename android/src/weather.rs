@@ -5,9 +5,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, channel};
 
-use glance_weather::{
-    CachedWeather, Place as WeatherPlace, WEATHER_TTL_SECONDS, fetch_weather, now_unix_seconds,
-};
+use glance_weather::{CachedWeather, Place as WeatherPlace, fetch_weather, now_unix_seconds};
 
 use crate::places::Place;
 use crate::storage::write_atomic;
@@ -313,11 +311,12 @@ pub fn apply_update(cache: &mut HashMap<String, CachedWeather>, update: WeatherU
     }
 }
 
-/// True when any place with coordinates is missing or older than the weather lifetime.
+/// True when any place with coordinates is missing or older than the refresh interval.
 pub fn any_needs_refresh(
     cache: &HashMap<String, CachedWeather>,
     places: &[Place],
     now_seconds: i64,
+    interval_seconds: i64,
 ) -> bool {
     places
         .iter()
@@ -327,7 +326,7 @@ pub fn any_needs_refresh(
             display.missing
                 || now_seconds
                     .saturating_sub(cache.get(&place.id).map_or(0, |entry| entry.fetched_at))
-                    >= WEATHER_TTL_SECONDS
+                    >= interval_seconds
         })
 }
 
@@ -335,7 +334,7 @@ pub fn any_needs_refresh(
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
-    use glance_weather::{parse_open_meteo, parse_wttr};
+    use glance_weather::{WEATHER_TTL_SECONDS, parse_open_meteo, parse_wttr};
 
     fn place() -> Place {
         crate::places::default_places().remove(0)
@@ -524,13 +523,24 @@ mod tests {
                 .map(|entry| entry.weather.temperature_rounded()),
             Some(8)
         );
-        assert!(!any_needs_refresh(&loaded, &places[..1], 1_100));
+        assert!(!any_needs_refresh(
+            &loaded,
+            &places[..1],
+            1_100,
+            WEATHER_TTL_SECONDS
+        ));
         assert!(any_needs_refresh(
             &loaded,
             &places[..1],
-            1_000 + WEATHER_TTL_SECONDS
+            1_000 + WEATHER_TTL_SECONDS,
+            WEATHER_TTL_SECONDS
         ));
-        assert!(any_needs_refresh(&loaded, &places[..2], 1_100));
+        assert!(any_needs_refresh(
+            &loaded,
+            &places[..2],
+            1_100,
+            WEATHER_TTL_SECONDS
+        ));
         let _ = fs::remove_dir_all(directory);
     }
 }

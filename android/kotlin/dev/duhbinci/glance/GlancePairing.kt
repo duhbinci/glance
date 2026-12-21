@@ -13,6 +13,7 @@ import android.os.SystemClock
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.view.Gravity
+import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.ViewGroup
@@ -36,14 +37,17 @@ object GlancePairing {
     private const val FRAME_INTERVAL_MS = 200L
 
     private var activity: Activity? = null
+    private var appContext: Context? = null
     private var scannerDialog: Dialog? = null
     private var scannerCamera: Camera? = null
     private var networkRegistered = false
     private var lastFrameAt = 0L
+    private var frameRotation = 0
 
     @JvmStatic
     fun attach(activity: Activity) {
         this.activity = activity
+        this.appContext = activity.applicationContext
         registerNetworkCallback(activity.applicationContext)
     }
 
@@ -56,7 +60,7 @@ object GlancePairing {
     }
 
     @JvmStatic
-    fun dataDir(): String = activity?.filesDir?.absolutePath ?: ""
+    fun dataDir(): String = (activity ?: appContext)?.filesDir?.absolutePath ?: ""
 
     @JvmStatic
     fun secretSave(path: String, value: String): Boolean {
@@ -208,11 +212,14 @@ object GlancePairing {
             parameters.setPreviewSize(previewWidth, previewHeight)
             camera.parameters = parameters
             val info = Camera.CameraInfo()
+            var rotation = 0
             try {
                 Camera.getCameraInfo(0, info)
-                camera.setDisplayOrientation(info.orientation)
+                rotation = displayRotation(act, info)
+                camera.setDisplayOrientation(rotation)
             } catch (_: Throwable) {
             }
+            frameRotation = rotation
             val bufferSize = previewWidth * previewHeight * 3 / 2
             camera.addCallbackBuffer(ByteArray(bufferSize))
             camera.setPreviewCallbackWithBuffer { data, cam ->
@@ -225,7 +232,9 @@ object GlancePairing {
                             val lumaSize = previewWidth * previewHeight
                             val luma = ByteArray(lumaSize)
                             System.arraycopy(data, 0, luma, 0, minOf(lumaSize, data.size))
-                            if (nativeQrFrame(luma, previewWidth, previewHeight)) {
+                            val (upright, uprightWidth, uprightHeight) =
+                                rotateLuma(luma, previewWidth, previewHeight, frameRotation)
+                            if (nativeQrFrame(upright, uprightWidth, uprightHeight)) {
                                 closed = true
                                 act.runOnUiThread { closeScanner() }
                             }
@@ -245,6 +254,47 @@ object GlancePairing {
         } catch (_: Throwable) {
             releaseCamera()
         }
+    }
+
+    /** Rotation that makes the camera preview (and frame data) upright on this screen. */
+    private fun displayRotation(act: Activity, info: Camera.CameraInfo): Int {
+        val degrees = when (act.windowManager.defaultDisplay.rotation) {
+            Surface.ROTATION_90 -> 90
+            Surface.ROTATION_180 -> 180
+            Surface.ROTATION_270 -> 270
+            else -> 0
+        }
+        return if (info.facing == Camera.CameraInfo.CAMERA_FACING_FRONT) {
+            (360 - (info.orientation + degrees) % 360) % 360
+        } else {
+            (info.orientation - degrees + 360) % 360
+        }
+    }
+
+    /** Rotates the luma plane clockwise so the QR decoder sees an upright frame. */
+    private fun rotateLuma(
+        data: ByteArray,
+        width: Int,
+        height: Int,
+        degrees: Int,
+    ): Triple<ByteArray, Int, Int> {
+        val turn = ((degrees % 360) + 360) % 360
+        if (turn == 0) return Triple(data, width, height)
+        val outWidth = if (turn == 180) width else height
+        val outHeight = if (turn == 180) height else width
+        val out = ByteArray(width * height)
+        for (y in 0 until height) {
+            for (x in 0 until width) {
+                val source = y * width + x
+                val target = when (turn) {
+                    90 -> x * outWidth + (height - 1 - y)
+                    180 -> (height - 1 - y) * width + (width - 1 - x)
+                    else -> (width - 1 - x) * outWidth + y
+                }
+                out[target] = data[source]
+            }
+        }
+        return Triple(out, outWidth, outHeight)
     }
 
     private fun releaseCamera() {

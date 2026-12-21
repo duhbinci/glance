@@ -11,8 +11,11 @@ pub mod custom_ui;
 pub mod discovery;
 pub mod focus;
 pub mod helper_manager;
+pub mod keys_ui;
 pub mod launch_ui;
 pub mod location_sync;
+pub mod logs;
+pub mod logs_ui;
 pub mod model;
 pub mod pages;
 pub mod pairing_store;
@@ -20,7 +23,9 @@ pub mod permissions;
 pub mod permissions_ui;
 pub mod places;
 pub mod platform;
+pub mod provision_ui;
 pub mod qr;
+pub mod remote;
 pub mod runtime;
 pub mod sample;
 pub mod secret_store;
@@ -53,6 +58,7 @@ use slint::ComponentHandle;
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn android_main(app: slint::android::AndroidApp) {
+    crate::android_bridge::warm_class_cache();
     if let Err(error) = slint::android::init(app) {
         eprintln!("Glance: failed to start Android backend: {error}");
         return;
@@ -71,6 +77,32 @@ pub extern "C" fn android_main(app: slint::android::AndroidApp) {
             }
         }
         Err(error) => eprintln!("Glance: {error}"),
+    }
+}
+
+/// Headless Slint platform shared by unit tests that need a `GlanceApp`.
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+pub mod test_platform {
+    use std::rc::Rc;
+
+    use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+    use slint::platform::{Platform, PlatformError, WindowAdapter};
+
+    use crate::GlanceApp;
+
+    struct TestPlatform;
+
+    impl Platform for TestPlatform {
+        fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
+            Ok(MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer))
+        }
+    }
+
+    /// Builds a headless `GlanceApp`, reusing this thread's platform when present.
+    pub fn test_ui() -> GlanceApp {
+        let _ = slint::platform::set_platform(Box::new(TestPlatform));
+        GlanceApp::new().unwrap()
     }
 }
 

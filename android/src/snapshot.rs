@@ -164,8 +164,16 @@ pub fn render_to_png(path: &Path, options: &Options) -> Result<(), SnapshotError
         component.set_config_open(true);
     }
 
+    // Settle the first layout before applying preview state: viewport changes
+    // reapply the live page values and would overwrite the preview.
     api_window.request_redraw();
     let mut buffer = SharedPixelBuffer::<Rgb8Pixel>::new(width, height);
+    window.draw_if_needed(|renderer| {
+        renderer.render(buffer.make_mut_slice(), width as usize);
+    });
+    preview_hook(&component);
+
+    api_window.request_redraw();
     let drew = window.draw_if_needed(|renderer| {
         renderer.render(buffer.make_mut_slice(), width as usize);
     });
@@ -189,13 +197,76 @@ pub fn render_to_png(path: &Path, options: &Options) -> Result<(), SnapshotError
     Ok(())
 }
 
+/// Preview-only states for design checks, chosen with `GLANCE_PREVIEW_STATE`
+/// (comma list): `music` fills the Music page with a sample track and cover, `opencode` shows
+/// sample OpenCode Go usage on the AI Usages page, `system` shows sample helper figures,
+/// `sessions` and `ship` fill those pages with sample GitHub data, `keys` opens
+/// Settings > API keys, `provision` opens the "Save a secret?" confirmation with sample values.
+fn preview_hook(ui: &GlanceApp) {
+    let Ok(states) = std::env::var("GLANCE_PREVIEW_STATE") else {
+        return;
+    };
+    preview_states(ui, &states);
+}
+
+fn preview_states(ui: &GlanceApp, states: &str) {
+    for state in states.split(',') {
+        if state.trim() == "keys" {
+            ui.set_keys_open(true);
+        }
+        if state.trim() == "provision" {
+            crate::provision_ui::preview(ui);
+        }
+        if state.trim() == "opencode" {
+            crate::work::apply_preview_usages(ui, glance_core::Timestamp::now());
+        }
+        if state.trim() == "system" {
+            crate::pages::apply_preview_system(ui);
+        }
+        if state.trim() == "sessions" {
+            crate::work::apply_preview_sessions(ui, glance_core::Timestamp::now());
+        }
+        if state.trim() == "ship" {
+            crate::work::apply_preview_ship(ui, glance_core::Timestamp::now());
+        }
+        if state.trim() == "server" {
+            crate::server_ui::preview(ui);
+        }
+        if state.trim() == "music" {
+            ui.set_music_source("Spotify".into());
+            let title = std::env::var("GLANCE_PREVIEW_TITLE")
+                .unwrap_or_else(|_| "Blue in Green".to_owned());
+            ui.set_music_title(title.into());
+            ui.set_music_artist("Miles Davis".into());
+            ui.set_music_album("Kind of Blue".into());
+            ui.set_music_progress(0.38);
+            ui.set_music_position("2:04".into());
+            ui.set_music_duration("5:37".into());
+            ui.set_music_playing(true);
+            ui.set_music_has_track(true);
+            ui.set_music_volume(0.62);
+            let mut cover = SharedPixelBuffer::<Rgb8Pixel>::new(160, 160);
+            for (index, pixel) in cover.make_mut_slice().iter_mut().enumerate() {
+                let (x, y) = ((index % 160) as u8, (index / 160) as u8);
+                *pixel = Rgb8Pixel {
+                    r: 20 + x / 2,
+                    g: 40 + y / 3,
+                    b: 120 + x / 2,
+                };
+            }
+            ui.set_music_cover(slint::Image::from_rgb8(cover));
+            ui.set_music_has_cover(true);
+        }
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
     use crate::cli::Page;
-    use slint::LogicalPosition;
     use slint::platform::{PointerEventButton, WindowEvent};
+    use slint::{LogicalPosition, Model, ModelRc, VecModel};
     use std::rc::Rc;
 
     fn press(window: &slint::Window, x: f32, y: f32) {
@@ -262,10 +333,13 @@ mod tests {
         assert_eq!(component.get_page_index(), 0);
         assert_eq!(component.get_world_city().as_str(), "Home");
 
-        // Swipe left on Home goes to World.
+        // Swipe left on Home goes to Calendar, then on to World.
         drag(api_window, (600.0, 300.0), (500.0, 300.0));
         assert_eq!(component.get_page_index(), 1);
         assert_eq!(component.get_highlighted_dot(), 1);
+        drag(api_window, (600.0, 300.0), (500.0, 300.0));
+        assert_eq!(component.get_page_index(), 2);
+        assert_eq!(component.get_highlighted_dot(), 2);
 
         // Dragging in the touch band turns the dial and never changes page.
         assert_eq!(component.get_world_disc_cx(), 400.0);
@@ -275,11 +349,13 @@ mod tests {
         move_to(api_window, 394.0, 90.0);
         move_to(api_window, 194.0, 90.0);
         release(api_window, 194.0, 90.0);
-        assert_eq!(component.get_page_index(), 1);
+        assert_eq!(component.get_page_index(), 2);
         assert!(component.get_world_readout_away());
         assert_eq!(component.get_world_city().as_str(), "Sydney");
 
-        // Swipe right below the dial band on World goes back to Home.
+        // Swipe right below the dial band on World goes back through Calendar to Home.
+        drag(api_window, (200.0, 250.0), (300.0, 250.0));
+        assert_eq!(component.get_page_index(), 1);
         drag(api_window, (200.0, 250.0), (300.0, 250.0));
         assert_eq!(component.get_page_index(), 0);
         assert_eq!(component.get_highlighted_dot(), 0);
@@ -334,5 +410,157 @@ mod tests {
         assert!((component.get_world_disc_r() - 232.0).abs() < 1.0);
         assert!((component.get_world_readout_y() - 62.0).abs() < 1.0);
         assert!(component.get_layout_swipe_commit() > 40.0);
+
+        // The Add city pill opens the place editor on the bottom left in portrait.
+        assert!(!component.get_config_open());
+        press(api_window, 64.0, 755.0);
+        release(api_window, 64.0, 755.0);
+        assert!(component.get_config_open(), "Add city did not open places");
+    }
+
+    #[test]
+    fn page_settings_hide_pages_and_turn_off_art() {
+        let dir = std::env::temp_dir().join(format!(
+            "glance-page-settings-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(glance_core::settings::SETTINGS_FILE),
+            br#"{"schema":3,"clock":{},"updates":{},"pages":{"hidden":["world","focus"],"plain":["home"]}}"#,
+        )
+        .unwrap();
+        let window_slot: Rc<RefCell<Option<Rc<MinimalSoftwareWindow>>>> =
+            Rc::new(RefCell::new(None));
+        slint::platform::set_platform(Box::new(SnapshotPlatform {
+            window: window_slot.clone(),
+        }))
+        .unwrap();
+        let component = GlanceApp::new().unwrap();
+        let options = Options {
+            page: Page::Sessions,
+            data_dir: Some(dir.clone()),
+            ..Options::default()
+        };
+        let _runtime = crate::runtime::attach(&component, &options).unwrap();
+
+        let slots = component.get_page_slots();
+        assert_eq!(slots.row_count(), 11);
+        for (index, expected) in [
+            (0, 0),
+            (1, 1),
+            (2, -1000),
+            (3, 2),
+            (4, 3),
+            (5, 4),
+            (6, 5),
+            (7, 6),
+            (8, 7),
+            (9, -1000),
+            (10, 8),
+        ] {
+            assert_eq!(slots.row_data(index), Some(expected), "slot {index}");
+        }
+        let art = component.get_page_art();
+        assert_eq!(art.row_count(), 11);
+        assert!(!art.row_data(0).unwrap(), "Home art is off");
+        assert!(art.row_data(1).unwrap(), "Calendar art is on");
+        assert!((component.get_page_position() - 3.0).abs() < 1e-6);
+        assert_eq!(component.get_page_index(), 4);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn preview_states_fill_every_sample_page() {
+        let window_slot: Rc<RefCell<Option<Rc<MinimalSoftwareWindow>>>> =
+            Rc::new(RefCell::new(None));
+        slint::platform::set_platform(Box::new(SnapshotPlatform {
+            window: window_slot.clone(),
+        }))
+        .unwrap();
+        let component = GlanceApp::new().unwrap();
+        preview_states(
+            &component,
+            "system,sessions,ship,server,opencode,music,keys,provision",
+        );
+        assert_eq!(component.get_system_cpu_value().as_str(), "23");
+        assert_eq!(component.get_sessions_working().as_str(), "2");
+        assert_eq!(component.get_ship_shipped().row_count(), 4);
+        assert!(component.get_server_open());
+        assert_eq!(component.get_server_download_rows().row_count(), 2);
+        assert_eq!(component.get_claude_accounts().row_count(), 1);
+        assert_eq!(component.get_music_title().as_str(), "Blue in Green");
+        assert!(component.get_keys_open());
+    }
+
+    #[test]
+    fn logs_overlay_renders_in_portrait() {
+        let window_slot: Rc<RefCell<Option<Rc<MinimalSoftwareWindow>>>> =
+            Rc::new(RefCell::new(None));
+        slint::platform::set_platform(Box::new(SnapshotPlatform {
+            window: window_slot.clone(),
+        }))
+        .unwrap();
+        let component = GlanceApp::new().unwrap();
+        let window = window_slot
+            .borrow()
+            .as_ref()
+            .cloned()
+            .ok_or(SnapshotError::WindowUnavailable)
+            .unwrap();
+        let api_window: &slint::Window = &window;
+        api_window
+            .dispatch_event_with_result(WindowEvent::ScaleFactorChanged {
+                scale_factor: SNAPSHOT_SCALE_FACTOR,
+            })
+            .unwrap();
+        api_window.set_size(LogicalSize::new(
+            PORTRAIT_LOGICAL_WIDTH,
+            PORTRAIT_LOGICAL_HEIGHT,
+        ));
+        component.set_logs_open(true);
+        component.set_logs_has_entries(true);
+        component.set_logs_entries(ModelRc::new(VecModel::from(vec![
+            crate::ui::LogEntryView {
+                time: "12:09:31".into(),
+                category: "calendar".into(),
+                message: "A long synchronization error message wraps inside the portrait row instead of extending beyond the screen.".into(),
+            },
+            crate::ui::LogEntryView {
+                time: "12:10:02".into(),
+                category: "network".into(),
+                message: "The helper disconnected; reconnecting.".into(),
+            },
+        ])));
+
+        api_window.request_redraw();
+        let mut buffer = SharedPixelBuffer::<Rgb8Pixel>::new(PORTRAIT_WIDTH, PORTRAIT_HEIGHT);
+        let drew = window.draw_if_needed(|renderer| {
+            renderer.render(buffer.make_mut_slice(), PORTRAIT_WIDTH as usize);
+        });
+
+        assert!(drew, "portrait Logs overlay did not render");
+        assert!(component.get_logs_open());
+    }
+
+    #[test]
+    fn render_to_png_writes_a_png_file() {
+        let path = std::env::temp_dir().join(format!(
+            "glance-render-test-{}-{}.png",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_file(&path);
+        render_to_png(&path, &Options::default()).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(bytes.starts_with(&[0x89, b'P', b'N', b'G']));
+        let _ = std::fs::remove_file(&path);
     }
 }

@@ -71,6 +71,17 @@ class GlanceActivity : NativeActivity() {
     }
 
     companion object {
+        init {
+            // NativeActivity opens the library itself, which does not register its JNI methods with the
+            // app class loader. Loading it here lets the `external fun` calls (permission, location and
+            // OAuth results) find their Rust implementations instead of throwing UnsatisfiedLinkError.
+            try {
+                System.loadLibrary("glance_android")
+            } catch (_: UnsatisfiedLinkError) {
+                // Leave the failure to the NativeActivity loader, which reports the real cause.
+            }
+        }
+
         private const val INSTALL_ACTION = "dev.duhbinci.glance.INSTALL_STATUS"
         private const val MAX_MANIFEST_BYTES = 256 * 1024
         private const val MAX_APK_BYTES = 256L * 1024L * 1024L
@@ -429,15 +440,17 @@ class GlanceActivity : NativeActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // The Slint/Android native thread starts inside super.onCreate and immediately reads
+        // the app's data and cache directories through these statics; publish them first.
+        instance = this
+        GlancePairing.attach(this)
         super.onCreate(savedInstanceState)
         if (CrashGuard.shouldEnterSafeMode(this)) {
             startActivity(Intent(this, SafeActivity::class.java))
             finish()
             return
         }
-        instance = this
         recordLaunch(intent)
-        GlancePairing.attach(this)
         val filter = IntentFilter(INSTALL_ACTION)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(installReceiver, filter, Context.RECEIVER_NOT_EXPORTED)

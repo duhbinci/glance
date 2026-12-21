@@ -238,8 +238,9 @@ pub fn parse_snapshot(text: &str) -> DeviceSnapshot {
 fn read_snapshot_json() -> Option<String> {
     let vm = jni::JavaVM::singleton().ok()?;
     vm.attach_current_thread(|env| -> jni::errors::Result<String> {
+        let class = crate::android_bridge::calendar_bridge_class_for(env)?;
         let value = env.call_static_method(
-            jni::jni_str!("dev/duhbinci/glance/CalendarBridge"),
+            class,
             jni::jni_str!("readSnapshot"),
             jni::jni_sig!("()Ljava/lang/String;"),
             &[],
@@ -262,8 +263,9 @@ pub fn open_add_account(google_only: bool) -> bool {
             return false;
         };
         let result = vm.attach_current_thread(|env| -> jni::errors::Result<bool> {
+            let class = crate::android_bridge::calendar_bridge_class_for(env)?;
             env.call_static_method(
-                jni::jni_str!("dev/duhbinci/glance/CalendarBridge"),
+                class,
                 jni::jni_str!("openAddAccount"),
                 jni::jni_sig!("(Z)V"),
                 &[jni::JValue::Bool(if google_only {

@@ -531,7 +531,17 @@ mod tests {
 
     #[test]
     fn settings_places_keep_known_metadata_and_ids() {
-        let settings = glance_core::settings::AppSettings::default();
+        let mut settings = glance_core::settings::AppSettings::default();
+        // A new install shows only Home; the sample cities are added here explicitly.
+        assert!(settings.places.is_empty());
+        // Home is blank and follows the phone clock until a place is chosen or located.
+        let blank = home_place_from_saved(&settings.effective_home());
+        assert_eq!(blank.id, "system-time");
+        assert!(blank.name.is_empty());
+        assert!(!blank.zone.is_empty());
+        assert!(!blank.has_coordinates());
+        settings.places = glance_core::settings::default_places();
+        settings.home_place = settings.places[0].clone();
         let home = home_place_from_saved(&settings.effective_home());
         assert_eq!(home.code, "HOME");
         assert_eq!(home.scene, "generic");

@@ -598,12 +598,9 @@ fn platform_sdk_int() -> i32 {
         return 33;
     };
     vm.attach_current_thread(|env| -> jni::errors::Result<i32> {
-        let value = env.call_static_method(
-            jni::jni_str!("dev/duhbinci/glance/GlanceActivity"),
-            jni::jni_str!("sdkInt"),
-            jni::jni_sig!("()I"),
-            &[],
-        )?;
+        let class = crate::android_bridge::activity_class_for(env)?;
+        let value =
+            env.call_static_method(class, jni::jni_str!("sdkInt"), jni::jni_sig!("()I"), &[])?;
         value.i()
     })
     .unwrap_or(33)
@@ -613,9 +610,10 @@ fn platform_sdk_int() -> i32 {
 fn platform_has_permission(name: &str) -> Option<bool> {
     let vm = jni::JavaVM::singleton().ok()?;
     vm.attach_current_thread(|env| -> jni::errors::Result<bool> {
+        let class = crate::android_bridge::activity_class_for(env)?;
         let argument = env.new_string(name)?;
         let value = env.call_static_method(
-            jni::jni_str!("dev/duhbinci/glance/GlanceActivity"),
+            class,
             jni::jni_str!("hasPermission"),
             jni::jni_sig!("(Ljava/lang/String;)Z"),
             &[jni::JValue::Object(&argument)],
@@ -631,8 +629,9 @@ fn platform_open_app_settings() -> bool {
         return false;
     };
     vm.attach_current_thread(|env| -> jni::errors::Result<bool> {
+        let class = crate::android_bridge::activity_class_for(env)?;
         let value = env.call_static_method(
-            jni::jni_str!("dev/duhbinci/glance/GlanceActivity"),
+            class,
             jni::jni_str!("openAppSettings"),
             jni::jni_sig!("()Z"),
             &[],
@@ -660,9 +659,10 @@ fn platform_request(request_id: i32, permission: Permission) -> bool {
     };
     let group = permission.request_group();
     let result = vm.attach_current_thread(|env| -> jni::errors::Result<bool> {
+        let class = crate::android_bridge::activity_class_for(env)?;
         let name = env.new_string(group)?;
         let value = env.call_static_method(
-            jni::jni_str!("dev/duhbinci/glance/GlanceActivity"),
+            class,
             jni::jni_str!("requestPermission"),
             jni::jni_sig!("(Ljava/lang/String;I)Z"),
             &[jni::JValue::Object(&name), jni::JValue::Int(request_id)],
@@ -690,8 +690,9 @@ fn platform_request_location(request_id: i32) -> bool {
         return false;
     };
     let result = vm.attach_current_thread(|env| -> jni::errors::Result<bool> {
+        let class = crate::android_bridge::activity_class_for(env)?;
         let value = env.call_static_method(
-            jni::jni_str!("dev/duhbinci/glance/GlanceActivity"),
+            class,
             jni::jni_str!("requestLocation"),
             jni::jni_sig!("(I)Z"),
             &[jni::JValue::Int(request_id)],

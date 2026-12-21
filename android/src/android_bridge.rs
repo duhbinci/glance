@@ -109,9 +109,86 @@ pub fn haptic(kind: i32) {
 
 #[cfg(target_os = "android")]
 mod imp {
-    use jni::objects::{JByteArray, JClass, JString};
+    use std::sync::OnceLock;
+
+    use jni::objects::{Global, JByteArray, JClass, JString};
     use jni::sys::{jboolean, jint};
     use jni::{Env, JValue};
+
+    static PAIRING_CLASS: OnceLock<Global<JClass<'static>>> = OnceLock::new();
+    static ACTIVITY_CLASS: OnceLock<Global<JClass<'static>>> = OnceLock::new();
+    static CALENDAR_BRIDGE_CLASS: OnceLock<Global<JClass<'static>>> = OnceLock::new();
+
+    /// Returns the cached `GlancePairing` class. The global reference is created
+    /// once — usually from `JNI_OnLoad`, on the thread that loads the library —
+    /// and then stays valid on every thread, including worker threads where a
+    /// class-name lookup would only see the bootstrap class loader.
+    pub(super) fn pairing_class(
+        env: &mut Env<'_>,
+    ) -> Result<&'static Global<JClass<'static>>, jni::errors::Error> {
+        cached_class(
+            &PAIRING_CLASS,
+            env,
+            jni::jni_str!("dev/duhbinci/glance/GlancePairing"),
+        )
+    }
+
+    /// Returns the cached `GlanceActivity` class; see [`pairing_class`].
+    pub(super) fn activity_class(
+        env: &mut Env<'_>,
+    ) -> Result<&'static Global<JClass<'static>>, jni::errors::Error> {
+        cached_class(
+            &ACTIVITY_CLASS,
+            env,
+            jni::jni_str!("dev/duhbinci/glance/GlanceActivity"),
+        )
+    }
+
+    /// Returns the cached `CalendarBridge` class; see [`pairing_class`].
+    pub(super) fn calendar_bridge_class(
+        env: &mut Env<'_>,
+    ) -> Result<&'static Global<JClass<'static>>, jni::errors::Error> {
+        cached_class(
+            &CALENDAR_BRIDGE_CLASS,
+            env,
+            jni::jni_str!("dev/duhbinci/glance/CalendarBridge"),
+        )
+    }
+
+    fn cached_class(
+        slot: &'static OnceLock<Global<JClass<'static>>>,
+        env: &mut Env<'_>,
+        name: &jni::strings::JNIStr,
+    ) -> Result<&'static Global<JClass<'static>>, jni::errors::Error> {
+        if let Some(class) = slot.get() {
+            return Ok(class);
+        }
+        let class = env.find_class(name)?;
+        let global = env.new_global_ref(class)?;
+        Ok(slot.get_or_init(move || global))
+    }
+
+    /// Called by Android while `System.loadLibrary` runs, on a thread whose
+    /// class loader resolves app classes. Warms the app class caches so worker
+    /// threads never need a class-name lookup. Warming failures are ignored:
+    /// the lazy path in `cached_class` still covers later UI-thread calls.
+    #[allow(unsafe_code)]
+    #[unsafe(no_mangle)]
+    pub extern "C" fn JNI_OnLoad(
+        vm: *mut jni::sys::JavaVM,
+        _reserved: *mut std::ffi::c_void,
+    ) -> jni::sys::jint {
+        if vm.is_null() {
+            return jni::sys::JNI_VERSION_1_6;
+        }
+        let vm = unsafe { jni::JavaVM::from_raw(vm) };
+        let _ = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+            pairing_class(env).map(|_| ())?;
+            activity_class(env).map(|_| ())?;
+            calendar_bridge_class(env).map(|_| ())
+        });
+        jni::sys::JNI_VERSION_1_6
+    }
 
     fn with_env<T>(
         callback: impl FnOnce(&mut Env<'_>) -> jni::errors::Result<T>,
@@ -123,10 +200,25 @@ mod imp {
         }
     }
 
+    /// Resolves the app classes on the calling thread and stores them as global
+    /// references, so worker threads never need a class-name lookup. Called at
+    /// startup on the android_main thread, whose context class loader sees app
+    /// classes. Each failure is independent and ignored: `cached_class` retries
+    /// lazily on later calls.
+    pub(super) fn warm_class_cache() {
+        let _ = with_env(|env| {
+            let _ = pairing_class(env);
+            let _ = activity_class(env);
+            let _ = calendar_bridge_class(env);
+            Ok(())
+        });
+    }
+
     pub(super) fn data_dir() -> Result<String, String> {
         with_env(|env| {
+            let class = pairing_class(env)?;
             let value = env.call_static_method(
-                jni::jni_str!("dev/duhbinci/glance/GlancePairing"),
+                class,
                 jni::jni_str!("dataDir"),
                 jni::jni_sig!("()Ljava/lang/String;"),
                 &[],
@@ -144,8 +236,9 @@ mod imp {
         with_env(|env| {
             let path_string = env.new_string(path)?;
             let value_string = env.new_string(value)?;
+            let class = pairing_class(env)?;
             let result = env.call_static_method(
-                jni::jni_str!("dev/duhbinci/glance/GlancePairing"),
+                class,
                 jni::jni_str!("secretSave"),
                 jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;)Z"),
                 &[JValue::Object(&path_string), JValue::Object(&value_string)],
@@ -157,8 +250,9 @@ mod imp {
     pub(super) fn secret_load(path: &str) -> Result<Option<String>, String> {
         with_env(|env| {
             let path_string = env.new_string(path)?;
+            let class = pairing_class(env)?;
             let result = env.call_static_method(
-                jni::jni_str!("dev/duhbinci/glance/GlancePairing"),
+                class,
                 jni::jni_str!("secretLoad"),
                 jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/String;"),
                 &[JValue::Object(&path_string)],
@@ -174,8 +268,9 @@ mod imp {
 
     pub(super) fn start_qr_scanner() -> Result<bool, String> {
         with_env(|env| {
+            let class = pairing_class(env)?;
             let result = env.call_static_method(
-                jni::jni_str!("dev/duhbinci/glance/GlancePairing"),
+                class,
                 jni::jni_str!("startScanner"),
                 jni::jni_sig!("()Z"),
                 &[],
@@ -186,8 +281,9 @@ mod imp {
 
     pub(super) fn haptic(kind: i32) -> Result<(), String> {
         with_env(|env| {
+            let class = activity_class(env)?;
             env.call_static_method(
-                jni::jni_str!("dev/duhbinci/glance/GlanceActivity"),
+                class,
                 jni::jni_str!("haptic"),
                 jni::jni_sig!("(I)V"),
                 &[JValue::Int(kind)],
@@ -198,8 +294,9 @@ mod imp {
 
     pub(super) fn stop_qr_scanner() -> Result<(), String> {
         with_env(|env| {
+            let class = pairing_class(env)?;
             env.call_static_method(
-                jni::jni_str!("dev/duhbinci/glance/GlancePairing"),
+                class,
                 jni::jni_str!("stopScanner"),
                 jni::jni_sig!("()V"),
                 &[],
@@ -250,4 +347,37 @@ mod imp {
         fn = native_network_changed_impl,
         sig = () -> (),
     };
+}
+
+/// Returns the cached `GlanceActivity` class for JNI calls that may run on
+/// worker threads, where a class-name lookup would fail.
+#[cfg(target_os = "android")]
+pub(crate) fn activity_class_for(
+    env: &mut jni::Env<'_>,
+) -> Result<&'static jni::objects::Global<jni::objects::JClass<'static>>, jni::errors::Error> {
+    imp::activity_class(env)
+}
+
+/// Returns the cached `GlancePairing` class for JNI calls that may run on
+/// worker threads, where a class-name lookup would fail.
+#[cfg(target_os = "android")]
+pub(crate) fn pairing_class_for(
+    env: &mut jni::Env<'_>,
+) -> Result<&'static jni::objects::Global<jni::objects::JClass<'static>>, jni::errors::Error> {
+    imp::pairing_class(env)
+}
+
+/// Returns the cached `CalendarBridge` class for JNI calls that may run on
+/// worker threads, where a class-name lookup would fail.
+#[cfg(target_os = "android")]
+pub(crate) fn calendar_bridge_class_for(
+    env: &mut jni::Env<'_>,
+) -> Result<&'static jni::objects::Global<jni::objects::JClass<'static>>, jni::errors::Error> {
+    imp::calendar_bridge_class(env)
+}
+
+/// Warms the app class caches on the calling (UI) thread; safe to call early.
+#[cfg(target_os = "android")]
+pub fn warm_class_cache() {
+    imp::warm_class_cache();
 }

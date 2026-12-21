@@ -141,26 +141,27 @@ fn call_two_path_args(
 }
 
 #[cfg(target_os = "android")]
-fn android_no_arg_string(method: &'static str) -> Result<String, String> {
+fn read_no_arg_string(method: &'static str) -> Result<String, String> {
     let Ok(vm) = jni::JavaVM::singleton() else {
         return Err("Java VM is not ready".to_owned());
     };
     vm.attach_current_thread(|env| -> jni::errors::Result<String> {
+        let class = crate::android_bridge::activity_class_for(env)?;
         let value = match method {
             "dataDir" => env.call_static_method(
-                jni::jni_str!("dev/duhbinci/glance/GlanceActivity"),
+                class,
                 jni::jni_str!("dataDir"),
                 jni::jni_sig!("()Ljava/lang/String;"),
                 &[],
             )?,
             "cacheDirPath" => env.call_static_method(
-                jni::jni_str!("dev/duhbinci/glance/GlanceActivity"),
+                class,
                 jni::jni_str!("cacheDirPath"),
                 jni::jni_sig!("()Ljava/lang/String;"),
                 &[],
             )?,
             _ => env.call_static_method(
-                jni::jni_str!("dev/duhbinci/glance/GlanceActivity"),
+                class,
                 jni::jni_str!("supportedAbi"),
                 jni::jni_sig!("()Ljava/lang/String;"),
                 &[],
@@ -176,11 +177,28 @@ fn android_no_arg_string(method: &'static str) -> Result<String, String> {
     .map_err(|error| format!("Android bridge failed: {error}"))
 }
 
+/// Calls a no-argument `GlanceActivity` static returning a string. The directory bridges are
+/// retried briefly: the native thread can start before `GlanceActivity.onCreate` has published
+/// the activity instance, and an empty path would send app data into a relative folder.
+#[cfg(target_os = "android")]
+fn android_no_arg_string(method: &'static str) -> Result<String, String> {
+    let attempts = if method == "supportedAbi" { 1 } else { 300 };
+    for attempt in 0..attempts {
+        let value = read_no_arg_string(method)?;
+        if !value.is_empty() || attempt + 1 == attempts {
+            return Ok(value);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    Ok(String::new())
+}
+
 #[cfg(target_os = "android")]
 fn android_fetch_manifest(url: &str, dest: &str) -> Result<(), String> {
     let result = with_two_strings("fetchUpdateManifest", url, dest, |name, url, dest| {
+        let class = crate::android_bridge::activity_class_for(name)?;
         let value = name.call_static_method(
-            jni::jni_str!("dev/duhbinci/glance/GlanceActivity"),
+            class,
             jni::jni_str!("fetchUpdateManifest"),
             jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"),
             &[
@@ -202,8 +220,9 @@ fn android_fetch_manifest(url: &str, dest: &str) -> Result<(), String> {
 #[cfg(target_os = "android")]
 fn android_download_artifact(url: &str, dest: &str) -> Result<(), String> {
     let result = with_two_strings("downloadUpdateArtifact", url, dest, |name, url, dest| {
+        let class = crate::android_bridge::activity_class_for(name)?;
         let value = name.call_static_method(
-            jni::jni_str!("dev/duhbinci/glance/GlanceActivity"),
+            class,
             jni::jni_str!("downloadUpdateArtifact"),
             jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"),
             &[
@@ -225,9 +244,10 @@ fn android_download_artifact(url: &str, dest: &str) -> Result<(), String> {
 #[cfg(target_os = "android")]
 fn android_one_string_arg(method: &'static str, value: &str) -> Result<(), String> {
     let result = with_one_string(method, value, |env, arg| {
+        let class = crate::android_bridge::activity_class_for(env)?;
         let result = match method {
             "installUpdateApk" => env.call_static_method(
-                jni::jni_str!("dev/duhbinci/glance/GlanceActivity"),
+                class,
                 jni::jni_str!("installUpdateApk"),
                 jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/String;"),
                 &[jni::objects::JValue::Object(&arg)],

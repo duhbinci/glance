@@ -246,12 +246,14 @@ impl UpdateController {
 
     /// Records a failed check.
     pub fn fail_check(&mut self, message: &str) {
+        let detail = clean_message(message);
+        crate::logs::record("update", format!("Update check failed: {detail}"));
         self.pending = None;
         self.downloaded = None;
         self.ui = UpdateUi {
             phase: UpdatePhase::Error,
             status: "Update check failed".to_owned(),
-            detail: clean_message(message),
+            detail,
             can_download: false,
             can_install: false,
             busy: false,
@@ -300,11 +302,13 @@ impl UpdateController {
 
     /// Records a failed download or checksum check, allowing a retry.
     pub fn fail_download(&mut self, message: &str) {
+        let detail = clean_message(message);
+        crate::logs::record("update", format!("Download failed: {detail}"));
         self.downloaded = None;
         self.ui = UpdateUi {
             phase: UpdatePhase::Error,
             status: "Download failed".to_owned(),
-            detail: clean_message(message),
+            detail,
             can_download: self.pending.is_some(),
             can_install: false,
             busy: false,
@@ -343,10 +347,12 @@ impl UpdateController {
 
     /// Records a failed install and allows retrying the verified APK.
     pub fn fail_install(&mut self, message: &str) {
+        let detail = clean_message(message);
+        crate::logs::record("update", format!("Install failed: {detail}"));
         self.ui = UpdateUi {
             phase: UpdatePhase::Error,
             status: "Install failed".to_owned(),
-            detail: clean_message(message),
+            detail,
             can_download: false,
             can_install: self.downloaded.is_some(),
             busy: false,
@@ -749,5 +755,52 @@ mod tests {
         assert_eq!(safe_version("0.2.0-rc.1"), "0.2.0-rc.1");
         assert_eq!(safe_version("../../x"), ".._.._x");
         assert_eq!(safe_version(""), "update");
+    }
+
+    #[test]
+    fn controller_refuses_steps_out_of_order_and_recovers_from_errors() {
+        let mut controller = UpdateController::new();
+        assert!(!controller.begin_download());
+        assert!(!controller.begin_install());
+        controller.finish_download_ready(PathBuf::from("x.apk"));
+        assert_eq!(controller.ui().status, "Download failed");
+        assert_eq!(controller.ui().detail, "No update is selected.");
+        assert!(!controller.ui().can_download);
+
+        let artifact = UpdateArtifact {
+            abi: "arm64-v8a".to_owned(),
+            url: "https://example.invalid/glance.apk".to_owned(),
+            sha256: sha256_hex_bytes(b"apk"),
+            size: 3,
+            signer_sha256: None,
+            signature: None,
+        };
+        let pending = || PendingUpdate {
+            version: "1.0.0".to_owned(),
+            notes: "notes".to_owned(),
+            artifact: artifact.clone(),
+        };
+        assert!(controller.begin_check());
+        controller.finish_available(pending());
+        assert!(controller.begin_download());
+        controller.fail_download("offline");
+        assert_eq!(controller.ui().status, "Download failed");
+        assert!(controller.ui().can_download, "the pending update can retry");
+
+        assert!(controller.begin_check());
+        assert!(controller.pending().is_none());
+        controller.finish_available(pending());
+        assert!(controller.begin_download());
+        controller.finish_download_ready(PathBuf::from("x.apk"));
+        assert_eq!(controller.downloaded_path(), Some(Path::new("x.apk")));
+        assert!(controller.begin_install());
+        controller.fail_install("no installer");
+        assert_eq!(controller.ui().status, "Install failed");
+        assert!(controller.ui().can_install);
+
+        let mut up_to_date = UpdateController::new();
+        up_to_date.finish_up_to_date("1.0.0", "1.0.0");
+        assert!(!up_to_date.begin_download());
+        assert!(!up_to_date.begin_install());
     }
 }

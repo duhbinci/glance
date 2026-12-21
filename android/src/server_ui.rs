@@ -13,7 +13,9 @@ use crate::cli::Options;
 use crate::helper_manager::{HelperManager, ManagerHandle, ManagerSnapshot};
 use crate::pairing_store::PairingStore;
 use crate::server_model::placeholder_server_view;
-use crate::ui::{ServerContainerRow, ServerDiscoveredRow, ServerHelperRow};
+use crate::ui::{
+    ServerContainerRow, ServerDiscoveredRow, ServerDownloadRow, ServerHelperRow, ServerMediaRow,
+};
 
 /// Owns the helper manager and copies its state to the Slint pages.
 pub struct ServerRuntime {
@@ -43,6 +45,10 @@ impl ServerRuntime {
         let manager = match HelperManager::start(store, "Glance".to_owned()) {
             Ok(manager) => manager,
             Err(error) => {
+                crate::logs::record(
+                    "pairing",
+                    format!("Helper manager failed to start: {error}"),
+                );
                 eprintln!("Glance: helper manager failed to start: {error}");
                 let mut fallback = standalone_snapshot("Helper service unavailable");
                 fallback.pairing_status = "Helper service unavailable".to_owned();
@@ -82,7 +88,13 @@ impl ServerRuntime {
 
     /// Copies the current state into the Slint properties.
     pub fn sync_to_ui(&self, ui: &GlanceApp) {
-        apply_snapshot(ui, &self.snapshot());
+        let snapshot = self.snapshot();
+        apply_snapshot(ui, &snapshot);
+        // Without a live manager the Music page keeps its local state; resetting
+        // it from the empty fallback every tick would wipe it.
+        if self.manager.is_some() {
+            crate::pages::apply_music_to_ui(ui, snapshot.media.as_ref());
+        }
     }
 
     /// Wires pairing, reconnect and server picker callbacks.
@@ -140,6 +152,10 @@ fn standalone_snapshot(status: &str) -> ManagerSnapshot {
         pairing_status: status.to_owned(),
         pairing_busy: false,
         permissions: Permissions::default(),
+        media: None,
+        claude: Vec::new(),
+        work: None,
+        ship: None,
     }
 }
 
@@ -151,12 +167,20 @@ fn scan_qr(handle: &ManagerHandle) {
             crate::permissions::Permission::Camera,
             move |outcome| {
                 if !outcome.granted() {
+                    crate::logs::record(
+                        "pairing",
+                        "Camera permission is needed to scan the QR code",
+                    );
                     let _ = handle.note("Camera permission is needed to scan the QR code");
                     return;
                 }
                 if crate::android_bridge::start_qr_scanner() {
                     let _ = handle.note("Point the camera at the helper's pairing QR code");
                 } else {
+                    crate::logs::record(
+                        "pairing",
+                        "Camera scanner is unavailable; type the address and code",
+                    );
                     let _ = handle.note("Camera scanner is unavailable; type the address and code");
                 }
             },
@@ -203,6 +227,41 @@ pub fn apply_snapshot(ui: &GlanceApp, snapshot: &ManagerSnapshot) {
         })
         .collect();
     ui.set_server_container_rows(ModelRc::new(VecModel::from(containers)));
+    ui.set_server_downloads_summary(SharedString::from(server.downloads_summary.as_str()));
+    ui.set_server_downloads_placeholder(SharedString::from(server.downloads_placeholder.as_str()));
+    let downloads: Vec<ServerDownloadRow> = server
+        .download_rows
+        .iter()
+        .map(|row| ServerDownloadRow {
+            name: SharedString::from(row.name.as_str()),
+            detail: SharedString::from(row.detail.as_str()),
+            progress: row.progress,
+            bad: row.bad,
+        })
+        .collect();
+    ui.set_server_download_rows(ModelRc::new(VecModel::from(downloads)));
+    ui.set_server_activity_placeholder(SharedString::from(server.activity_placeholder.as_str()));
+    let activity: Vec<ServerMediaRow> = server
+        .activity_rows
+        .iter()
+        .map(|row| ServerMediaRow {
+            title: SharedString::from(row.title.as_str()),
+            detail: SharedString::from(row.detail.as_str()),
+            bad: row.bad,
+        })
+        .collect();
+    ui.set_server_activity_rows(ModelRc::new(VecModel::from(activity)));
+    ui.set_server_upcoming_placeholder(SharedString::from(server.upcoming_placeholder.as_str()));
+    let upcoming: Vec<ServerMediaRow> = server
+        .upcoming_rows
+        .iter()
+        .map(|row| ServerMediaRow {
+            title: SharedString::from(row.title.as_str()),
+            detail: SharedString::from(row.detail.as_str()),
+            bad: row.bad,
+        })
+        .collect();
+    ui.set_server_upcoming_rows(ModelRc::new(VecModel::from(upcoming)));
 
     // The System page reads the same helper figures; unknown values stay dashed.
     crate::pages::apply_system_to_ui(ui, server);
@@ -252,6 +311,82 @@ pub fn apply_snapshot(ui: &GlanceApp, snapshot: &ManagerSnapshot) {
     ui.set_home_alert_active(!snapshot.home_alert.is_empty());
 }
 
+/// Preview-only: opens the Server page with sample helper panels.
+pub fn preview(ui: &GlanceApp) {
+    ui.set_server_open(true);
+    ui.set_server_helper_name(SharedString::from("Home server"));
+    ui.set_server_host(SharedString::from("helper.example"));
+    ui.set_server_picker(SharedString::from("Home server"));
+    ui.set_server_status(SharedString::from("Live"));
+    ui.set_server_live(true);
+    ui.set_server_download(SharedString::from("5.0 MB/s"));
+    ui.set_server_upload(SharedString::from("2.0 KB/s"));
+    ui.set_server_cpu(SharedString::from("37%"));
+    ui.set_server_cpu_bar(0.37);
+    ui.set_server_memory(SharedString::from("75%"));
+    ui.set_server_memory_bar(0.75);
+    ui.set_server_disk(SharedString::from("95% \u{00b7} data"));
+    ui.set_server_disk_bar(0.95);
+    ui.set_server_temperature(SharedString::from("52\u{00b0}C"));
+    ui.set_server_temperature_bar(0.52);
+    ui.set_server_system_placeholder(SharedString::from(""));
+    ui.set_server_containers_summary(SharedString::from("1 / 2 running"));
+    ui.set_server_docker_placeholder(SharedString::from(""));
+    ui.set_server_container_rows(ModelRc::new(VecModel::from(vec![
+        ServerContainerRow {
+            name: SharedString::from("web"),
+            status: SharedString::from("running \u{00b7} healthy"),
+            bad: false,
+        },
+        ServerContainerRow {
+            name: SharedString::from("db"),
+            status: SharedString::from("exited"),
+            bad: true,
+        },
+    ])));
+    ui.set_server_downloads_summary(SharedString::from("1.0 MB/s down  \u{00b7}  2.0 KB/s up"));
+    ui.set_server_downloads_placeholder(SharedString::from(""));
+    ui.set_server_download_rows(ModelRc::new(VecModel::from(vec![
+        ServerDownloadRow {
+            name: SharedString::from("ubuntu.iso"),
+            detail: SharedString::from("50% \u{00b7} downloading \u{00b7} 900 KB/s \u{00b7} 2m"),
+            progress: 0.5,
+            bad: false,
+        },
+        ServerDownloadRow {
+            name: SharedString::from("broken.zip"),
+            detail: SharedString::from("12% \u{00b7} error"),
+            progress: 0.12,
+            bad: true,
+        },
+    ])));
+    ui.set_server_activity_placeholder(SharedString::from(""));
+    ui.set_server_activity_rows(ModelRc::new(VecModel::from(vec![
+        ServerMediaRow {
+            title: SharedString::from("Show A"),
+            detail: SharedString::from("S01E02 \u{00b7} TV \u{00b7} Sonarr \u{00b7} 2h ago"),
+            bad: false,
+        },
+        ServerMediaRow {
+            title: SharedString::from("Movie B"),
+            detail: SharedString::from("2024 \u{00b7} Movie \u{00b7} Radarr \u{00b7} 1 day ago"),
+            bad: false,
+        },
+    ])));
+    ui.set_server_upcoming_placeholder(SharedString::from(""));
+    ui.set_server_upcoming_rows(ModelRc::new(VecModel::from(vec![ServerMediaRow {
+        title: SharedString::from("Future Show"),
+        detail: SharedString::from("S02E01 \u{00b7} TV \u{00b7} Sonarr \u{00b7} Fri 01:45 PM"),
+        bad: false,
+    }])));
+    ui.set_server_footer(SharedString::from(
+        "Up 1d 1h  \u{00b7}  Containers 1/2  \u{00b7}  Load 0.42",
+    ));
+    ui.set_server_has_helper(true);
+    ui.set_server_can_cycle(true);
+    ui.set_server_helper_count(2);
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
@@ -259,7 +394,7 @@ mod tests {
     use crate::cli::Options;
     use crate::discovery::DiscoveredHelper;
     use crate::helper_manager::HelperRow;
-    use crate::server_model::ContainerRow;
+    use crate::server_model::{ContainerRow, DownloadViewRow, MediaViewRow};
     use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
     use slint::platform::{
         Platform, PlatformError, PointerEventButton, WindowAdapter, WindowEvent,
@@ -339,6 +474,22 @@ mod tests {
                 bad: true,
             },
         ];
+        server.downloads_summary = "1.0 MB/s down  \u{00b7}  2.0 KB/s up".to_owned();
+        server.downloads_placeholder = String::new();
+        server.download_rows = vec![DownloadViewRow {
+            name: "fast.mkv".to_owned(),
+            detail: "75% \u{00b7} downloading".to_owned(),
+            progress: 0.75,
+            bad: false,
+        }];
+        server.activity_placeholder = String::new();
+        server.activity_rows = vec![MediaViewRow {
+            title: "Show A".to_owned(),
+            detail: "S01E02 \u{00b7} TV \u{00b7} Sonarr".to_owned(),
+            bad: false,
+        }];
+        server.upcoming_placeholder = "Nothing upcoming.".to_owned();
+        server.upcoming_rows = Vec::new();
         server.footer = "Up 1d 1h  ·  Containers 1/2  ·  Load 0.42".to_owned();
         server.has_helper = true;
         ManagerSnapshot {
@@ -364,6 +515,10 @@ mod tests {
                 media: false,
                 actions: true,
             },
+            media: None,
+            claude: Vec::new(),
+            work: None,
+            ship: None,
         }
     }
 
@@ -434,6 +589,30 @@ mod tests {
     }
 
     #[test]
+    fn preview_work_states_fill_the_ui() {
+        let ui = test_ui();
+        let now = glance_core::Timestamp::now();
+        crate::work::apply_preview_sessions(&ui, now);
+        assert_eq!(ui.get_sessions_working().as_str(), "2");
+        assert_eq!(ui.get_sessions_reviews().as_str(), "2");
+        assert_eq!(ui.get_sessions_list().row_count(), 4);
+        assert_eq!(ui.get_sessions_github().row_count(), 4);
+        crate::work::apply_preview_ship(&ui, now);
+        assert_eq!(ui.get_ship_shipped().row_count(), 4);
+        assert_eq!(ui.get_ship_failed().row_count(), 2);
+        assert_eq!(ui.get_ship_merged_today().as_str(), "2");
+        crate::pages::apply_preview_system(&ui);
+        assert_eq!(ui.get_system_cpu_value().as_str(), "23");
+        preview(&ui);
+        assert!(ui.get_server_open());
+        assert_eq!(ui.get_server_helper_name().as_str(), "Home server");
+        assert_eq!(ui.get_server_container_rows().row_count(), 2);
+        assert_eq!(ui.get_server_download_rows().row_count(), 2);
+        assert_eq!(ui.get_server_activity_rows().row_count(), 2);
+        assert_eq!(ui.get_server_upcoming_rows().row_count(), 1);
+    }
+
+    #[test]
     fn apply_snapshot_copies_server_pairing_and_container_rows() {
         let ui = test_ui();
         let snapshot = sample_snapshot();
@@ -463,6 +642,36 @@ mod tests {
             "running · healthy"
         );
         assert!(containers.row_data(1).unwrap().bad);
+
+        assert_eq!(
+            ui.get_server_downloads_summary().as_str(),
+            "1.0 MB/s down  \u{00b7}  2.0 KB/s up"
+        );
+        assert!(ui.get_server_downloads_placeholder().is_empty());
+        let downloads = ui.get_server_download_rows();
+        assert_eq!(downloads.row_count(), 1);
+        let download = downloads.row_data(0).unwrap();
+        assert_eq!(download.name.as_str(), "fast.mkv");
+        assert_eq!(download.detail.as_str(), "75% \u{00b7} downloading");
+        assert!((download.progress - 0.75).abs() < 1e-6);
+        assert!(!download.bad);
+
+        assert!(ui.get_server_activity_placeholder().is_empty());
+        let activity = ui.get_server_activity_rows();
+        assert_eq!(activity.row_count(), 1);
+        let activity_row = activity.row_data(0).unwrap();
+        assert_eq!(activity_row.title.as_str(), "Show A");
+        assert_eq!(
+            activity_row.detail.as_str(),
+            "S01E02 \u{00b7} TV \u{00b7} Sonarr"
+        );
+        assert!(!activity_row.bad);
+
+        assert_eq!(
+            ui.get_server_upcoming_placeholder().as_str(),
+            "Nothing upcoming."
+        );
+        assert_eq!(ui.get_server_upcoming_rows().row_count(), 0);
 
         let helpers = ui.get_pairing_helpers();
         assert_eq!(helpers.row_count(), 2);

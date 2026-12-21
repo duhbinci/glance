@@ -11,7 +11,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use crate::GlanceApp;
 use crate::permissions::{self, Permission};
 use crate::settings_ui::SettingsHandle;
-use crate::ui::SettingsPlace;
+use crate::ui::{SettingsPageRow, SettingsPlace};
 
 #[derive(Default)]
 struct ConfigState {
@@ -40,6 +40,23 @@ fn place_row(place: &SavedPlace, is_home: bool) -> SettingsPlace {
         name: SharedString::from(place.name.as_str()),
         detail: SharedString::from(detail),
         is_home,
+    }
+}
+
+/// Display name for a dashboard page id.
+fn page_name(id: &str) -> &'static str {
+    match id {
+        "home" => "Home",
+        "world" => "World clock",
+        "focus" => "Focus",
+        "claude" => "AI Usages",
+        "sessions" => "Sessions",
+        "ship" => "Ship",
+        "music" => "Music",
+        "system" => "System",
+        "shortcuts" => "Shortcuts",
+        "calendar" => "Calendar",
+        _ => "Custom pages",
     }
 }
 
@@ -86,6 +103,10 @@ fn apply_with(ui: &GlanceApp, settings: &AppSettings, state: &ConfigState) {
     ui.set_config_twelve_hour(settings.clock.twelve_hour);
     ui.set_config_nepali_digits(settings.clock.nepali_digits);
     ui.set_config_theme(SharedString::from(settings.theme.label()));
+    ui.set_config_refresh_interval(SharedString::from(format!(
+        "{} min",
+        settings.refresh.effective_minutes()
+    )));
     let places: Vec<SettingsPlace> = settings
         .places
         .iter()
@@ -98,6 +119,17 @@ fn apply_with(ui: &GlanceApp, settings: &AppSettings, state: &ConfigState) {
         .map(|place| place_row(place, false))
         .collect();
     ui.set_config_results(ModelRc::new(VecModel::from(results)));
+    let pages: Vec<SettingsPageRow> = glance_core::settings::PAGE_IDS
+        .iter()
+        .map(|id| SettingsPageRow {
+            id: SharedString::from(*id),
+            name: SharedString::from(page_name(id)),
+            shown: !settings.pages.is_hidden(id),
+            art: !settings.pages.is_plain(id),
+            can_hide: *id != "home",
+        })
+        .collect();
+    ui.set_config_pages(ModelRc::new(VecModel::from(pages)));
 }
 
 fn refresh(ui: &GlanceApp, handle: &SettingsHandle, shared: &Shared) {
@@ -159,6 +191,9 @@ pub fn attach(ui: &GlanceApp, handle: SettingsHandle) {
     simple!(on_config_cycle_theme, |settings| {
         settings.theme = settings.theme.next();
     });
+    simple!(on_config_cycle_refresh, |settings| {
+        settings.refresh.next();
+    });
     simple!(on_config_use_fixed, |settings| {
         settings.location_mode = LocationMode::Fixed;
     });
@@ -174,11 +209,33 @@ pub fn attach(ui: &GlanceApp, handle: SettingsHandle) {
     indexed!(
         on_config_place_delete,
         |settings: &mut AppSettings, index| {
-            if settings.places.len() > 1 {
-                settings.delete_place(index);
-            }
+            settings.delete_place(index);
         }
     );
+    {
+        let weak = ui.as_weak();
+        let handle = handle.clone();
+        let shared = Arc::clone(&shared);
+        ui.on_config_toggle_page(move |id| {
+            if let Some(ui) = weak.upgrade() {
+                edit(&ui, &handle, &shared, |settings| {
+                    settings.pages.toggle_hidden(id.as_str());
+                });
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let handle = handle.clone();
+        let shared = Arc::clone(&shared);
+        ui.on_config_toggle_page_art(move |id| {
+            if let Some(ui) = weak.upgrade() {
+                edit(&ui, &handle, &shared, |settings| {
+                    settings.pages.toggle_plain(id.as_str());
+                });
+            }
+        });
+    }
 
     {
         let weak = ui.as_weak();
@@ -225,6 +282,7 @@ pub fn attach(ui: &GlanceApp, handle: SettingsHandle) {
                             });
                         }
                         Err(message) => {
+                            crate::logs::record("weather", &message);
                             lock(&shared).location_message = message;
                             refresh(&ui, &handle, &shared);
                         }
@@ -287,7 +345,9 @@ pub fn attach(ui: &GlanceApp, handle: SettingsHandle) {
                                     .collect();
                             }
                             Err(error) => {
-                                state.search_status = format!("Search failed: {error}");
+                                let message = format!("Search failed: {error}");
+                                crate::logs::record("weather", &message);
+                                state.search_status = message;
                             }
                         }
                     }
@@ -313,5 +373,265 @@ pub fn attach(ui: &GlanceApp, handle: SettingsHandle) {
             lock(&shared).search_status = format!("Added {}", place.name);
             edit(&ui, &handle, &shared, |settings| settings.add_place(place));
         });
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use glance_core::settings::SETTINGS_FILE;
+    use slint::Model;
+
+    use crate::cli::Options;
+    use crate::test_platform::test_ui;
+
+    static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new() -> Self {
+            let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+            let path =
+                std::env::temp_dir().join(format!("glance-config-test-{}-{n}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn options(dir: &TempDir) -> Options {
+        Options {
+            data_dir: Some(dir.0.clone()),
+            ..Options::default()
+        }
+    }
+
+    fn place(id: &str, name: &str, region: &str, timezone: &str) -> SavedPlace {
+        SavedPlace::new(id, name, region, timezone, 27.7, 85.3)
+    }
+
+    fn two_places() -> Vec<SavedPlace> {
+        vec![
+            place("a", "Kathmandu", "Bagmati", "Asia/Kathmandu"),
+            place("b", "London", "England", "Europe/London"),
+        ]
+    }
+
+    #[test]
+    fn place_rows_show_region_and_timezone_or_timezone_alone() {
+        let row = place_row(&place("a", "Kathmandu", "Bagmati", "Asia/Kathmandu"), true);
+        assert_eq!(row.name.as_str(), "Kathmandu");
+        assert_eq!(row.detail.as_str(), "Bagmati \u{00b7} Asia/Kathmandu");
+        assert!(row.is_home);
+        let row = place_row(&place("b", "London", "", "Europe/London"), false);
+        assert_eq!(row.detail.as_str(), "Europe/London");
+        assert!(!row.is_home);
+    }
+
+    #[test]
+    fn permission_summary_names_every_permission() {
+        let summary = permission_summary();
+        assert!(summary.starts_with("Permissions: "));
+        for permission in Permission::ALL {
+            assert!(
+                summary.contains(permission.label()),
+                "missing {}",
+                permission.label()
+            );
+        }
+    }
+
+    #[test]
+    fn apply_copies_home_clock_theme_and_places() {
+        let ui = test_ui();
+        let mut settings = AppSettings::default();
+        settings.places = two_places();
+        settings.home_place = settings.places[0].clone();
+        settings.clock.twelve_hour = false;
+        settings.clock.nepali_digits = true;
+        settings.location_mode = LocationMode::Current;
+        apply(&ui, &settings);
+        assert_eq!(ui.get_config_home_name().as_str(), "Kathmandu");
+        assert!(
+            ui.get_config_home_detail()
+                .as_str()
+                .contains("Asia/Kathmandu")
+        );
+        assert_eq!(ui.get_config_location_mode().as_str(), "current");
+        assert!(!ui.get_config_twelve_hour());
+        assert!(ui.get_config_nepali_digits());
+        assert_eq!(ui.get_config_theme().as_str(), settings.theme.label());
+        assert_eq!(ui.get_config_refresh_interval().as_str(), "5 min");
+        let rows = ui.get_config_places();
+        assert_eq!(rows.row_count(), 2);
+        assert!(rows.row_data(0).unwrap().is_home);
+        assert!(!rows.row_data(1).unwrap().is_home);
+        assert_eq!(ui.get_config_results().row_count(), 0);
+        assert_eq!(ui.get_config_search_status().as_str(), "");
+        assert!(!ui.get_config_busy());
+    }
+
+    #[test]
+    fn apply_with_shows_search_results_and_messages() {
+        let ui = test_ui();
+        let state = ConfigState {
+            results: vec![place("c", "Pokhara", "Gandaki", "Asia/Kathmandu")],
+            search_status: "1 found".to_owned(),
+            location_message: "Refreshing weather.".to_owned(),
+            busy: true,
+        };
+        apply_with(&ui, &AppSettings::default(), &state);
+        assert_eq!(ui.get_config_search_status().as_str(), "1 found");
+        assert_eq!(
+            ui.get_config_location_message().as_str(),
+            "Refreshing weather."
+        );
+        assert!(ui.get_config_busy());
+        let results = ui.get_config_results();
+        assert_eq!(results.row_count(), 1);
+        assert_eq!(results.row_data(0).unwrap().name.as_str(), "Pokhara");
+    }
+
+    #[test]
+    fn edit_persists_changes_and_reports_failures() {
+        let dir = TempDir::new();
+        let handle = SettingsHandle::open(&options(&dir));
+        let shared: Shared = Arc::new(Mutex::new(ConfigState::default()));
+        let ui = test_ui();
+        edit(&ui, &handle, &shared, |settings| {
+            settings.clock.twelve_hour = false;
+        });
+        assert!(!handle.settings().clock.twelve_hour);
+        assert!(!ui.get_config_twelve_hour());
+
+        // A directory where the settings file belongs makes the next save fail.
+        std::fs::remove_file(dir.0.join(SETTINGS_FILE)).unwrap();
+        std::fs::create_dir_all(dir.0.join(SETTINGS_FILE)).unwrap();
+        edit(&ui, &handle, &shared, |settings| {
+            settings.clock.nepali_digits = true;
+        });
+        assert!(
+            ui.get_config_location_message()
+                .as_str()
+                .starts_with("Could not save settings:")
+        );
+        assert!(!handle.settings().clock.nepali_digits);
+        assert_eq!(
+            lock(&shared).location_message,
+            ui.get_config_location_message().to_string()
+        );
+    }
+
+    #[test]
+    fn attach_wires_clock_theme_and_place_callbacks() {
+        let dir = TempDir::new();
+        let ui = test_ui();
+        let handle = SettingsHandle::open(&options(&dir));
+        handle
+            .update(|settings| {
+                settings.places = two_places();
+                settings.home_place = settings.places[0].clone();
+            })
+            .unwrap();
+        attach(&ui, handle.clone());
+
+        let twelve = ui.get_config_twelve_hour();
+        ui.invoke_config_toggle_clock();
+        assert_eq!(ui.get_config_twelve_hour(), !twelve);
+        assert_eq!(handle.settings().clock.twelve_hour, !twelve);
+
+        let nepali = ui.get_config_nepali_digits();
+        ui.invoke_config_toggle_nepali();
+        assert_eq!(handle.settings().clock.nepali_digits, !nepali);
+
+        let theme = handle.settings().theme;
+        ui.invoke_config_cycle_theme();
+        assert_eq!(handle.settings().theme, theme.next());
+
+        assert_eq!(ui.get_config_refresh_interval().as_str(), "5 min");
+        ui.invoke_config_cycle_refresh();
+        assert_eq!(handle.settings().refresh.interval_minutes, 6);
+        assert_eq!(ui.get_config_refresh_interval().as_str(), "6 min");
+
+        ui.invoke_config_use_fixed();
+        assert_eq!(handle.settings().location_mode, LocationMode::Fixed);
+
+        ui.invoke_config_place_home(1);
+        assert_eq!(handle.settings().home_place.id, "b");
+        assert_eq!(ui.get_config_home_name().as_str(), "London");
+
+        ui.invoke_config_place_down(0);
+        assert_eq!(handle.settings().places[0].id, "b");
+        ui.invoke_config_place_up(1);
+        assert_eq!(handle.settings().places[0].id, "a");
+        ui.invoke_config_place_delete(1);
+        assert_eq!(handle.settings().places.len(), 1);
+        assert_eq!(handle.settings().home_place.id, "a");
+
+        ui.invoke_config_place_delete(99);
+        assert_eq!(handle.settings().places.len(), 1);
+
+        ui.invoke_config_refresh_weather();
+        assert_eq!(
+            ui.get_config_location_message().as_str(),
+            "Refreshing weather\u{2026}"
+        );
+
+        let pages = ui.get_config_pages();
+        assert_eq!(pages.row_count(), 11);
+        assert_eq!(pages.row_data(0).unwrap().name.as_str(), "Home");
+        assert!(!pages.row_data(0).unwrap().can_hide);
+        assert!(pages.row_data(1).unwrap().can_hide);
+        assert!(pages.row_data(1).unwrap().shown);
+        ui.invoke_config_toggle_page("world".into());
+        assert!(handle.settings().pages.is_hidden("world"));
+        assert!(!ui.get_config_pages().row_data(2).unwrap().shown);
+        ui.invoke_config_toggle_page("home".into());
+        assert!(!handle.settings().pages.is_hidden("home"));
+        ui.invoke_config_toggle_page_art("ship".into());
+        assert!(handle.settings().pages.is_plain("ship"));
+        assert!(!ui.get_config_pages().row_data(5).unwrap().art);
+    }
+
+    #[test]
+    fn search_needs_two_letters_and_adding_without_results_does_nothing() {
+        let dir = TempDir::new();
+        let ui = test_ui();
+        let handle = SettingsHandle::open(&options(&dir));
+        attach(&ui, handle);
+        ui.invoke_config_search("a".into());
+        assert_eq!(
+            ui.get_config_search_status().as_str(),
+            "Type at least two letters"
+        );
+        ui.invoke_config_add_result(0);
+        assert_eq!(
+            ui.get_config_search_status().as_str(),
+            "Type at least two letters"
+        );
+    }
+
+    #[test]
+    fn a_poisoned_lock_still_returns_the_state() {
+        let shared: Shared = Arc::new(Mutex::new(ConfigState::default()));
+        let clone = Arc::clone(&shared);
+        let _ = std::thread::spawn(move || {
+            let _guard = clone.lock().unwrap();
+            panic!("poison the lock");
+        })
+        .join();
+        assert!(shared.is_poisoned());
+        assert_eq!(lock(&shared).search_status, "");
     }
 }

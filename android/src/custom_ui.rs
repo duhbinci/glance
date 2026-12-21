@@ -879,4 +879,55 @@ warn_above = 85
         assert!(state.status_text().starts_with("Import failed"));
         assert_eq!(state.pages().len(), 1);
     }
+
+    #[test]
+    fn refresh_copies_page_and_widget_state_to_the_ui() {
+        use slint::Model;
+
+        let ui = crate::test_platform::test_ui();
+        let mut state = state_with_rack();
+        state.set_editing(true);
+        state.refresh(&ui);
+        assert!(ui.get_custom_editing());
+        assert!(ui.get_custom_has_pages());
+        assert_eq!(ui.get_custom_page_count(), 1);
+        assert_eq!(ui.get_custom_page_index(), 0);
+        assert_eq!(ui.get_custom_page_name().as_str(), "Rack");
+        assert_eq!(ui.get_custom_page_counter().as_str(), "1 / 1");
+        assert_eq!(ui.get_custom_widget_count(), 1);
+        assert!(ui.get_custom_has_widget());
+        assert_eq!(ui.get_custom_widget_label().as_str(), "CPU");
+        assert_eq!(ui.get_custom_widget_value().as_str(), "legion/system.cpu");
+        assert_eq!(ui.get_custom_widget_unit().as_str(), "%");
+        assert_eq!(ui.get_custom_widget_warn().as_str(), "85");
+        assert_eq!(ui.get_custom_widget_x().as_str(), "0");
+        assert_eq!(ui.get_custom_widget_w().as_str(), "4");
+        let page_rows = ui.get_custom_page_rows();
+        assert_eq!(page_rows.row_count(), 1);
+        assert!(page_rows.row_data(0).unwrap().selected);
+        let widget_rows = ui.get_custom_widget_rows();
+        assert_eq!(widget_rows.row_count(), 1);
+        assert!(widget_rows.row_data(0).unwrap().selected);
+        assert!(ui.get_custom_shapes().row_count() > 0);
+        assert!(ui.get_custom_texts().row_count() > 0);
+
+        // Deleting the only widget clears the editor fields.
+        state.handle_action("delete-widget", 0, "");
+        state.refresh(&ui);
+        assert!(!ui.get_custom_has_widget());
+        assert_eq!(ui.get_custom_widget_kind().as_str(), "");
+        assert_eq!(ui.get_custom_widget_x().as_str(), "0");
+        assert_eq!(ui.get_custom_widget_w().as_str(), "4");
+
+        // No pages at all.
+        let empty = CustomState::in_memory(CustomPages::new());
+        empty.refresh(&ui);
+        assert!(!ui.get_custom_has_pages());
+        assert_eq!(ui.get_custom_page_name().as_str(), "Custom pages");
+        assert_eq!(ui.get_custom_page_counter().as_str(), "0 / 0");
+        assert_eq!(ui.get_custom_page_rows().row_count(), 0);
+        assert_eq!(ui.get_custom_widget_rows().row_count(), 0);
+        assert_eq!(ui.get_custom_shapes().row_count(), 0);
+        assert_eq!(ui.get_custom_texts().row_count(), 0);
+    }
 }

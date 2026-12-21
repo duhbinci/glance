@@ -474,4 +474,96 @@ mod tests {
             }
         );
     }
+
+    #[test]
+    fn every_page_and_remaining_option_parses() {
+        for (name, page) in [
+            ("home", Page::Home),
+            ("world", Page::World),
+            ("focus", Page::Focus),
+            ("claude", Page::Claude),
+            ("sessions", Page::Sessions),
+            ("ship", Page::Ship),
+            ("music", Page::Music),
+            ("system", Page::System),
+            ("shortcuts", Page::Shortcuts),
+            ("settings", Page::Settings),
+            ("calendar", Page::Calendar),
+            ("custom", Page::Custom),
+        ] {
+            assert_eq!(parse(&["--page", name]).unwrap().page, page, "{name}");
+        }
+        let options = parse(&[
+            "--twelve-hour",
+            "--nepali",
+            "--empty",
+            "--calendar-accounts",
+            "--size",
+            "720x1600",
+            "--data-dir",
+            "data",
+            "--places",
+            "places.json",
+        ])
+        .unwrap();
+        assert!(options.twelve_hour);
+        assert!(options.nepali_digits);
+        assert!(options.empty);
+        assert!(options.calendar_accounts);
+        assert_eq!(options.size, Some((720, 1600)));
+        assert_eq!(options.data_dir, Some(PathBuf::from("data")));
+        assert_eq!(options.places, Some(PathBuf::from("places.json")));
+        assert_eq!(
+            parse(&["--size", "0x720"]).unwrap_err(),
+            CliError::InvalidSize {
+                value: "0x720".to_owned()
+            }
+        );
+        assert_eq!(
+            parse(&["--size", "720"]).unwrap_err(),
+            CliError::InvalidSize {
+                value: "720".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn error_messages_are_readable() {
+        assert_eq!(
+            parse(&["--page"]).unwrap_err().to_string(),
+            "--page needs a value"
+        );
+        assert_eq!(
+            parse(&["--wat"]).unwrap_err().to_string(),
+            "unknown option: --wat"
+        );
+        assert_eq!(
+            parse(&["--page", "notes"]).unwrap_err().to_string(),
+            "invalid --page value (expected home, world, focus, claude, sessions, ship, music, system, shortcuts, settings or custom): notes"
+        );
+        assert_eq!(
+            parse(&["--at", "soon"]).unwrap_err().to_string(),
+            "invalid --at time (expected RFC 3339): soon"
+        );
+        assert_eq!(
+            parse(&["--offset", "5"]).unwrap_err().to_string(),
+            "invalid --offset value (expected a 15-minute step between -1440 and 1440): 5"
+        );
+        assert_eq!(
+            parse(&["--insets", "a"]).unwrap_err().to_string(),
+            "invalid --insets value (expected <left>,<right> in logical pixels): a"
+        );
+        assert_eq!(
+            parse(&["--size", "x"]).unwrap_err().to_string(),
+            "invalid --size value (expected <width>x<height> in logical pixels, 100 to 4000): x"
+        );
+        assert_eq!(
+            parse(&["--cities", "0"]).unwrap_err().to_string(),
+            "invalid --cities value (expected a whole number from 1 to 12): 0"
+        );
+        assert_eq!(
+            parse(&["extra"]).unwrap_err().to_string(),
+            "unexpected argument: extra"
+        );
+    }
 }

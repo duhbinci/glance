@@ -12,8 +12,8 @@ use crate::calendar_source::{self, DeviceSnapshot, PermissionState};
 use crate::sample;
 use crate::ui::AgendaRow;
 
-const DEVICE_REFRESH_SECONDS: i64 = 60;
 const PERMISSION_WAIT_SECONDS: i64 = 30;
+const PERMISSION_RECHECK_SECONDS: i64 = 5;
 
 fn to_color(rgb: u32) -> Color {
     Color::from_rgb_u8(
@@ -94,7 +94,7 @@ impl CalendarRuntime {
     }
 
     /// Periodic check from the live ticker. Returns true when the page should be redrawn.
-    pub fn poll(&self, now: Timestamp, active: bool) -> bool {
+    pub fn poll(&self, now: Timestamp, active: bool, refresh_seconds: i64) -> bool {
         let now_sec = now.as_second();
         let cache_version = calendar_cache::version();
         let mut changed = false;
@@ -126,9 +126,9 @@ impl CalendarRuntime {
             changed = true;
         }
         if active && !sample {
-            let due = now_sec.saturating_sub(inner.last_device_sync_sec) >= DEVICE_REFRESH_SECONDS;
-            let permission_changed =
-                permission_needed && now_sec.saturating_sub(inner.last_device_sync_sec) >= 5;
+            let due = now_sec.saturating_sub(inner.last_device_sync_sec) >= refresh_seconds;
+            let permission_changed = permission_needed
+                && now_sec.saturating_sub(inner.last_device_sync_sec) >= PERMISSION_RECHECK_SECONDS;
             if due || permission_changed {
                 let previous = inner.snapshot.permission;
                 inner.snapshot = calendar_source::read_device_snapshot(now, false);
@@ -239,6 +239,7 @@ impl CalendarRuntime {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+    use slint::Model;
 
     #[test]
     fn hero_time_splits_meridiem() {
@@ -262,5 +263,29 @@ mod tests {
         assert!(hero.live);
         assert_eq!(hero.title, "Design review");
         assert!(model.agenda.len() >= 2);
+    }
+
+    #[test]
+    fn runtime_polls_refreshes_and_applies_the_sample_calendar() {
+        let ui = crate::test_platform::test_ui();
+        let now: Timestamp = "2026-12-16T12:09:00Z".parse().unwrap();
+        let runtime = CalendarRuntime::new(now);
+
+        runtime.request_permission(now);
+        assert!(
+            runtime.poll(now, false, 60),
+            "the sample snapshot ends the permission wait"
+        );
+
+        runtime.refresh_device(now);
+        let later = Timestamp::from_second(now.as_second() + 61).unwrap();
+        let _ = runtime.poll(later, true, 60);
+
+        runtime.apply_to_ui(&ui, now);
+        assert!(!ui.get_calendar_permission_needed());
+        assert_eq!(ui.get_calendar_hero_kind().as_str(), "now");
+        assert_eq!(ui.get_calendar_hero_title().as_str(), "Design review");
+        assert!(ui.get_calendar_agenda().row_count() >= 2);
+        assert_eq!(ui.get_home_next_title().as_str(), "Design review");
     }
 }

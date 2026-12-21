@@ -125,4 +125,47 @@ mod tests {
         assert_eq!(status_text(PermissionStatus::Unknown), "Not asked");
         assert_eq!(status_text(PermissionStatus::NotRequired), "Not needed");
     }
+
+    #[test]
+    fn attach_refreshes_and_requests_on_desktop_without_dialogs() {
+        let ui = crate::test_platform::test_ui();
+        attach(&ui);
+        assert_eq!(
+            ui.get_permissions_message().as_str(),
+            "Permission dialogs are available in the Android app."
+        );
+        assert!(!ui.get_permissions_busy());
+        assert_eq!(
+            ui.get_permissions_location_status().as_str(),
+            permissions::snapshot().location.label()
+        );
+
+        ui.invoke_permissions_request_calendar();
+        assert!(ui.get_permissions_busy());
+        assert_eq!(
+            ui.get_permissions_message().as_str(),
+            "Requesting Calendar…"
+        );
+
+        ui.invoke_permissions_request_camera();
+        assert_eq!(ui.get_permissions_message().as_str(), "Requesting Camera…");
+
+        ui.invoke_permissions_request_notifications();
+        assert_eq!(
+            ui.get_permissions_message().as_str(),
+            "Requesting Notifications…"
+        );
+
+        ui.invoke_permissions_request_location();
+        assert_eq!(
+            ui.get_permissions_message().as_str(),
+            "Requesting location…"
+        );
+
+        ui.invoke_permissions_open_settings();
+        assert_eq!(
+            ui.get_permissions_message().as_str(),
+            "Android settings are only available in the app."
+        );
+    }
 }

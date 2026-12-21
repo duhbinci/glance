@@ -92,4 +92,13 @@ mod tests {
             Duration::from_millis(500)
         );
     }
+
+    #[test]
+    fn minute_timer_starts_and_stops() {
+        let _ui = crate::test_platform::test_ui();
+        let timer = MinuteTimer::start(|| {});
+        assert!(format!("{timer:?}").contains("running: true"));
+        timer.stop();
+        assert!(format!("{timer:?}").contains("running: false"));
+    }
 }

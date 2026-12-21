@@ -9,9 +9,9 @@ use std::time::Duration;
 
 use glance_calendar::{
     AccountRow, AppSettings, CalendarError, CalendarRow, CredentialVault, MicrosoftSignInStart,
-    SecretString, SettingsView, SyncReport, TimeRange, add_caldav_account, add_ics_account,
-    add_microsoft_account, begin_microsoft_sign_in, complete_microsoft_sign_in, remove_account,
-    set_calendar_prefs, sync_all,
+    SecretString, SettingsView, SyncReport, TimeRange, add_caldav_account,
+    add_caldav_account_checked, add_ics_account, add_microsoft_account, begin_microsoft_sign_in,
+    remove_account, set_calendar_prefs, sync_all,
 };
 use glance_core::Timestamp;
 use slint::{Color, ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
@@ -77,8 +77,9 @@ fn open_browser(url: &str) -> bool {
     };
     let result = vm.attach_current_thread(|env| -> jni::errors::Result<bool> {
         let string = env.new_string(url)?;
+        let class = crate::android_bridge::activity_class_for(env)?;
         let value = env.call_static_method(
-            jni::jni_str!("dev/duhbinci/glance/GlanceActivity"),
+            class,
             jni::jni_str!("openSignIn"),
             jni::jni_sig!("(Ljava/lang/String;)Z"),
             &[jni::JValue::Object(&string)],
@@ -196,6 +197,29 @@ impl CredentialVault for CalendarVault {
     }
 }
 
+struct PendingCaldav {
+    label: String,
+    server: String,
+    username: String,
+    password: String,
+    receiver: std::sync::mpsc::Receiver<Result<Vec<glance_calendar::CalendarInfo>, String>>,
+}
+
+/// Outcome of a Microsoft token exchange run on a worker thread, delivered to the UI thread.
+enum TokenExchange {
+    /// The blocking HTTPS client could not be built.
+    Unavailable(glance_calendar::HttpError),
+    /// The exchange or token encoding failed.
+    Failed(CalendarError),
+    /// Serialized OAuth tokens ready to store in the vault.
+    Tokens(String),
+}
+
+struct PendingSignIn {
+    start: MicrosoftSignInStart,
+    receiver: std::sync::mpsc::Receiver<TokenExchange>,
+}
+
 struct AccountState {
     path: PathBuf,
     settings: AppSettings,
@@ -204,6 +228,10 @@ struct AccountState {
     message: String,
     pending: Option<MicrosoftSignInStart>,
     pending_until: Option<i64>,
+    pending_sign_in: Option<PendingSignIn>,
+    pending_caldav: Option<PendingCaldav>,
+    pending_sync:
+        Option<std::sync::mpsc::Receiver<(AppSettings, Result<SyncReport, CalendarError>)>>,
     sign_in_url: String,
     read_only: bool,
     busy: bool,
@@ -217,7 +245,9 @@ impl AccountState {
             return;
         }
         if let Err(error) = self.settings.save(&self.path) {
-            self.message = error.to_string();
+            let message = error.to_string();
+            crate::logs::record("calendar", &message);
+            self.message = message;
         }
     }
 
@@ -460,69 +490,224 @@ fn sync_message(report: &SyncReport) -> String {
     }
 }
 
+/// Applies a finished sync result to the account screen and the shared calendar cache.
+fn finish_sync(
+    ui: &GlanceApp,
+    guard: &mut AccountState,
+    result: Result<SyncReport, CalendarError>,
+) {
+    match result {
+        Ok(report) => {
+            guard.message = sync_message(&report);
+            guard.events = report.events.clone();
+            guard.persist();
+            crate::calendar_cache::set_events(&guard.events, &guard.settings);
+            crate::calendar_cache::request_refresh();
+        }
+        Err(error) => {
+            let message = message_for_error(&error);
+            crate::logs::record("calendar", &message);
+            guard.message = message;
+        }
+    }
+    apply_to_ui(ui, guard);
+}
+
+fn microsoft_exchange_config(
+    settings: &AppSettings,
+    account: &glance_calendar::AccountSettings,
+) -> Result<glance_calendar::MicrosoftConfig, CalendarError> {
+    match &account.config {
+        glance_calendar::ProviderConfig::Microsoft {
+            tenant,
+            redirect_uri,
+            ..
+        } => glance_calendar::MicrosoftConfig::new(
+            settings.microsoft_client_id(),
+            if tenant.trim().is_empty() {
+                glance_calendar::DEFAULT_MICROSOFT_TENANT.to_owned()
+            } else {
+                tenant.clone()
+            },
+            if redirect_uri.trim().is_empty() {
+                glance_calendar::DEFAULT_MICROSOFT_REDIRECT_URI.to_owned()
+            } else {
+                redirect_uri.clone()
+            },
+        ),
+        _ => Err(CalendarError::Storage(
+            "account is not a Microsoft account".to_owned(),
+        )),
+    }
+}
+
+/// Network half of [`glance_calendar::complete_microsoft_sign_in`], run on a worker thread with
+/// plain-data snapshots so the UI thread never blocks or shares the vault.
+fn exchange_microsoft_tokens(
+    client: &glance_calendar::BlockingHttpClient,
+    settings: &AppSettings,
+    pending: &MicrosoftSignInStart,
+    redirect_url: &str,
+    now: Timestamp,
+) -> Result<String, CalendarError> {
+    let account = settings
+        .account(&pending.account_id)
+        .cloned()
+        .ok_or_else(|| CalendarError::Storage("account was not found".to_owned()))?;
+    let config = microsoft_exchange_config(settings, &account)?;
+    let code = glance_calendar::parse_redirect(redirect_url, pending.pkce.state())?;
+    let tokens =
+        glance_calendar::exchange_code(client, &config, &pending.pkce, code.code.as_str(), now)?;
+    tokens.to_vault_json()
+}
+
+/// Applies a finished token exchange to the account screen on the UI thread.
+fn finish_microsoft_redirect(
+    ui: &GlanceApp,
+    guard: &mut AccountState,
+    pending: &MicrosoftSignInStart,
+    outcome: TokenExchange,
+) {
+    match outcome {
+        TokenExchange::Unavailable(error) => {
+            let message = message_for_error(&CalendarError::Http(error));
+            crate::logs::record("calendar", &message);
+            guard.message = message;
+            apply_to_ui(ui, guard);
+            return;
+        }
+        TokenExchange::Failed(error) => {
+            guard.pending = None;
+            guard.pending_until = None;
+            let message = message_for_error(&error);
+            crate::logs::record("calendar", &message);
+            guard.message = message;
+        }
+        TokenExchange::Tokens(serialized) => {
+            let stored = guard
+                .vault
+                .store(&pending.account_id, &SecretString::new(serialized));
+            match stored {
+                Ok(()) => {
+                    if let Some(account) = guard.settings.account_mut(&pending.account_id) {
+                        account.status = glance_calendar::AccountStatus::Ready { last_sync: None };
+                    }
+                    guard.pending = None;
+                    guard.pending_until = None;
+                    guard.sign_in_url.clear();
+                    guard.message = "Microsoft account signed in".to_owned();
+                    guard.selected_account = pending.account_id.clone();
+                    guard.persist();
+                }
+                Err(error) => {
+                    guard.pending = None;
+                    guard.pending_until = None;
+                    let message = message_for_error(&error);
+                    crate::logs::record("calendar", &message);
+                    guard.message = message;
+                }
+            }
+        }
+    }
+    guard.select_default();
+    apply_to_ui(ui, guard);
+}
+
 fn complete_microsoft_redirect(
     ui: &GlanceApp,
     state: &Rc<RefCell<AccountState>>,
+    timer: &Rc<Timer>,
     redirect_url: &str,
 ) {
-    let pending = {
-        let guard = state.borrow();
-        guard.pending.clone()
+    let (pending, settings, in_flight) = {
+        let Ok(guard) = state.try_borrow() else {
+            return;
+        };
+        (
+            guard.pending.clone(),
+            guard.settings.clone(),
+            guard.pending_sign_in.is_some(),
+        )
     };
     let Some(pending) = pending else {
         if let Ok(mut guard) = state.try_borrow_mut() {
+            crate::logs::record("calendar", "No Microsoft sign-in is waiting");
             guard.message = "No Microsoft sign-in is waiting".to_owned();
             apply_to_ui(ui, &guard);
         }
         return;
     };
-    let client = match glance_calendar::BlockingHttpClient::new() {
-        Ok(client) => client,
-        Err(error) => {
-            if let Ok(mut guard) = state.try_borrow_mut() {
-                guard.message = message_for_error(&CalendarError::Http(error));
-                apply_to_ui(ui, &guard);
+    if in_flight {
+        return;
+    }
+    let redirect_url = redirect_url.to_owned();
+    let now = Timestamp::now();
+    let worker_pending = pending.clone();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let outcome = match glance_calendar::BlockingHttpClient::new() {
+            Ok(client) => match exchange_microsoft_tokens(
+                &client,
+                &settings,
+                &worker_pending,
+                &redirect_url,
+                now,
+            ) {
+                Ok(tokens) => TokenExchange::Tokens(tokens),
+                Err(error) => TokenExchange::Failed(error),
+            },
+            Err(error) => TokenExchange::Unavailable(error),
+        };
+        let _ = sender.send(outcome);
+    });
+    if let Ok(mut guard) = state.try_borrow_mut() {
+        guard.pending_sign_in = Some(PendingSignIn {
+            start: pending,
+            receiver,
+        });
+    }
+    let timer_weak = Rc::downgrade(timer);
+    let state = state.clone();
+    let weak = ui.as_weak();
+    timer.start(TimerMode::Repeated, Duration::from_millis(150), move || {
+        let Some(ui) = weak.upgrade() else {
+            if let Some(timer) = timer_weak.upgrade() {
+                timer.stop();
             }
             return;
+        };
+        let Ok(mut guard) = state.try_borrow_mut() else {
+            return;
+        };
+        let Some(pending) = guard.pending_sign_in.as_ref() else {
+            if let Some(timer) = timer_weak.upgrade() {
+                timer.stop();
+            }
+            return;
+        };
+        let outcome = match pending.receiver.try_recv() {
+            Ok(outcome) => outcome,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => TokenExchange::Failed(
+                CalendarError::SignInFailed("token exchange stopped".to_owned()),
+            ),
+        };
+        let Some(pending) = guard.pending_sign_in.take() else {
+            return;
+        };
+        finish_microsoft_redirect(&ui, &mut guard, &pending.start, outcome);
+        if let Some(timer) = timer_weak.upgrade() {
+            timer.stop();
         }
-    };
-    let now = Timestamp::now();
-    let result = {
-        let mut guard = match state.try_borrow_mut() {
-            Ok(guard) => guard,
-            Err(_) => return,
-        };
-        let result = {
-            let AccountState {
-                settings, vault, ..
-            } = &mut *guard;
-            complete_microsoft_sign_in(settings, vault, &client, &pending, redirect_url, now)
-        };
-        let succeeded = match result {
-            Ok(()) => {
-                guard.pending = None;
-                guard.pending_until = None;
-                guard.sign_in_url.clear();
-                guard.message = "Microsoft account signed in".to_owned();
-                guard.selected_account = pending.account_id.clone();
-                guard.persist();
-                true
-            }
-            Err(error) => {
-                guard.pending = None;
-                guard.pending_until = None;
-                guard.message = message_for_error(&error);
-                false
-            }
-        };
-        guard.select_default();
-        apply_to_ui(ui, &guard);
-        succeeded
-    };
-    let _ = result;
+    });
 }
 
-fn start_poll(ui: &GlanceApp, state: Rc<RefCell<AccountState>>, timer: Rc<Timer>) {
+fn start_poll(
+    ui: &GlanceApp,
+    state: Rc<RefCell<AccountState>>,
+    timer: Rc<Timer>,
+    sign_in_timer: Rc<Timer>,
+) {
     let weak = ui.as_weak();
     let timer_handle = timer.clone();
     timer.start(TimerMode::Repeated, Duration::from_millis(500), move || {
@@ -548,6 +733,7 @@ fn start_poll(ui: &GlanceApp, state: Rc<RefCell<AccountState>>, timer: Rc<Timer>
                 guard.pending = None;
                 guard.pending_until = None;
                 guard.sign_in_url.clear();
+                crate::logs::record("calendar", "Sign-in timed out; start again");
                 guard.message = "Sign-in timed out; start again".to_owned();
                 apply_to_ui(&ui, &guard);
             }
@@ -555,16 +741,356 @@ fn start_poll(ui: &GlanceApp, state: Rc<RefCell<AccountState>>, timer: Rc<Timer>
             return;
         }
         if let Some(redirect) = take_oauth_redirect() {
-            complete_microsoft_redirect(&ui, &state, &redirect);
+            complete_microsoft_redirect(&ui, &state, &sign_in_timer, &redirect);
             timer_handle.stop();
         }
     });
 }
 
-/// Keeps the account screen state and redirect poll timer alive while the UI runs.
+/// Checks a CalDAV login off the UI thread, then adds the account on the UI thread.
+fn start_caldav_add(
+    ui: &GlanceApp,
+    state: &Rc<RefCell<AccountState>>,
+    timer: &Rc<Timer>,
+    label: String,
+    server: String,
+    username: String,
+    password: String,
+) {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let thread_server = server.clone();
+    let thread_username = username.clone();
+    let thread_password = password.clone();
+    std::thread::spawn(move || {
+        let outcome = glance_calendar::BlockingHttpClient::new()
+            .map_err(CalendarError::Http)
+            .and_then(|client| {
+                glance_calendar::check_caldav_account(
+                    &client,
+                    &thread_server,
+                    &thread_username,
+                    &thread_password,
+                )
+            })
+            .map_err(|error| message_for_error(&error));
+        let _ = sender.send(outcome);
+    });
+    if let Ok(mut guard) = state.try_borrow_mut() {
+        guard.pending_caldav = Some(PendingCaldav {
+            label,
+            server,
+            username,
+            password,
+            receiver,
+        });
+    }
+    let timer_weak = Rc::downgrade(timer);
+    let state = state.clone();
+    let weak = ui.as_weak();
+    timer.start(TimerMode::Repeated, Duration::from_millis(150), move || {
+        let Some(ui) = weak.upgrade() else {
+            if let Some(timer) = timer_weak.upgrade() {
+                timer.stop();
+            }
+            return;
+        };
+        let Ok(mut guard) = state.try_borrow_mut() else {
+            return;
+        };
+        let Some(pending) = guard.pending_caldav.as_ref() else {
+            if let Some(timer) = timer_weak.upgrade() {
+                timer.stop();
+            }
+            return;
+        };
+        let outcome = match pending.receiver.try_recv() {
+            Ok(outcome) => outcome,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                Err("Calendar server unreachable".to_owned())
+            }
+        };
+        let Some(pending) = guard.pending_caldav.take() else {
+            return;
+        };
+        guard.busy = false;
+        match outcome {
+            Ok(calendars) => {
+                let result = {
+                    let AccountState {
+                        settings, vault, ..
+                    } = &mut *guard;
+                    glance_calendar::add_caldav_account_checked(
+                        settings,
+                        vault,
+                        &pending.label,
+                        &pending.server,
+                        &pending.username,
+                        &pending.password,
+                        &calendars,
+                    )
+                };
+                match result {
+                    Ok(id) => {
+                        guard.selected_account = id;
+                        guard.message = "CalDAV account added".to_owned();
+                        guard.select_default();
+                        guard.persist();
+                    }
+                    Err(error) => {
+                        let message = message_for_error(&error);
+                        crate::logs::record("calendar", &message);
+                        guard.message = message;
+                    }
+                }
+            }
+            Err(message) => {
+                crate::logs::record("calendar", &message);
+                guard.message = message;
+            }
+        }
+        apply_to_ui(&ui, &guard);
+        if let Some(timer) = timer_weak.upgrade() {
+            timer.stop();
+        }
+    });
+}
+
+/// Keeps the account screen state and redirect poll timer alive while the UI runs. Clones share
+/// the same state.
+#[derive(Clone)]
 pub struct AccountRuntime {
     _state: Rc<RefCell<AccountState>>,
     _timer: Rc<Timer>,
+    _sign_in_timer: Rc<Timer>,
+    _caldav_timer: Rc<Timer>,
+    _sync_timer: Rc<Timer>,
+}
+
+/// A calendar account the helper provisions to the phone. The secret itself (the ICS URL or the
+/// CalDAV password) is passed separately and never stored in this value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProvisionedAccount<'a> {
+    /// An ICS feed link; the URL is the secret.
+    Ics,
+    /// A CalDAV login.
+    CalDav {
+        /// Server URL.
+        server: &'a str,
+        /// User name.
+        username: &'a str,
+    },
+}
+
+/// Ids of the accounts a provisioned item would replace: the same CalDAV server and user, the
+/// same ICS link, or (when the helper sent a name) the same label as that name.
+fn provision_matches(
+    settings: &AppSettings,
+    vault: &dyn CredentialVault,
+    item: ProvisionedAccount<'_>,
+    ics_url: Option<&str>,
+    name: Option<&str>,
+) -> Vec<String> {
+    let ics_url = ics_url.and_then(|url| {
+        glance_calendar::IcsLinkProvider::new(url)
+            .ok()
+            .map(|provider| provider.url().to_owned())
+    });
+    settings
+        .accounts
+        .iter()
+        .filter(|account| {
+            let same_label = name.is_some_and(|name| account.label == name.trim());
+            match (&account.config, item) {
+                (glance_calendar::ProviderConfig::Ics { .. }, ProvisionedAccount::Ics) => {
+                    same_label
+                        || ics_url.as_deref().is_some_and(|url| {
+                            vault
+                                .load(&account.id)
+                                .ok()
+                                .flatten()
+                                .is_some_and(|stored| stored.as_str() == url)
+                        })
+                }
+                (
+                    glance_calendar::ProviderConfig::CalDav {
+                        server_url,
+                        username: existing_user,
+                    },
+                    ProvisionedAccount::CalDav { server, username },
+                ) => {
+                    same_label
+                        || (server_url.trim_end_matches('/') == server.trim().trim_end_matches('/')
+                            && existing_user == username)
+                }
+                _ => false,
+            }
+        })
+        .map(|account| account.id.clone())
+        .collect()
+}
+
+/// Maps a CalDAV login error to a fixed text for the provisioning screen.
+pub(crate) fn provision_caldav_error(error: &CalendarError) -> &'static str {
+    match error {
+        CalendarError::Storage(_) | CalendarError::TooLarge => {
+            "could not save the calendar account"
+        }
+        _ => "calendar server rejected the login or is unreachable",
+    }
+}
+
+fn provision_label<'a>(item: ProvisionedAccount<'_>, name: Option<&'a str>) -> &'a str {
+    name.unwrap_or(match item {
+        ProvisionedAccount::Ics => "Calendar link",
+        ProvisionedAccount::CalDav { .. } => "CalDAV",
+    })
+}
+
+fn finish_provision_account(
+    settings: &mut AppSettings,
+    vault: &mut dyn CredentialVault,
+    old: Vec<String>,
+    replace: bool,
+    added: Result<(), &'static str>,
+) -> Result<(), &'static str> {
+    added?;
+    if replace {
+        for id in old {
+            remove_account(settings, vault, &id);
+        }
+    }
+    Ok(())
+}
+
+/// Adds the account, then removes the ones it replaces. Error texts are fixed strings: calendar
+/// errors can quote the URL, which is a secret.
+fn provision_account(
+    settings: &mut AppSettings,
+    vault: &mut dyn CredentialVault,
+    transport: Option<&dyn glance_calendar::HttpTransport>,
+    item: ProvisionedAccount<'_>,
+    name: Option<&str>,
+    secret: &str,
+    replace: bool,
+) -> Result<(), &'static str> {
+    let ics_url = matches!(item, ProvisionedAccount::Ics).then_some(secret);
+    let old = provision_matches(settings, &*vault, item, ics_url, name);
+    let label = provision_label(item, name);
+    let added = match item {
+        ProvisionedAccount::Ics => add_ics_account(settings, vault, label, secret)
+            .map(|_| ())
+            .map_err(|_| "invalid calendar link"),
+        ProvisionedAccount::CalDav { server, username } => {
+            let transport = transport.ok_or("calendar server unavailable")?;
+            add_caldav_account(settings, vault, transport, label, server, username, secret)
+                .map(|_| ())
+                .map_err(|error| provision_caldav_error(&error))
+        }
+    };
+    finish_provision_account(settings, vault, old, replace, added)
+}
+
+/// Same as [`provision_account`] for CalDAV accounts whose login was checked on a background
+/// thread, so saving never blocks the UI.
+fn provision_account_checked(
+    settings: &mut AppSettings,
+    vault: &mut dyn CredentialVault,
+    item: ProvisionedAccount<'_>,
+    name: Option<&str>,
+    secret: &str,
+    replace: bool,
+    calendars: &[glance_calendar::CalendarInfo],
+) -> Result<(), &'static str> {
+    let ics_url = matches!(item, ProvisionedAccount::Ics).then_some(secret);
+    let old = provision_matches(settings, &*vault, item, ics_url, name);
+    let label = provision_label(item, name);
+    let added = match item {
+        ProvisionedAccount::Ics => add_ics_account(settings, vault, label, secret)
+            .map(|_| ())
+            .map_err(|_| "invalid calendar link"),
+        ProvisionedAccount::CalDav { server, username } => {
+            add_caldav_account_checked(settings, vault, label, server, username, secret, calendars)
+                .map(|_| ())
+                .map_err(|error| provision_caldav_error(&error))
+        }
+    };
+    finish_provision_account(settings, vault, old, replace, added)
+}
+
+impl AccountRuntime {
+    /// True when a calendar account for this provisioned item already exists.
+    pub fn provision_exists(
+        &self,
+        item: ProvisionedAccount<'_>,
+        ics_url: Option<&str>,
+        name: Option<&str>,
+    ) -> bool {
+        self._state.try_borrow().is_ok_and(|guard| {
+            !provision_matches(&guard.settings, &guard.vault, item, ics_url, name).is_empty()
+        })
+    }
+
+    /// Adds a provisioned ICS or CalDAV account through the same functions as the Calendar
+    /// Accounts screen, saves it and refreshes that screen. The error is a fixed text.
+    ///
+    /// CalDAV logins are verified off the UI thread, so they only save through
+    /// [`Self::add_provisioned_checked`]; calling this for one returns the server-unavailable
+    /// error without touching the network.
+    pub fn add_provisioned(
+        &self,
+        ui: &GlanceApp,
+        item: ProvisionedAccount<'_>,
+        name: Option<&str>,
+        secret: &str,
+        replace: bool,
+    ) -> Result<(), &'static str> {
+        let mut guard = self
+            ._state
+            .try_borrow_mut()
+            .map_err(|_| "calendar accounts are busy")?;
+        let AccountState {
+            settings, vault, ..
+        } = &mut *guard;
+        let result = provision_account(settings, vault, None, item, name, secret, replace);
+        if result.is_ok() {
+            guard.message = "Account added from your PC".to_owned();
+            guard.select_default();
+            guard.persist();
+            crate::calendar_cache::request_refresh();
+        }
+        apply_to_ui(ui, &guard);
+        result
+    }
+
+    /// Adds a provisioned CalDAV account using calendars already fetched off the UI thread.
+    pub fn add_provisioned_checked(
+        &self,
+        ui: &GlanceApp,
+        item: ProvisionedAccount<'_>,
+        name: Option<&str>,
+        secret: &str,
+        replace: bool,
+        calendars: &[glance_calendar::CalendarInfo],
+    ) -> Result<(), &'static str> {
+        let mut guard = self
+            ._state
+            .try_borrow_mut()
+            .map_err(|_| "calendar accounts are busy")?;
+        let AccountState {
+            settings, vault, ..
+        } = &mut *guard;
+        let result =
+            provision_account_checked(settings, vault, item, name, secret, replace, calendars);
+        if result.is_ok() {
+            guard.message = "Account added from your PC".to_owned();
+            guard.select_default();
+            guard.persist();
+            crate::calendar_cache::request_refresh();
+        }
+        apply_to_ui(ui, &guard);
+        result
+    }
 }
 
 /// Wires calendar account callbacks and loads persisted accounts without touching the network.
@@ -575,14 +1101,39 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
         .or_else(crate::storage::app_data_dir)
         .unwrap_or_else(|| std::env::temp_dir().join("glance-calendar-data"));
     let path = data_dir.join(ACCOUNT_FILE);
-    let settings = match AppSettings::load(&path) {
+    let mut settings = match AppSettings::load(&path) {
         Ok(settings) => settings,
         Err(error) => {
+            crate::logs::record(
+                "calendar",
+                format!("Using empty calendar accounts: {error}"),
+            );
             eprintln!("Glance: using empty calendar accounts: {error}");
             AppSettings::default()
         }
     };
-    let vault = CalendarVault::open(&data_dir.join(VAULT_DIR));
+    let mut vault = CalendarVault::open(&data_dir.join(VAULT_DIR));
+    if options.at.is_none() {
+        match glance_calendar::migrate_ics_urls(&mut settings, &mut vault) {
+            Ok(0) => {}
+            Ok(_) => {
+                if let Err(error) = settings.save(&path) {
+                    crate::logs::record(
+                        "calendar",
+                        format!("Could not save migrated calendar accounts: {error}"),
+                    );
+                    eprintln!("Glance: could not save migrated calendar accounts: {error}");
+                }
+            }
+            Err(error) => {
+                crate::logs::record(
+                    "calendar",
+                    format!("Could not move ICS links into the vault: {error}"),
+                );
+                eprintln!("Glance: could not move ICS links into the vault: {error}");
+            }
+        }
+    }
     crate::calendar_cache::init(&data_dir);
     crate::calendar_cache::update_settings(&settings);
     let state = Rc::new(RefCell::new(AccountState {
@@ -593,6 +1144,9 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
         message: String::new(),
         pending: None,
         pending_until: None,
+        pending_sign_in: None,
+        pending_caldav: None,
+        pending_sync: None,
         sign_in_url: String::new(),
         read_only: options.at.is_some(),
         busy: false,
@@ -609,6 +1163,9 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
         apply_to_ui(ui, &guard);
     }
     let timer = Rc::new(Timer::default());
+    let sign_in_timer = Rc::new(Timer::default());
+    let caldav_timer = Rc::new(Timer::default());
+    let sync_timer = Rc::new(Timer::default());
     let weak = ui.as_weak();
     ui.on_close_requested(move || {
         if let Some(ui) = weak.upgrade() {
@@ -665,6 +1222,7 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
     {
         let state = state.clone();
         let timer = timer.clone();
+        let sign_in_timer = sign_in_timer.clone();
         let weak = ui.as_weak();
         ui.on_add_microsoft(move |label, tenant| {
             let Some(ui) = weak.upgrade() else {
@@ -710,10 +1268,12 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
                     if let Ok(guard) = state.try_borrow() {
                         apply_to_ui(&ui, &guard);
                     }
-                    start_poll(&ui, state.clone(), timer.clone());
+                    start_poll(&ui, state.clone(), timer.clone(), sign_in_timer.clone());
                 }
                 Err(error) => {
-                    guard.message = message_for_error(&error);
+                    let message = message_for_error(&error);
+                    crate::logs::record("calendar", &message);
+                    guard.message = message;
                     apply_to_ui(&ui, &guard);
                 }
             }
@@ -723,6 +1283,7 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
     {
         let state = state.clone();
         let timer = timer.clone();
+        let sign_in_timer = sign_in_timer.clone();
         let weak = ui.as_weak();
         ui.on_begin_sign_in(move |account_id| {
             let Some(ui) = weak.upgrade() else {
@@ -740,9 +1301,11 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
                     return;
                 }
                 Some(account) if account.provider != glance_calendar::ProviderKind::Microsoft => {
-                    guard.message =
+                    let message =
                         "Only Microsoft accounts sign in here; remove and re-add this account"
                             .to_owned();
+                    crate::logs::record("calendar", &message);
+                    guard.message = message;
                     apply_to_ui(&ui, &guard);
                     return;
                 }
@@ -767,7 +1330,7 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
                 if let Ok(guard) = state.try_borrow() {
                     apply_to_ui(&ui, &guard);
                 }
-                start_poll(&ui, state.clone(), timer.clone());
+                start_poll(&ui, state.clone(), timer.clone(), sign_in_timer.clone());
                 return;
             }
             match begin_microsoft_sign_in(&guard.settings, &account_id) {
@@ -787,10 +1350,12 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
                     if let Ok(guard) = state.try_borrow() {
                         apply_to_ui(&ui, &guard);
                     }
-                    start_poll(&ui, state.clone(), timer.clone());
+                    start_poll(&ui, state.clone(), timer.clone(), sign_in_timer.clone());
                 }
                 Err(error) => {
-                    guard.message = message_for_error(&error);
+                    let message = message_for_error(&error);
+                    crate::logs::record("calendar", &message);
+                    guard.message = message;
                     apply_to_ui(&ui, &guard);
                 }
             }
@@ -799,6 +1364,7 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
 
     {
         let state = state.clone();
+        let sign_in_timer = sign_in_timer.clone();
         let weak = ui.as_weak();
         ui.on_complete_sign_in(move |redirect| {
             let Some(ui) = weak.upgrade() else {
@@ -812,12 +1378,13 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
                 }
                 return;
             }
-            complete_microsoft_redirect(&ui, &state, redirect.trim());
+            complete_microsoft_redirect(&ui, &state, &sign_in_timer, redirect.trim());
         });
     }
 
     {
         let state = state.clone();
+        let timer = caldav_timer.clone();
         let weak = ui.as_weak();
         ui.on_add_caldav(move |label, server, username, password| {
             let Some(ui) = weak.upgrade() else {
@@ -827,34 +1394,19 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
             let server = server.to_string();
             let username = username.to_string();
             let password = password.to_string();
-            let mut guard = match state.try_borrow_mut() {
-                Ok(guard) => guard,
-                Err(_) => return,
-            };
-            guard.busy = true;
-            apply_to_ui(&ui, &guard);
-            let result = match glance_calendar::BlockingHttpClient::new() {
-                Ok(client) => {
-                    let AccountState {
-                        settings, vault, ..
-                    } = &mut *guard;
-                    add_caldav_account(
-                        settings, vault, &client, &label, &server, &username, &password,
-                    )
+            {
+                let mut guard = match state.try_borrow_mut() {
+                    Ok(guard) => guard,
+                    Err(_) => return,
+                };
+                if guard.busy || guard.pending_caldav.is_some() {
+                    return;
                 }
-                Err(error) => Err(CalendarError::Http(error)),
-            };
-            guard.busy = false;
-            match result {
-                Ok(id) => {
-                    guard.selected_account = id;
-                    guard.message = "CalDAV account added".to_owned();
-                    guard.select_default();
-                    guard.persist();
-                }
-                Err(error) => guard.message = message_for_error(&error),
+                guard.busy = true;
+                guard.message = "Signing in to CalDAV...".to_owned();
+                apply_to_ui(&ui, &guard);
             }
-            apply_to_ui(&ui, &guard);
+            start_caldav_add(&ui, &state, &timer, label, server, username, password);
         });
     }
 
@@ -871,14 +1423,24 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
                 Ok(guard) => guard,
                 Err(_) => return,
             };
-            match add_ics_account(&mut guard.settings, &label, &url) {
+            let result = {
+                let AccountState {
+                    settings, vault, ..
+                } = &mut *guard;
+                add_ics_account(settings, vault, &label, &url)
+            };
+            match result {
                 Ok(id) => {
                     guard.selected_account = id;
                     guard.message = "ICS link added; tap Sync now to fetch events".to_owned();
                     guard.select_default();
                     guard.persist();
                 }
-                Err(error) => guard.message = message_for_error(&error),
+                Err(error) => {
+                    let message = message_for_error(&error);
+                    crate::logs::record("calendar", &message);
+                    guard.message = message;
+                }
             }
             apply_to_ui(&ui, &guard);
         });
@@ -902,7 +1464,11 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
                     guard.message = "Microsoft app id saved".to_owned();
                     guard.persist();
                 }
-                Err(error) => guard.message = message_for_error(&error),
+                Err(error) => {
+                    let message = message_for_error(&error);
+                    crate::logs::record("calendar", &message);
+                    guard.message = message;
+                }
             }
             apply_to_ui(&ui, &guard);
         });
@@ -965,7 +1531,9 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
                     !pref.hidden,
                     pref.include_on_home,
                 ) {
-                    guard.message = message_for_error(&error);
+                    let message = message_for_error(&error);
+                    crate::logs::record("calendar", &message);
+                    guard.message = message;
                 } else {
                     guard.persist();
                 }
@@ -1004,7 +1572,9 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
                     pref.hidden,
                     !pref.include_on_home,
                 ) {
-                    guard.message = message_for_error(&error);
+                    let message = message_for_error(&error);
+                    crate::logs::record("calendar", &message);
+                    guard.message = message;
                 } else {
                     guard.persist();
                 }
@@ -1044,7 +1614,9 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
                     pref.hidden,
                     pref.include_on_home,
                 ) {
-                    guard.message = message_for_error(&error);
+                    let message = message_for_error(&error);
+                    crate::logs::record("calendar", &message);
+                    guard.message = message;
                 } else {
                     guard.persist();
                 }
@@ -1076,6 +1648,7 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
     {
         let state = state.clone();
         let weak = ui.as_weak();
+        let sync_timer = sync_timer.clone();
         ui.on_sync_now(move || {
             let Some(ui) = weak.upgrade() else {
                 return;
@@ -1084,38 +1657,89 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
                 Ok(guard) => guard,
                 Err(_) => return,
             };
+            if guard.busy {
+                return;
+            }
             let now = Timestamp::now();
             if !guard.read_only && sync_phone_accounts(&mut guard.settings, now) {
                 guard.persist();
             }
             let Some(range) = sync_range(now) else {
+                crate::logs::record("calendar", "Calendar sync range is out of bounds");
                 guard.message = "Calendar sync range is out of bounds".to_owned();
                 apply_to_ui(&ui, &guard);
                 return;
             };
+            // Accounts that reach the network are synced on a worker thread: a slow or wedged
+            // calendar host must never block the UI thread. Device-only lists stay inline.
+            let needs_network = guard.settings.accounts.iter().any(|account| {
+                account.enabled
+                    && !matches!(account.provider, glance_calendar::ProviderKind::Device)
+            });
+            if !needs_network {
+                let result = match glance_calendar::BlockingHttpClient::new() {
+                    Ok(client) => {
+                        let AccountState {
+                            settings, vault, ..
+                        } = &mut *guard;
+                        Ok(sync_all(settings, vault, &client, now, range))
+                    }
+                    Err(error) => Err(CalendarError::Http(error)),
+                };
+                finish_sync(&ui, &mut guard, result);
+                return;
+            }
             guard.busy = true;
             apply_to_ui(&ui, &guard);
-            let result = match glance_calendar::BlockingHttpClient::new() {
-                Ok(client) => {
-                    let AccountState {
-                        settings, vault, ..
-                    } = &mut *guard;
-                    Ok(sync_all(settings, vault, &client, now, range))
-                }
-                Err(error) => Err(CalendarError::Http(error)),
-            };
-            guard.busy = false;
-            match result {
-                Ok(report) => {
-                    guard.message = sync_message(&report);
-                    guard.events = report.events.clone();
-                    guard.persist();
-                    crate::calendar_cache::set_events(&guard.events, &guard.settings);
-                    crate::calendar_cache::request_refresh();
-                }
-                Err(error) => guard.message = message_for_error(&error),
-            }
-            apply_to_ui(&ui, &guard);
+            let settings = guard.settings.clone();
+            let data_dir = guard
+                .path
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_default();
+            let (sender, receiver) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let mut settings = settings;
+                let mut vault = CalendarVault::open(&data_dir.join(VAULT_DIR));
+                let result = match glance_calendar::BlockingHttpClient::new() {
+                    Ok(client) => Ok(sync_all(&mut settings, &mut vault, &client, now, range)),
+                    Err(error) => Err(CalendarError::Http(error)),
+                };
+                let _ = sender.send((settings, result));
+            });
+            guard.pending_sync = Some(receiver);
+            let state = state.clone();
+            let weak = weak.clone();
+            let stop_timer = sync_timer.clone();
+            sync_timer.start(TimerMode::Repeated, Duration::from_millis(150), move || {
+                let Some(ui) = weak.upgrade() else {
+                    stop_timer.stop();
+                    return;
+                };
+                let Ok(mut guard) = state.try_borrow_mut() else {
+                    return;
+                };
+                let outcome = match guard.pending_sync.as_ref().map(|rx| rx.try_recv()) {
+                    None => return,
+                    Some(Ok(outcome)) => outcome,
+                    Some(Err(std::sync::mpsc::TryRecvError::Empty)) => return,
+                    Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
+                        guard.pending_sync = None;
+                        guard.busy = false;
+                        crate::logs::record("calendar", "Calendar sync failed");
+                        guard.message = "Calendar sync failed".to_owned();
+                        apply_to_ui(&ui, &guard);
+                        stop_timer.stop();
+                        return;
+                    }
+                };
+                guard.pending_sync = None;
+                guard.busy = false;
+                let (settings, result) = outcome;
+                guard.settings = settings;
+                finish_sync(&ui, &mut guard, result);
+                stop_timer.stop();
+            });
         });
     }
 
@@ -1128,6 +1752,9 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
     AccountRuntime {
         _state: state,
         _timer: timer,
+        _sign_in_timer: sign_in_timer,
+        _caldav_timer: caldav_timer,
+        _sync_timer: sync_timer,
     }
 }
 
@@ -1140,7 +1767,126 @@ pub fn view_accounts(settings: &AppSettings) -> Vec<AccountRow> {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
-    use glance_calendar::{ICS_CALENDAR_ID, ProviderConfig};
+    use glance_calendar::{ICS_CALENDAR_ID, MemoryVault, ProviderConfig};
+    use slint::Model;
+
+    use crate::test_platform::test_ui;
+
+    #[test]
+    fn provisioned_ics_accounts_add_match_and_replace() {
+        let mut settings = AppSettings::default();
+        let mut vault = MemoryVault::new();
+        let url = "https://cal.example/secret-token/a.ics";
+        let item = ProvisionedAccount::Ics;
+        assert!(provision_matches(&settings, &vault, item, Some(url), None).is_empty());
+        provision_account(&mut settings, &mut vault, None, item, None, url, false).unwrap();
+        assert_eq!(settings.accounts.len(), 1);
+        assert_eq!(settings.accounts[0].label, "Calendar link");
+        let first = settings.accounts[0].id.clone();
+        assert_eq!(vault.load(&first).unwrap().unwrap().as_str(), url);
+        assert_eq!(
+            provision_matches(&settings, &vault, item, Some(url), None),
+            vec![first.clone()]
+        );
+        // A different link with a different name is a new account; with the same name it matches.
+        let other = "https://cal.example/other.ics";
+        assert!(provision_matches(&settings, &vault, item, Some(other), None).is_empty());
+        assert_eq!(
+            provision_matches(&settings, &vault, item, Some(other), Some("Calendar link")),
+            vec![first.clone()]
+        );
+        // Replacing adds the new account first and then removes the old one.
+        provision_account(&mut settings, &mut vault, None, item, None, url, true).unwrap();
+        assert_eq!(settings.accounts.len(), 1);
+        assert_ne!(settings.accounts[0].id, first);
+    }
+
+    #[test]
+    fn provisioned_caldav_checked_uses_prefetched_calendars_and_keeps_password_in_vault() {
+        let mut settings = AppSettings::default();
+        let mut vault = MemoryVault::new();
+        let item = ProvisionedAccount::CalDav {
+            server: "https://dav.example/",
+            username: "me",
+        };
+        let calendars = vec![glance_calendar::CalendarInfo {
+            id: "https://dav.example/work/".to_owned(),
+            name: "Work".to_owned(),
+            color: Some("#1e7a3a".to_owned()),
+        }];
+        provision_account_checked(
+            &mut settings,
+            &mut vault,
+            item,
+            Some("Work"),
+            "app-password",
+            false,
+            &calendars,
+        )
+        .unwrap();
+        assert_eq!(settings.accounts.len(), 1);
+        let id = settings.accounts[0].id.clone();
+        assert_eq!(vault.load(&id).unwrap().unwrap().as_str(), "app-password");
+        assert_eq!(settings.accounts[0].calendars.len(), 1);
+        assert_eq!(settings.accounts[0].calendars[0].name, "Work");
+        assert_eq!(
+            provision_matches(&settings, &vault, item, None, Some("Work")),
+            vec![id.clone()]
+        );
+        // Replacing swaps in a fresh account with the same label.
+        provision_account_checked(
+            &mut settings,
+            &mut vault,
+            item,
+            Some("Work"),
+            "new-password",
+            true,
+            &calendars,
+        )
+        .unwrap();
+        assert_eq!(settings.accounts.len(), 1);
+        let new_id = settings.accounts[0].id.clone();
+        assert_ne!(new_id, id);
+        assert!(vault.load(&id).unwrap().is_none());
+        assert_eq!(
+            vault.load(&new_id).unwrap().unwrap().as_str(),
+            "new-password"
+        );
+    }
+
+    #[test]
+    fn provisioned_account_errors_never_quote_the_secret() {
+        let mut settings = AppSettings::default();
+        let mut vault = MemoryVault::new();
+        let error = provision_account(
+            &mut settings,
+            &mut vault,
+            None,
+            ProvisionedAccount::Ics,
+            None,
+            "ftp://cal.example/SECRET-TOKEN.ics",
+            false,
+        )
+        .unwrap_err();
+        assert!(!error.contains("SECRET-TOKEN"));
+        assert!(settings.accounts.is_empty());
+        let caldav = ProvisionedAccount::CalDav {
+            server: "https://dav.example/",
+            username: "me",
+        };
+        assert_eq!(
+            provision_account(
+                &mut settings,
+                &mut vault,
+                None,
+                caldav,
+                None,
+                "SECRET-PW",
+                false
+            ),
+            Err("calendar server unavailable")
+        );
+    }
 
     #[test]
     fn oauth_redirect_store_is_bounded_and_only_accepts_app_scheme() {
@@ -1228,9 +1974,7 @@ mod tests {
     #[test]
     fn view_rows_keep_provider_status_and_calendar_preferences() {
         let mut settings = AppSettings::default();
-        let mut account =
-            glance_calendar::AccountSettings::ics("Family", "https://example.test/family.ics")
-                .unwrap();
+        let mut account = glance_calendar::AccountSettings::ics("Family").unwrap();
         account
             .set_calendar_prefs(
                 ICS_CALENDAR_ID,
@@ -1258,6 +2002,9 @@ mod tests {
             message: String::new(),
             pending: None,
             pending_until: None,
+            pending_sign_in: None,
+            pending_caldav: None,
+            pending_sync: None,
             sign_in_url: String::new(),
             read_only: true,
             busy: false,
@@ -1267,5 +2014,167 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].name.as_str(), "Family feed");
         assert!(rows[0].include_on_home);
+    }
+
+    fn temp_data_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "glance-account-{tag}-{}-{}",
+            std::process::id(),
+            Timestamp::now().as_second()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp data dir");
+        dir
+    }
+
+    fn saved_prefs(path: &Path, account_id: &str) -> glance_calendar::CalendarPref {
+        AppSettings::load(path)
+            .expect("load settings")
+            .account(account_id)
+            .expect("account")
+            .calendars
+            .iter()
+            .find(|pref| pref.calendar_id == ICS_CALENDAR_ID)
+            .cloned()
+            .expect("calendar preference")
+    }
+
+    #[test]
+    fn attach_callbacks_edit_accounts_and_calendar_preferences() {
+        let dir = temp_data_dir("attach");
+        let path = dir.join(ACCOUNT_FILE);
+        let mut settings = AppSettings::default();
+        let mut account = glance_calendar::AccountSettings::ics("Family").expect("account");
+        account
+            .set_calendar_prefs(
+                ICS_CALENDAR_ID,
+                "Family feed",
+                Some("#1e7a3a".to_owned()),
+                false,
+                true,
+            )
+            .expect("prefs");
+        let account_id = account.id.clone();
+        settings.add_account(account).expect("add account");
+        settings.save(&path).expect("save settings");
+
+        let ui = test_ui();
+        let options = Options {
+            data_dir: Some(dir.clone()),
+            ..Options::default()
+        };
+        let runtime = attach(&ui, &options);
+        assert_eq!(ui.get_accounts().row_count(), 1);
+        assert_eq!(ui.get_calendars().row_count(), 1);
+        assert_eq!(ui.get_selected_account().as_str(), account_id);
+
+        ui.invoke_select_account(account_id.clone().into());
+        assert_eq!(ui.get_selected_account().as_str(), account_id);
+
+        ui.invoke_toggle_hidden(account_id.clone().into(), ICS_CALENDAR_ID.into());
+        assert!(saved_prefs(&path, &account_id).hidden);
+        ui.invoke_toggle_home(account_id.clone().into(), ICS_CALENDAR_ID.into());
+        assert!(!saved_prefs(&path, &account_id).include_on_home);
+        let before = saved_prefs(&path, &account_id).color;
+        ui.invoke_cycle_color(account_id.clone().into(), ICS_CALENDAR_ID.into());
+        let after = saved_prefs(&path, &account_id).color;
+        assert_ne!(before, after);
+
+        // Unknown ids are ignored without changing the saved settings.
+        let saved = std::fs::read(&path).expect("settings file");
+        ui.invoke_toggle_hidden("missing".into(), "missing".into());
+        ui.invoke_toggle_home("missing".into(), "missing".into());
+        ui.invoke_cycle_color("missing".into(), "missing".into());
+        assert_eq!(std::fs::read(&path).expect("settings file"), saved);
+
+        ui.invoke_save_microsoft_client_id("client-123".into());
+        assert_eq!(ui.get_microsoft_client_id().as_str(), "client-123");
+        assert_eq!(ui.get_status_message().as_str(), "Microsoft app id saved");
+        ui.invoke_save_microsoft_client_id("".into());
+        assert_eq!(
+            ui.get_microsoft_client_id().as_str(),
+            AppSettings::default().microsoft_client_id()
+        );
+        assert_ne!(ui.get_microsoft_client_id().as_str(), "client-123");
+
+        ui.invoke_begin_sign_in(account_id.clone().into());
+        assert!(
+            ui.get_status_message()
+                .as_str()
+                .contains("Only Microsoft accounts")
+        );
+        ui.invoke_begin_sign_in("missing".into());
+        assert_eq!(ui.get_status_message().as_str(), "Select an account first");
+        ui.invoke_complete_sign_in("".into());
+        assert!(
+            ui.get_status_message()
+                .as_str()
+                .contains("Paste the redirect URL")
+        );
+
+        ui.invoke_set_add_mode("ics".into());
+        assert_eq!(ui.get_add_mode().as_str(), "ics");
+        ui.invoke_set_add_mode("nonsense".into());
+        assert_eq!(ui.get_add_mode().as_str(), "ics");
+
+        ui.invoke_dismiss_status();
+        assert_eq!(ui.get_status_message().as_str(), "");
+
+        // Adding a Microsoft account starts a pending browser sign-in.
+        ui.invoke_add_microsoft("Work".into(), "".into());
+        assert!(ui.get_sign_in_pending());
+        assert!(!ui.get_sign_in_url().is_empty());
+        assert_eq!(ui.get_accounts().row_count(), 2);
+        let microsoft_id = ui
+            .get_accounts()
+            .row_data(1)
+            .expect("microsoft row")
+            .id
+            .to_string();
+        ui.invoke_remove_account(microsoft_id.into());
+        assert_eq!(ui.get_accounts().row_count(), 1);
+        assert_eq!(ui.get_status_message().as_str(), "Account removed");
+
+        // Adding an ICS account persists it, and a bad URL is explained.
+        ui.invoke_add_ics(
+            "Holidays".into(),
+            "https://example.invalid/holidays.ics".into(),
+        );
+        assert!(ui.get_status_message().as_str().contains("ICS link added"));
+        assert_eq!(ui.get_accounts().row_count(), 2);
+        ui.invoke_add_ics("Bad".into(), "ftp://example.invalid/x".into());
+        assert!(!ui.get_status_message().as_str().contains("ICS link added"));
+
+        ui.invoke_add_phone_account("google".into());
+        assert!(
+            ui.get_status_message().as_str().contains("add-account")
+                || ui
+                    .get_status_message()
+                    .as_str()
+                    .contains("Android settings")
+        );
+
+        ui.set_calendar_accounts_open(true);
+        ui.invoke_close_requested();
+        assert!(!ui.get_calendar_accounts_open());
+
+        drop(runtime);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn attach_sync_now_with_no_accounts_is_offline_and_reports() {
+        let dir = temp_data_dir("sync");
+        let ui = test_ui();
+        let options = Options {
+            data_dir: Some(dir.clone()),
+            ..Options::default()
+        };
+        let runtime = attach(&ui, &options);
+        ui.invoke_sync_now();
+        assert!(!ui.get_busy());
+        assert!(!ui.get_status_message().is_empty());
+        drop(runtime);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -101,6 +101,13 @@ struct AppState {
     custom: crate::custom_ui::CustomState,
     calendar: crate::calendar_page::CalendarRuntime,
     theme_phase: Option<&'static str>,
+    server: Rc<crate::server_ui::ServerRuntime>,
+    /// Dashboard pages hidden in Settings.
+    hidden_pages: [bool; 11],
+    /// Visible slot of each page, or -1000 while hidden.
+    page_slots: [i32; 11],
+    /// Healthy auto-refresh interval in seconds from Settings.
+    refresh_seconds: i64,
 }
 
 /// Keeps the minute timer and shared state alive while the UI runs.
@@ -113,6 +120,8 @@ pub struct AppRuntime {
     _settings: crate::settings_ui::SettingsHandle,
     _launch: crate::launch_ui::LaunchRuntime,
     _location: crate::location_sync::LocationSync,
+    _keys: crate::keys_ui::KeysRuntime,
+    _provision: crate::provision_ui::ProvisionRuntime,
 }
 
 #[cfg(target_os = "android")]
@@ -122,8 +131,9 @@ fn open_app_drawer() {
         return;
     };
     if let Err(error) = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+        let class = crate::android_bridge::activity_class_for(env)?;
         env.call_static_method(
-            jni::jni_str!("dev/duhbinci/glance/GlanceActivity"),
+            class,
             jni::jni_str!("openAppDrawer"),
             jni::jni_sig!("()V"),
             &[],
@@ -141,10 +151,11 @@ fn launch_app(package: &str, activity: &str) {
         return;
     };
     let result = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+        let class = crate::android_bridge::activity_class_for(env)?;
         let package = env.new_string(package)?;
         let activity = env.new_string(activity)?;
         env.call_static_method(
-            jni::jni_str!("dev/duhbinci/glance/GlanceActivity"),
+            class,
             jni::jni_str!("launchApp"),
             jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;)V"),
             &[
@@ -212,31 +223,51 @@ fn page_index(page: Page) -> i32 {
     match page {
         // Settings is the configuration screen, not a swipe page; it falls back to Home.
         Page::Home | Page::Settings => 0,
-        Page::World => 1,
-        Page::Focus => 2,
+        Page::Calendar => 1,
+        Page::World => 2,
         Page::Claude => 3,
         Page::Sessions => 4,
         Page::Ship => 5,
         Page::Music => 6,
         Page::System => 7,
         Page::Shortcuts => 8,
-        Page::Calendar => 9,
+        Page::Focus => 9,
         Page::Custom => crate::CUSTOM_PAGE_INDEX,
+    }
+}
+
+fn dot_index(page: Page) -> usize {
+    usize::try_from(page_index(page)).unwrap_or(0)
+}
+
+fn page_from_index(index: usize) -> Page {
+    match index {
+        0 => Page::Home,
+        1 => Page::Calendar,
+        2 => Page::World,
+        3 => Page::Claude,
+        4 => Page::Sessions,
+        5 => Page::Ship,
+        6 => Page::Music,
+        7 => Page::System,
+        8 => Page::Shortcuts,
+        9 => Page::Focus,
+        _ => Page::Custom,
     }
 }
 
 fn next_page(page: Page) -> Option<Page> {
     match page {
-        Page::Home | Page::Settings => Some(Page::World),
-        Page::World => Some(Page::Focus),
-        Page::Focus => Some(Page::Claude),
+        Page::Home | Page::Settings => Some(Page::Calendar),
+        Page::Calendar => Some(Page::World),
+        Page::World => Some(Page::Claude),
         Page::Claude => Some(Page::Sessions),
         Page::Sessions => Some(Page::Ship),
         Page::Ship => Some(Page::Music),
         Page::Music => Some(Page::System),
         Page::System => Some(Page::Shortcuts),
-        Page::Shortcuts => Some(Page::Calendar),
-        Page::Calendar => Some(Page::Custom),
+        Page::Shortcuts => Some(Page::Focus),
+        Page::Focus => Some(Page::Custom),
         Page::Custom => None,
     }
 }
@@ -244,27 +275,68 @@ fn next_page(page: Page) -> Option<Page> {
 fn previous_page(page: Page) -> Option<Page> {
     match page {
         Page::Home | Page::Settings => None,
-        Page::World => Some(Page::Home),
-        Page::Focus => Some(Page::World),
-        Page::Claude => Some(Page::Focus),
+        Page::Calendar => Some(Page::Home),
+        Page::World => Some(Page::Calendar),
+        Page::Claude => Some(Page::World),
         Page::Sessions => Some(Page::Claude),
         Page::Ship => Some(Page::Sessions),
         Page::Music => Some(Page::Ship),
         Page::System => Some(Page::Music),
         Page::Shortcuts => Some(Page::System),
-        Page::Calendar => Some(Page::Shortcuts),
-        Page::Custom => Some(Page::Calendar),
+        Page::Focus => Some(Page::Shortcuts),
+        Page::Custom => Some(Page::Focus),
     }
 }
 
-fn swipe_target(page: Page, dx: f32, commit: f32) -> Option<Page> {
+fn swipe_target(page: Page, dx: f32, commit: f32, hidden: &[bool]) -> Option<Page> {
     if dx <= -commit {
-        next_page(page)
+        next_visible(page, hidden)
     } else if dx >= commit {
-        previous_page(page)
+        previous_visible(page, hidden)
     } else {
         None
     }
+}
+
+/// The next page that is not hidden.
+fn next_visible(page: Page, hidden: &[bool]) -> Option<Page> {
+    let mut candidate = next_page(page);
+    while let Some(page) = candidate {
+        if !hidden.get(dot_index(page)).copied().unwrap_or(false) {
+            return Some(page);
+        }
+        candidate = next_page(page);
+    }
+    None
+}
+
+/// The previous page that is not hidden.
+fn previous_visible(page: Page, hidden: &[bool]) -> Option<Page> {
+    let mut candidate = previous_page(page);
+    while let Some(page) = candidate {
+        if !hidden.get(dot_index(page)).copied().unwrap_or(false) {
+            return Some(page);
+        }
+        candidate = previous_page(page);
+    }
+    None
+}
+
+/// Slot for each page in the visible strip, or -1000 while hidden.
+fn page_slots(hidden: &[bool; 11]) -> [i32; 11] {
+    let mut slots = [-1000; 11];
+    let mut slot = 0;
+    for (index, hidden) in hidden.iter().enumerate() {
+        if !hidden {
+            slots[index] = slot;
+            slot += 1;
+        }
+    }
+    slots
+}
+
+fn visible_count(hidden: &[bool; 11]) -> usize {
+    hidden.iter().filter(|hidden| !**hidden).count()
 }
 
 fn distance_squared(x: f32, y: f32, cx: f32, cy: f32) -> f32 {
@@ -273,12 +345,11 @@ fn distance_squared(x: f32, y: f32, cx: f32, cy: f32) -> f32 {
     dx * dx + dy * dy
 }
 
-fn drag_page_position(start_position: f32, dx: f32, page_width: f32) -> f32 {
+fn drag_page_position(start_position: f32, dx: f32, page_width: f32, last: f32) -> f32 {
     if page_width <= 0.0 {
         return start_position;
     }
     let raw = start_position - dx / page_width;
-    let last = crate::CUSTOM_PAGE_INDEX as f32;
     if raw < 0.0 {
         raw * 0.2
     } else if raw > last {
@@ -290,13 +361,13 @@ fn drag_page_position(start_position: f32, dx: f32, page_width: f32) -> f32 {
 
 fn set_page_now(ui: &GlanceApp, state: &mut AppState, page: Page) {
     state.page = page;
-    let index = page_index(page);
-    state.highlighted_dot = index;
+    let slot = state.page_slots[dot_index(page)].max(0);
+    state.highlighted_dot = slot;
     ui.set_page_dragging(true);
-    ui.set_page_position(index as f32);
+    ui.set_page_position(slot as f32);
     ui.set_page_dragging(false);
-    ui.set_page_index(index);
-    ui.set_highlighted_dot(index);
+    ui.set_page_index(page_index(page));
+    ui.set_highlighted_dot(slot);
 }
 
 fn home_clock(state: &AppState) -> Result<ClockModel, ClockError> {
@@ -364,18 +435,42 @@ fn localize_temperature(value: i32, nepali: bool) -> String {
 }
 
 /// Reloads Home, saved places, clock options and theme after a Config edit.
-fn apply_settings(state: &mut AppState, settings: &glance_core::settings::AppSettings) {
+fn apply_settings(
+    ui: &GlanceApp,
+    state: &mut AppState,
+    settings: &glance_core::settings::AppSettings,
+) {
     state.home_place = places::home_place_from_saved(&settings.effective_home());
-    let saved: Vec<Place> = settings.places.iter().map(places::from_saved).collect();
-    if !saved.is_empty() {
-        state.places = saved;
-    }
+    state.places = settings.places.iter().map(places::from_saved).collect();
     state.world_options = ClockOptions {
         twelve_hour: settings.clock.twelve_hour,
         nepali_digits: settings.clock.nepali_digits,
     };
     state.theme_phase = settings.theme.phase();
+    state.refresh_seconds = i64::from(settings.refresh.effective_minutes()) * 60;
     state.dial = DialSession::new(0.0);
+
+    let mut hidden = [false; 11];
+    let mut art = Vec::with_capacity(11);
+    for (index, id) in glance_core::settings::PAGE_IDS.iter().enumerate() {
+        hidden[index] = settings.pages.is_hidden(id);
+        art.push(!settings.pages.is_plain(id));
+    }
+    state.hidden_pages = hidden;
+    state.page_slots = page_slots(&hidden);
+    ui.set_page_slots(ModelRc::new(VecModel::from(state.page_slots.to_vec())));
+    ui.set_page_art(ModelRc::new(VecModel::from(art)));
+
+    let mut page = state.page;
+    if hidden[dot_index(page)] {
+        let index = dot_index(page);
+        page = (0..index)
+            .rev()
+            .find(|candidate| !hidden[*candidate])
+            .or_else(|| (index + 1..11).find(|candidate| !hidden[*candidate]))
+            .map_or(Page::Home, page_from_index);
+    }
+    set_page_now(ui, state, page);
 }
 
 fn refresh_all(ui: &GlanceApp, state: &AppState) {
@@ -431,6 +526,12 @@ fn refresh_all(ui: &GlanceApp, state: &AppState) {
         || home_clock(state).map_or_else(|_| "day".to_owned(), |clock| clock.phase),
         str::to_owned,
     );
+    let helper_snapshot = state.server.snapshot();
+    let helper = crate::work::HelperWork {
+        claude: helper_snapshot.claude,
+        work: helper_snapshot.work,
+        ship: helper_snapshot.ship,
+    };
     let focus_view = focus_ui::focus_view(&state.focus, now_ms(state), &state.home_place.zone);
     ui.set_focus_time(focus_view.time);
     ui.set_focus_hint(focus_view.hint);
@@ -441,7 +542,7 @@ fn refresh_all(ui: &GlanceApp, state: &AppState) {
     ui.set_focus_progress(focus_view.progress);
     ui.set_focus_sessions(ModelRc::new(VecModel::from(focus_view.sessions)));
     ui.set_focus_phase(slint::SharedString::from(phase.as_str()));
-    crate::work::apply_to_ui(ui, state.instant, &phase, state.empty);
+    crate::work::apply_to_ui(ui, state.instant, &phase, state.empty, &helper);
     state.custom.refresh(ui);
     state.calendar.apply_to_ui(ui, now_instant(state));
     ui.set_page_index(page_index(state.page));
@@ -473,10 +574,10 @@ fn load_places_and_home(options: &Options) -> (Vec<Place>, Place) {
         }
     }
     if let Some(settings) = settings.as_ref() {
+        // Saved settings are authoritative, including an empty list: a new install shows only
+        // Home, and a user who removed every city must not get the sample cities back.
         let saved: Vec<Place> = settings.places.iter().map(places::from_saved).collect();
-        if !saved.is_empty() {
-            return (saved, home);
-        }
+        return (saved, home);
     }
     if let Some(directory) = data_dir {
         let path = directory.join("places.txt");
@@ -645,6 +746,13 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
     ui.set_calendar_accounts_open(options.calendar_accounts);
     let accounts_runtime = crate::accounts::attach(ui, options);
     crate::permissions_ui::attach(ui);
+    let logs_dir = options
+        .data_dir
+        .clone()
+        .or_else(crate::storage::platform_data_dir)
+        .unwrap_or_else(|| std::env::temp_dir().join("glance-data"));
+    crate::logs::init(&logs_dir);
+    crate::logs_ui::attach(ui);
     let settings_handle = crate::settings_ui::SettingsHandle::open(options);
     let server_runtime = Rc::new(crate::server_ui::ServerRuntime::start(options));
     server_runtime.bind_callbacks(ui);
@@ -692,11 +800,17 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
         focus_path,
         custom,
         calendar,
+        server: server_runtime.clone(),
+        hidden_pages: [false; 11],
+        page_slots: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+        refresh_seconds: i64::from(
+            glance_core::settings::RefreshSettings::default().effective_minutes(),
+        ) * 60,
     }));
 
     if options.at.is_none() {
         let initial = settings_handle.settings();
-        apply_settings(&mut state.borrow_mut(), &initial);
+        apply_settings(ui, &mut state.borrow_mut(), &initial);
     }
     let initial_pos = {
         let state_ref = state.borrow();
@@ -718,6 +832,7 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
                 &state_ref.weather_cache,
                 &all_weather_places(&state_ref.places, &state_ref.home_place),
                 now_seconds,
+                state_ref.refresh_seconds,
             )
         };
         if needs_refresh {
@@ -730,6 +845,15 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
     crate::config_ui::attach(ui, settings_handle.clone());
     let launch_runtime = crate::launch_ui::attach(ui, options);
     let location_runtime = crate::location_sync::attach(ui, settings_handle.clone(), options);
+    let keys_runtime = crate::keys_ui::attach(ui, options.data_dir.as_deref(), network_enabled);
+    let remote_worker = keys_runtime.worker();
+    let provision_runtime = crate::provision_ui::attach(
+        ui,
+        server_runtime.handle(),
+        options.data_dir.as_deref(),
+        accounts_runtime.clone(),
+        keys_runtime.worker(),
+    );
     {
         let state_ref = state.borrow();
         refresh_all(ui, &state_ref);
@@ -747,7 +871,10 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
                 && !ui.get_server_open()
                 && !ui.get_pairing_open()
                 && !ui.get_permissions_open()
+                && !ui.get_logs_open()
                 && !ui.get_config_open()
+                && !ui.get_keys_open()
+                && !ui.get_provision_open()
                 && let Ok(mut state_ref) = state.try_borrow_mut()
             {
                 handle_down(&ui, &mut state_ref, x, y);
@@ -766,7 +893,10 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
                 && !ui.get_server_open()
                 && !ui.get_pairing_open()
                 && !ui.get_permissions_open()
+                && !ui.get_logs_open()
                 && !ui.get_config_open()
+                && !ui.get_keys_open()
+                && !ui.get_provision_open()
                 && let Ok(mut state_ref) = state.try_borrow_mut()
             {
                 handle_move(&ui, &mut state_ref, x, y);
@@ -783,7 +913,10 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
                 && !ui.get_server_open()
                 && !ui.get_pairing_open()
                 && !ui.get_permissions_open()
+                && !ui.get_logs_open()
                 && !ui.get_config_open()
+                && !ui.get_keys_open()
+                && !ui.get_provision_open()
                 && let Ok(mut state_ref) = state.try_borrow_mut()
             {
                 handle_up(&ui, &mut state_ref, x, y);
@@ -810,7 +943,7 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
                     state_ref.dial.cancel(now);
                     refresh_all(&ui, &state_ref);
                 }
-                state_ref.highlighted_dot = page_index(state_ref.page);
+                state_ref.highlighted_dot = state_ref.page_slots[dot_index(state_ref.page)].max(0);
                 ui.set_highlighted_dot(state_ref.highlighted_dot);
                 ui.set_page_dragging(false);
                 ui.set_page_position(state_ref.highlighted_dot as f32);
@@ -834,43 +967,22 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
             }
         });
     }
-    ui.on_music_prev(|| {});
-    ui.on_music_next(|| {});
-    {
-        let state = state.clone();
-        let weak = weak.clone();
-        ui.on_music_play(move || {
-            if let Some(ui) = weak.upgrade()
-                && let Ok(mut state_ref) = state.try_borrow_mut()
-            {
-                state_ref.music_playing = !state_ref.music_playing;
-                ui.set_music_playing(state_ref.music_playing);
+    if let Some(handle) = server_runtime.handle() {
+        // Live: the buttons drive the selected helper's media session; the
+        // helper's next `media` update refreshes the page.
+        let bind = |action: &'static str| {
+            let handle = handle.clone();
+            move || {
+                let _ = handle.media_action(action);
             }
-        });
-    }
-    {
-        let state = state.clone();
-        let weak = weak.clone();
-        ui.on_music_volume_down(move || {
-            if let Some(ui) = weak.upgrade()
-                && let Ok(mut state_ref) = state.try_borrow_mut()
-            {
-                state_ref.music_volume = pages::adjust_volume(state_ref.music_volume, -0.1);
-                ui.set_music_volume(state_ref.music_volume);
-            }
-        });
-    }
-    {
-        let state = state.clone();
-        let weak = weak.clone();
-        ui.on_music_volume_up(move || {
-            if let Some(ui) = weak.upgrade()
-                && let Ok(mut state_ref) = state.try_borrow_mut()
-            {
-                state_ref.music_volume = pages::adjust_volume(state_ref.music_volume, 0.1);
-                ui.set_music_volume(state_ref.music_volume);
-            }
-        });
+        };
+        ui.on_music_prev(bind("previous"));
+        ui.on_music_play(bind("play_pause"));
+        ui.on_music_next(bind("next"));
+        ui.on_music_volume_up(bind("volume_up"));
+        ui.on_music_volume_down(bind("volume_down"));
+    } else {
+        bind_local_music(ui, &state, &weak);
     }
     {
         let weak = ui.as_weak();
@@ -942,6 +1054,47 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
         });
     }
 
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        let remote = remote_worker;
+        ui.on_refresh_page(move |index| {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            match index {
+                0 | 2 => {
+                    if network_enabled
+                        && let Ok(mut state_ref) = state.try_borrow_mut()
+                        && !state_ref.fixed
+                    {
+                        start_weather_fetch(&mut state_ref, Timestamp::now().as_second());
+                    }
+                }
+                1 => {
+                    let now = Timestamp::now();
+                    if let Ok(state_ref) = state.try_borrow() {
+                        state_ref.calendar.refresh_device(now);
+                    }
+                    ui.invoke_sync_now();
+                    if let Ok(state_ref) = state.try_borrow() {
+                        refresh_all(&ui, &state_ref);
+                    }
+                }
+                3..=5 => {
+                    if let Some(worker) = &remote {
+                        worker.wake();
+                    }
+                    if let Ok(state_ref) = state.try_borrow() {
+                        refresh_all(&ui, &state_ref);
+                    }
+                }
+                // Music and System show the helper's pushed snapshot; it has no manual poll.
+                _ => {}
+            }
+        });
+    }
+
     let timer = if options.at.is_none() {
         let state = state.clone();
         let weak = weak.clone();
@@ -965,16 +1118,40 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
         let weak = weak.clone();
         let world_timer = world_timer.clone();
         let timer = slint::Timer::default();
+        let mut last_helper: Option<crate::work::HelperWork> = None;
         timer.start(
             slint::TimerMode::Repeated,
             Duration::from_secs(1),
             move || {
                 if let Some(ui) = weak.upgrade() {
                     server.sync_to_ui(&ui);
+                    let snapshot = server.snapshot();
+                    let helper = crate::work::HelperWork {
+                        claude: snapshot.claude,
+                        work: snapshot.work,
+                        ship: snapshot.ship,
+                    };
+                    let (now, phase) = state.try_borrow().map_or_else(
+                        |_| (Timestamp::now(), ui.get_home_phase().to_string()),
+                        |state_ref| {
+                            let phase = state_ref.theme_phase.map_or_else(
+                                || {
+                                    home_clock(&state_ref)
+                                        .map_or_else(|_| "day".to_owned(), |clock| clock.phase)
+                                },
+                                str::to_owned,
+                            );
+                            (state_ref.instant, phase)
+                        },
+                    );
+                    if last_helper.as_ref() != Some(&helper) {
+                        crate::work::apply_to_ui(&ui, now, &phase, false, &helper);
+                        last_helper = Some(helper);
+                    }
                     if settings_handle.take_dirty()
                         && let Ok(mut state_ref) = state.try_borrow_mut()
                     {
-                        apply_settings(&mut state_ref, &settings_handle.settings());
+                        apply_settings(&ui, &mut state_ref, &settings_handle.settings());
                         let now_seconds = Timestamp::now().as_second();
                         start_weather_fetch(&mut state_ref, now_seconds);
                         refresh_all(&ui, &state_ref);
@@ -1003,6 +1180,7 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
                             &state_ref.weather_cache,
                             &places,
                             now_seconds,
+                            state_ref.refresh_seconds,
                         ) {
                             start_weather_fetch(&mut state_ref, now_seconds);
                         }
@@ -1014,7 +1192,10 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
                     let calendar_active = state_ref.page == Page::Calendar
                         || ui.get_calendar_accounts_open()
                         || state_ref.page == Page::Home;
-                    let calendar_changed = state_ref.calendar.poll(now, calendar_active);
+                    let calendar_changed =
+                        state_ref
+                            .calendar
+                            .poll(now, calendar_active, state_ref.refresh_seconds);
                     let now_world = mono_ms(&state_ref);
                     let mut world_changed = false;
                     if (state_ref.dial.is_gliding()
@@ -1059,12 +1240,54 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
         _settings: settings_handle,
         _launch: launch_runtime,
         _location: location_runtime,
+        _keys: keys_runtime,
+        _provision: provision_runtime,
     })
+}
+
+/// Standalone (no helper manager): the Music buttons only change the page locally.
+fn bind_local_music(ui: &GlanceApp, state: &Rc<RefCell<AppState>>, weak: &slint::Weak<GlanceApp>) {
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        ui.on_music_play(move || {
+            if let Some(ui) = weak.upgrade()
+                && let Ok(mut state_ref) = state.try_borrow_mut()
+            {
+                state_ref.music_playing = !state_ref.music_playing;
+                ui.set_music_playing(state_ref.music_playing);
+            }
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        ui.on_music_volume_down(move || {
+            if let Some(ui) = weak.upgrade()
+                && let Ok(mut state_ref) = state.try_borrow_mut()
+            {
+                state_ref.music_volume = pages::adjust_volume(state_ref.music_volume, -0.1);
+                ui.set_music_volume(state_ref.music_volume);
+            }
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        ui.on_music_volume_up(move || {
+            if let Some(ui) = weak.upgrade()
+                && let Ok(mut state_ref) = state.try_borrow_mut()
+            {
+                state_ref.music_volume = pages::adjust_volume(state_ref.music_volume, 0.1);
+                ui.set_music_volume(state_ref.music_volume);
+            }
+        });
+    }
 }
 
 fn handle_down(ui: &GlanceApp, state: &mut AppState, x: f32, y: f32) {
     state.gesture = Gesture::None;
-    state.highlighted_dot = page_index(state.page);
+    state.highlighted_dot = state.page_slots[dot_index(state.page)].max(0);
     ui.set_highlighted_dot(state.highlighted_dot);
     ui.set_page_dragging(false);
 
@@ -1126,12 +1349,16 @@ fn handle_move(ui: &GlanceApp, state: &mut AppState, x: f32, y: f32) {
             }
             if decision == Decision::Horizontal {
                 ui.set_page_dragging(true);
-                let position = drag_page_position(start_position, dx, g.page_width);
+                let last = visible_count(&state.hidden_pages).saturating_sub(1) as f32;
+                let position = drag_page_position(start_position, dx, g.page_width, last);
                 if (position - ui.get_page_position()).abs() > f32::EPSILON {
                     ui.set_page_position(position);
                 }
-                let target = swipe_target(state.page, dx, g.swipe_commit);
-                state.highlighted_dot = target.map_or(page_index(state.page), page_index);
+                let target = swipe_target(state.page, dx, g.swipe_commit, &state.hidden_pages);
+                state.highlighted_dot = target
+                    .map_or(state.page_slots[dot_index(state.page)], |page| {
+                        state.page_slots[dot_index(page)]
+                    });
                 ui.set_highlighted_dot(state.highlighted_dot);
             }
             state.gesture = Gesture::Swipe {
@@ -1190,24 +1417,27 @@ fn handle_up(ui: &GlanceApp, state: &mut AppState, x: f32, y: f32) {
             {
                 handle_focus_tap(ui, state, x, y, &g);
             } else if decision == Decision::Horizontal {
-                if let Some(page) = swipe_target(state.page, dx, g.swipe_commit) {
+                if let Some(page) =
+                    swipe_target(state.page, dx, g.swipe_commit, &state.hidden_pages)
+                {
                     state.page = page;
                 }
                 let index = page_index(state.page);
-                state.highlighted_dot = index;
+                let slot = state.page_slots[usize::try_from(index).unwrap_or(0)].max(0);
+                state.highlighted_dot = slot;
                 ui.set_page_index(index);
-                ui.set_highlighted_dot(index);
+                ui.set_highlighted_dot(slot);
                 ui.set_page_dragging(false);
-                ui.set_page_position(index as f32);
+                ui.set_page_position(slot as f32);
             } else {
                 ui.set_page_dragging(false);
             }
             state.gesture = Gesture::None;
-            state.highlighted_dot = page_index(state.page);
+            state.highlighted_dot = state.page_slots[dot_index(state.page)].max(0);
             refresh_all(ui, state);
         }
     }
-    state.highlighted_dot = page_index(state.page);
+    state.highlighted_dot = state.page_slots[dot_index(state.page)].max(0);
     ui.set_highlighted_dot(state.highlighted_dot);
 }
 
@@ -1219,23 +1449,41 @@ mod tests {
     #[test]
     fn page_index_matches_dot_order() {
         assert_eq!(page_index(Page::Home), 0);
-        assert_eq!(page_index(Page::World), 1);
-        assert_eq!(page_index(Page::Focus), 2);
+        assert_eq!(page_index(Page::Calendar), 1);
+        assert_eq!(page_index(Page::World), 2);
         assert_eq!(page_index(Page::Claude), 3);
         assert_eq!(page_index(Page::Sessions), 4);
         assert_eq!(page_index(Page::Ship), 5);
         assert_eq!(page_index(Page::Music), 6);
         assert_eq!(page_index(Page::System), 7);
         assert_eq!(page_index(Page::Shortcuts), 8);
+        assert_eq!(page_index(Page::Focus), 9);
         assert_eq!(page_index(Page::Settings), 0);
-        assert_eq!(page_index(Page::Calendar), 9);
         assert_eq!(page_index(Page::Custom), crate::CUSTOM_PAGE_INDEX);
     }
 
     #[test]
+    fn page_refresh_callbacks_dispatch_without_spawning_network_work_when_fixed() {
+        let ui = crate::test_platform::test_ui();
+        let options = Options {
+            at: Some("2026-12-16T12:09:00Z".parse().unwrap()),
+            ..Options::default()
+        };
+        let _runtime = attach(&ui, &options).unwrap();
+        for index in 0..=7 {
+            ui.invoke_refresh_page(index);
+        }
+        ui.invoke_refresh_page(99);
+    }
+
+    #[test]
     fn swipe_order_skips_the_configuration_screen() {
-        assert_eq!(next_page(Page::Shortcuts), Some(Page::Calendar));
-        assert_eq!(previous_page(Page::Calendar), Some(Page::Shortcuts));
+        assert_eq!(next_page(Page::Home), Some(Page::Calendar));
+        assert_eq!(next_page(Page::Calendar), Some(Page::World));
+        assert_eq!(next_page(Page::Shortcuts), Some(Page::Focus));
+        assert_eq!(previous_page(Page::Focus), Some(Page::Shortcuts));
+        assert_eq!(previous_page(Page::Calendar), Some(Page::Home));
+        assert_eq!(next_page(Page::Focus), Some(Page::Custom));
         assert_eq!(next_page(Page::Custom), None);
         let mut page = Page::Home;
         let mut seen = vec![page_index(page)];
@@ -1248,10 +1496,46 @@ mod tests {
 
     #[test]
     fn drag_page_position_tracks_and_rubber_bands_at_ends() {
-        assert!((drag_page_position(2.0, -400.0, 800.0) - 2.5).abs() < 1e-5);
-        assert!((drag_page_position(0.0, 80.0, 800.0) - (-0.02)).abs() < 1e-5);
         let last = crate::CUSTOM_PAGE_INDEX as f32;
-        assert!((drag_page_position(last, -80.0, 800.0) - (last + 0.02)).abs() < 1e-5);
-        assert!((drag_page_position(1.0, 0.0, 0.0) - 1.0).abs() < 1e-5);
+        assert!((drag_page_position(2.0, -400.0, 800.0, last) - 2.5).abs() < 1e-5);
+        assert!((drag_page_position(0.0, 80.0, 800.0, last) - (-0.02)).abs() < 1e-5);
+        assert!((drag_page_position(last, -80.0, 800.0, last) - (last + 0.02)).abs() < 1e-5);
+        assert!((drag_page_position(1.0, 0.0, 0.0, last) - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn hidden_pages_are_skipped_and_get_no_slot() {
+        let mut hidden = [false; 11];
+        hidden[2] = true; // World
+        assert_eq!(next_visible(Page::Calendar, &hidden), Some(Page::Claude));
+        assert_eq!(
+            previous_visible(Page::Claude, &hidden),
+            Some(Page::Calendar)
+        );
+        hidden[1] = true; // Calendar
+        assert_eq!(next_visible(Page::Home, &hidden), Some(Page::Claude));
+        assert_eq!(previous_visible(Page::Claude, &hidden), Some(Page::Home));
+        let slots = page_slots(&hidden);
+        assert_eq!(slots[0], 0);
+        assert_eq!(slots[1], -1000);
+        assert_eq!(slots[2], -1000);
+        assert_eq!(slots[3], 1);
+        assert_eq!(slots[10], 8);
+        assert_eq!(visible_count(&hidden), 9);
+        assert_eq!(
+            swipe_target(Page::Home, -500.0, 100.0, &hidden),
+            Some(Page::Claude)
+        );
+        assert_eq!(swipe_target(Page::Home, 500.0, 100.0, &hidden), None);
+
+        // Only Home is left.
+        let mut all = [true; 11];
+        all[0] = false;
+        assert_eq!(next_visible(Page::Home, &all), None);
+        assert_eq!(previous_visible(Page::Home, &all), None);
+        assert_eq!(page_slots(&all)[0], 0);
+        assert_eq!(visible_count(&all), 1);
+        assert_eq!(page_from_index(0), Page::Home);
+        assert_eq!(page_from_index(10), Page::Custom);
     }
 }

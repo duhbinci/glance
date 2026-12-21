@@ -21,6 +21,8 @@ glance-client.workspace = true
 glance-protocol.workspace = true
 mdns-sd = "0.23.0"
 png.workspace = true
+base64.workspace = true
+image = { version = "0.25.10", default-features = false, features = ["jpeg"] }
 rqrr = { version = "0.11.0", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
@@ -98,6 +100,8 @@ label = "Glance"
 icon = "@mipmap/ic_launcher"
 theme = "@style/GlanceTheme"
 uses_cleartext_traffic = false
+# Android keeps the app's data when uninstalling if the user ticks "Keep app data".
+has_fragile_user_data = true
 
 [[package.metadata.android.application.activity]]
 name = "dev.duhbinci.glance.GlanceActivity"

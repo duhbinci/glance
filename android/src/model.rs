@@ -25,9 +25,9 @@ pub struct HomeViewModel {
     pub mm: SharedString,
     /// Uppercase weekday.
     pub weekday: SharedString,
-    /// Day of month in Nepali digits.
+    /// Day of month in Latin digits.
     pub day: SharedString,
-    /// Uppercase month and year in Nepali digits.
+    /// Uppercase month and Gregorian year with the `AD` era suffix.
     pub month_year: SharedString,
     /// Bikram Sambat day in Devanagari digits.
     pub np_day: SharedString,
@@ -102,7 +102,7 @@ mod tests {
     }
 
     #[test]
-    fn home_view_localizes_every_number() {
+    fn home_view_localizes_time_and_weather_but_not_dates() {
         let options = ClockOptions {
             twelve_hour: true,
             nepali_digits: true,
@@ -114,10 +114,29 @@ mod tests {
         assert_eq!(view.hh.as_str(), "०५");
         assert_eq!(view.mm.as_str(), "५४");
         assert_eq!(view.weekday.as_str(), "WEDNESDAY");
-        assert_eq!(view.day.as_str(), "१६");
-        assert_eq!(view.month_year.as_str(), "DECEMBER २०२६");
+        assert_eq!(view.day.as_str(), "16");
+        assert_eq!(view.month_year.as_str(), "DECEMBER 2026 AD");
+        assert_eq!(view.np_day.as_str(), "१");
+        assert_eq!(view.np_month_year.as_str(), "पुष २०८३");
         assert_eq!(view.temp.as_str(), "१८°");
         assert_eq!(view.cond.as_str(), "Haze");
         assert_eq!(view.detail.as_str(), "H २१° · L ९°");
+    }
+
+    #[test]
+    fn home_view_keeps_bikram_sambat_devanagari_with_nepali_digits_off() {
+        let options = ClockOptions {
+            twelve_hour: true,
+            nepali_digits: false,
+        };
+        let model =
+            ClockModel::from_instant(instant("2026-12-16T12:09:00Z"), "Asia/Kathmandu", options)
+                .unwrap();
+        let view = home_view(&model, sample::home_meta());
+        assert_eq!(view.hh.as_str(), "05");
+        assert_eq!(view.mm.as_str(), "54");
+        assert_eq!(view.day.as_str(), "16");
+        assert_eq!(view.month_year.as_str(), "DECEMBER 2026 AD");
+        assert_eq!(view.np_month_year.as_str(), "पुष २०८३");
     }
 }

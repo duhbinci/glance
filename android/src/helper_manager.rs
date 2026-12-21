@@ -5,15 +5,19 @@
 //! helper has its own connection task; discovery updates wake them immediately
 //! when a helper appears at a new address.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use glance_client::{ClientError, PairedHelper, Welcome, connect, pair, pair_typed};
+use glance_client::{
+    ClientError, PairedHelper, ProvisionEvent, ProvisionKind, Welcome, connect, pair, pair_typed,
+};
+use glance_core::Timestamp;
 use glance_protocol::{
-    CLIENT_HELLO_TOPICS, HelperInfo, Ident, PairingOffer, Permissions, RefusedReason, Secret,
-    ServerMessage, Topic,
+    CLIENT_HELLO_TOPICS, HelperInfo, Ident, PROVISION_SCHEMA, PairingOffer, Permissions,
+    RefusedReason, Secret, ServerMessage, Topic, is_valid_provision_value,
 };
 use tokio::sync::{mpsc, watch};
 use tokio::task::AbortHandle;
@@ -22,9 +26,10 @@ use tokio::time::sleep;
 use crate::discovery::{self, DiscoveredHelper, DiscoveryEvent, MAX_ADDRESSES};
 use crate::pairing_store::{PairingStore, StoredHelper};
 use crate::server_model::{
-    AlertInput, ConnectionState, ServerData, ServerView, ServerViewInput, alerts, home_alert_line,
-    placeholder_server_view, server_view,
+    AlertInput, ConnectionState, MediaState, ServerData, ServerView, ServerViewInput, alerts,
+    home_alert_line, placeholder_server_view, server_view,
 };
+use crate::work::{ClaudeAccount, ShipData, WorkData};
 
 const BACKOFF_START: Duration = Duration::from_secs(1);
 const BACKOFF_MAX: Duration = Duration::from_secs(30);
@@ -68,6 +73,7 @@ enum Command {
     SelectServer(String),
     NetworkChanged,
     Note(String),
+    Media(String),
     Shutdown,
 }
 
@@ -86,6 +92,8 @@ struct HelperSlot {
     credential: Option<Secret>,
     status: ConnectionState,
     data: ServerData,
+    /// Sends helper command actions to the live connection, while connected.
+    actions: Option<mpsc::UnboundedSender<(Ident, Ident)>>,
 }
 
 impl HelperSlot {
@@ -102,6 +110,7 @@ impl HelperSlot {
                 message: "Connecting…".to_owned(),
             },
             data: ServerData::default(),
+            actions: None,
         }
     }
 
@@ -117,6 +126,7 @@ impl HelperSlot {
             credential: None,
             status: ConnectionState::CredentialMissing,
             data: ServerData::default(),
+            actions: None,
         }
     }
 
@@ -140,6 +150,7 @@ impl HelperSlot {
                 message: "Connecting…".to_owned(),
             },
             data: ServerData::default(),
+            actions: None,
         }
     }
 
@@ -180,6 +191,154 @@ struct ManagerState {
     selected: Option<String>,
     pairing: PairingUi,
     discovered: Vec<DiscoveredHelper>,
+    /// Provisions waiting for the UI thread to pick them up. Never part of a snapshot.
+    provisions: VecDeque<ProvisionRequest>,
+    /// Provisions queued, on screen or being answered; capped at [`MAX_PENDING_PROVISIONS`].
+    provision_in_flight: Arc<AtomicUsize>,
+}
+
+/// Most provisions that may be waiting for an answer at once; extras are declined as busy.
+pub const MAX_PENDING_PROVISIONS: usize = 4;
+
+/// The helper stops waiting after 120 s, so answers older than this are not worth storing.
+pub const PROVISION_STALE_AFTER: Duration = Duration::from_secs(110);
+
+/// Answer for one provision: its id and `Ok` or the error text (never the value).
+pub(crate) type ProvisionAnswer = (u64, Result<(), String>);
+
+/// How to answer a provision on its connection. Dropping it without answering still frees its
+/// slot in the pending count.
+pub struct ProvisionReply {
+    id: u64,
+    sender: mpsc::UnboundedSender<ProvisionAnswer>,
+    in_flight: Arc<AtomicUsize>,
+}
+
+impl ProvisionReply {
+    /// False once the connection that carried the provision is gone.
+    pub fn is_open(&self) -> bool {
+        !self.sender.is_closed()
+    }
+
+    /// Sends `provision_result` to the helper. `Err` carries a short reason without the value.
+    pub fn answer(self, result: Result<(), &str>) {
+        let _ = self
+            .sender
+            .send((self.id, result.map_err(|reason| reason.to_owned())));
+    }
+}
+
+impl Drop for ProvisionReply {
+    fn drop(&mut self) {
+        self.in_flight.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// A secret the helper wants to store on this phone, waiting for the user to confirm.
+pub struct ProvisionRequest {
+    /// Id of the paired helper that sent it.
+    pub helper_id: String,
+    /// Display name of that helper (the PC name).
+    pub helper_name: String,
+    /// When the phone received it.
+    pub received: Instant,
+    /// The item and its secret value. The value is redacted in debug output.
+    pub event: ProvisionEvent,
+    /// Answers the helper.
+    pub reply: ProvisionReply,
+}
+
+impl fmt::Debug for ProvisionRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ProvisionRequest")
+            .field("helper", &self.helper_name)
+            .field("event", &self.event)
+            .finish()
+    }
+}
+
+#[cfg(test)]
+impl ProvisionRequest {
+    /// Builds a request with a live reply channel for tests in other modules.
+    pub fn test_request(
+        event: ProvisionEvent,
+        helper_name: &str,
+    ) -> (Self, mpsc::UnboundedReceiver<ProvisionAnswer>) {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        (
+            Self {
+                helper_id: "h0123456789abcdef".to_owned(),
+                helper_name: helper_name.to_owned(),
+                received: Instant::now(),
+                event,
+                reply: ProvisionReply {
+                    id: 1,
+                    sender,
+                    in_flight: Arc::new(AtomicUsize::new(1)),
+                },
+            },
+            receiver,
+        )
+    }
+}
+
+/// What to do with a provision before the user sees it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Triage {
+    /// Show it to the user.
+    Enqueue,
+    /// Answer straight away with this reason; nothing is stored.
+    Reject(&'static str),
+}
+
+/// Decides whether a provision may be queued, given how many are already pending.
+pub fn triage_provision(event: &ProvisionEvent, pending: usize) -> Triage {
+    if event.schema > PROVISION_SCHEMA
+        || matches!(event.item, ProvisionKind::Unknown)
+        || !event.item.is_valid()
+        || !is_valid_provision_value(&event.value)
+    {
+        return Triage::Reject("unsupported item");
+    }
+    if pending >= MAX_PENDING_PROVISIONS {
+        return Triage::Reject("busy");
+    }
+    Triage::Enqueue
+}
+
+/// Queues a provision for the UI, or returns the id and reason to decline it with.
+fn enqueue_provision(
+    shared: &Arc<Mutex<ManagerState>>,
+    helper: &Ident,
+    answers: &mpsc::UnboundedSender<ProvisionAnswer>,
+    event: ProvisionEvent,
+) -> Option<(u64, &'static str)> {
+    let mut state = lock_state(shared);
+    let pending = state.provision_in_flight.load(Ordering::Relaxed);
+    if let Triage::Reject(reason) = triage_provision(&event, pending) {
+        return Some((event.id, reason));
+    }
+    let helper_name = state
+        .slots
+        .iter()
+        .find(|slot| &slot.id == helper)
+        .map_or_else(|| helper.as_str().to_owned(), |slot| slot.name.clone());
+    let in_flight = Arc::clone(&state.provision_in_flight);
+    in_flight.fetch_add(1, Ordering::Relaxed);
+    let reply = ProvisionReply {
+        id: event.id,
+        sender: answers.clone(),
+        in_flight,
+    };
+    state.provisions.push_back(ProvisionRequest {
+        helper_id: helper.as_str().to_owned(),
+        helper_name,
+        received: Instant::now(),
+        event,
+        reply,
+    });
+    None
 }
 
 /// One paired helper row for the pairing screen.
@@ -226,6 +385,14 @@ pub struct ManagerSnapshot {
     pub pairing_busy: bool,
     /// Selected helper permissions, or all false when none is selected.
     pub permissions: Permissions,
+    /// Fresh media value from the selected helper.
+    pub media: Option<MediaState>,
+    /// Fresh Claude usage profiles from the selected helper.
+    pub claude: Vec<ClaudeAccount>,
+    /// Fresh AI sessions and GitHub review work from the selected helper.
+    pub work: Option<WorkData>,
+    /// Fresh merged PRs and failed Actions runs from the selected helper.
+    pub ship: Option<ShipData>,
 }
 
 /// Cloneable command/snapshot handle shared with the UI and QR bridge.
@@ -289,6 +456,19 @@ impl ManagerHandle {
         self.send(Command::Note(message.into()))
     }
 
+    /// Sends a media module action such as play_pause to the selected
+    /// helper. Does nothing when the helper lacks the media permission or is
+    /// not connected.
+    pub fn media_action(&self, action: impl Into<String>) -> bool {
+        self.send(Command::Media(action.into()))
+    }
+
+    /// Takes the provisions received since the last call, oldest first. The UI thread shows
+    /// them one at a time and answers each through its [`ProvisionReply`].
+    pub fn take_provisions(&self) -> Vec<ProvisionRequest> {
+        lock_state(&self.shared).provisions.drain(..).collect()
+    }
+
     /// Builds a current UI snapshot.
     pub fn snapshot(&self) -> ManagerSnapshot {
         let state = lock_state(&self.shared);
@@ -342,12 +522,25 @@ impl ManagerHandle {
                 connection: Some(&slot.status),
                 data: &slot.data,
                 now,
+                now_wall: Timestamp::now(),
             }),
             None => placeholder_server_view(),
         };
         let permissions = selected_slot
             .map(|slot| slot.permissions)
             .unwrap_or_default();
+        let media = selected_slot.and_then(|slot| slot.data.media(now, slot.status.is_connected()));
+        let claude: Vec<ClaudeAccount> = selected_slot
+            .and_then(|slot| slot.data.claude(now, slot.status.is_connected()))
+            .cloned()
+            .into_iter()
+            .collect();
+        let work = selected_slot
+            .and_then(|slot| slot.data.work(now, slot.status.is_connected()))
+            .cloned();
+        let ship = selected_slot
+            .and_then(|slot| slot.data.ship(now, slot.status.is_connected()))
+            .cloned();
 
         ManagerSnapshot {
             helpers,
@@ -361,6 +554,10 @@ impl ManagerHandle {
             pairing_status: state.pairing.status.clone(),
             pairing_busy: state.pairing.busy,
             permissions,
+            media,
+            claude,
+            work,
+            ship,
         }
     }
 }
@@ -419,7 +616,13 @@ impl HelperManager {
         device_name: String,
         enable_discovery: bool,
     ) -> Result<Self, ManagerError> {
-        let loaded = store.load()?;
+        let loaded = match store.load() {
+            Ok(loaded) => loaded,
+            Err(error) => {
+                crate::logs::record("pairing", format!("Loading paired helpers failed: {error}"));
+                return Err(error.into());
+            }
+        };
         let mut slots: Vec<HelperSlot> = loaded
             .helpers
             .into_iter()
@@ -449,6 +652,8 @@ impl HelperManager {
                 busy: false,
             },
             discovered: Vec::new(),
+            provisions: VecDeque::new(),
+            provision_in_flight: Arc::new(AtomicUsize::new(0)),
         }));
         let (sender, commands) = mpsc::unbounded_channel();
         let handle = ManagerHandle {
@@ -466,8 +671,10 @@ impl HelperManager {
                 {
                     Ok(runtime) => runtime,
                     Err(error) => {
+                        let message = format!("Helper service failed: {error}");
+                        crate::logs::record("pairing", &message);
                         let mut state = lock_state(&thread_shared);
-                        state.pairing.status = format!("Helper service failed: {error}");
+                        state.pairing.status = message;
                         return;
                     }
                 };
@@ -599,7 +806,10 @@ async fn run_supervisor(
                                     };
                                     true
                                 } else {
-                                    state.pairing.status = format!("Pair {} again to restore its credential", slot.name);
+                                    let message =
+                                        format!("Pair {} again to restore its credential", slot.name);
+                                    crate::logs::record("pairing", &message);
+                                    state.pairing.status = message;
                                     false
                                 }
                             } else {
@@ -625,6 +835,7 @@ async fn run_supervisor(
                                     state.selected = state.slots.first().map(|slot| slot.id.as_str().to_owned());
                                 }
                                 state.discovered.retain(|helper| helper.id != id);
+                                state.provisions.retain(|request| request.helper_id != id);
                                 if state.slots.is_empty() {
                                     state.pairing.status = "No helpers paired".to_owned();
                                 } else {
@@ -662,6 +873,9 @@ async fn run_supervisor(
                     Command::NetworkChanged => {
                         bump_epoch(&epoch);
                     }
+                    Command::Media(action) => {
+                        send_media_action(&shared, &action);
+                    }
                     Command::Note(message) => {
                         let mut state = lock_state(&shared);
                         if !state.pairing.busy {
@@ -691,6 +905,7 @@ async fn run_supervisor(
                         spawn_worker(&id, &shared, &store, &mut tasks, &epoch);
                     }
                     Err(message) => {
+                        crate::logs::record("pairing", &message);
                         let mut state = lock_state(&shared);
                         state.pairing.busy = false;
                         state.pairing.status = message;
@@ -709,6 +924,26 @@ async fn run_supervisor(
     }
     if let Some(task) = discovery_task.take() {
         task.abort();
+    }
+}
+
+/// Queues a media action on the selected helper's live connection when it
+/// granted the media permission.
+fn send_media_action(shared: &Arc<Mutex<ManagerState>>, action: &str) {
+    let (Ok(module), Ok(action)) = (Ident::parse("media"), Ident::parse(action)) else {
+        return;
+    };
+    let state = lock_state(shared);
+    let slot = state
+        .selected
+        .as_deref()
+        .and_then(|id| state.slots.iter().find(|slot| slot.id.as_str() == id))
+        .or_else(|| state.slots.first());
+    if let Some(slot) = slot
+        && slot.permissions.media
+        && let Some(sender) = &slot.actions
+    {
+        let _ = sender.send((module, action));
     }
 }
 
@@ -803,13 +1038,7 @@ fn handle_discovery_event(
                     .iter_mut()
                     .find(|slot| slot.id.as_str() == helper.id && slot.credential.is_some())
                 {
-                    let mut merged = helper.addresses.clone();
-                    for old in &slot.addresses {
-                        if !merged.contains(old) {
-                            merged.push(old.clone());
-                        }
-                    }
-                    merged.truncate(MAX_ADDRESSES);
+                    let merged = merge_addresses(&slot.addresses, &helper.addresses);
                     if merged != slot.addresses {
                         slot.addresses = merged;
                         addresses_changed = true;
@@ -831,6 +1060,40 @@ fn handle_discovery_event(
     }
 }
 
+fn is_loopback_address(address: &str) -> bool {
+    let host = address
+        .rsplit_once(':')
+        .map_or(address, |(host, _)| host)
+        .trim_start_matches('[')
+        .trim_end_matches(']');
+    host == "localhost"
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
+/// Merge freshly discovered addresses into a slot's saved list. Saved
+/// loopback addresses (USB via `adb reverse`) are pinned first and never
+/// dropped; discovered and other saved addresses fill the remaining room.
+fn merge_addresses(saved: &[String], discovered: &[String]) -> Vec<String> {
+    let mut merged: Vec<String> = Vec::new();
+    for address in saved.iter().filter(|a| is_loopback_address(a)) {
+        if !merged.contains(address) {
+            merged.push(address.clone());
+        }
+    }
+    let room = MAX_ADDRESSES.saturating_sub(merged.len());
+    let mut rest: Vec<String> = Vec::new();
+    for address in discovered.iter().chain(saved.iter()) {
+        if !merged.contains(address) && !rest.contains(address) {
+            rest.push(address.clone());
+        }
+    }
+    rest.truncate(room);
+    merged.extend(rest);
+    merged
+}
+
 fn persist_state(store: &PairingStore, shared: &Arc<Mutex<ManagerState>>) {
     let (stored, selected) = {
         let state = lock_state(shared);
@@ -842,6 +1105,7 @@ fn persist_state(store: &PairingStore, shared: &Arc<Mutex<ManagerState>>) {
         (stored, state.selected.clone())
     };
     if let Err(error) = store.save(&stored, selected.as_deref()) {
+        crate::logs::record("pairing", format!("Saving paired helpers failed: {error}"));
         eprintln!("Glance: saving paired helpers failed: {error}");
     }
 }
@@ -910,6 +1174,17 @@ fn set_status(shared: &Arc<Mutex<ManagerState>>, id: &Ident, status: ConnectionS
     let mut state = lock_state(shared);
     if let Some(slot) = state.slots.iter_mut().find(|slot| &slot.id == id) {
         slot.status = status;
+    }
+}
+
+fn set_actions(
+    shared: &Arc<Mutex<ManagerState>>,
+    id: &Ident,
+    actions: Option<mpsc::UnboundedSender<(Ident, Ident)>>,
+) {
+    let mut state = lock_state(shared);
+    if let Some(slot) = state.slots.iter_mut().find(|slot| &slot.id == id) {
+        slot.actions = actions;
     }
 }
 
@@ -1046,12 +1321,37 @@ async fn run_worker(
             }
         }
 
+        let (action_sender, mut action_receiver) = mpsc::unbounded_channel::<(Ident, Ident)>();
+        let (answer_sender, mut answer_receiver) = mpsc::unbounded_channel::<ProvisionAnswer>();
+        set_actions(&shared, &id, Some(action_sender));
         let mut terminal = false;
         let mut reconnect_now = false;
         loop {
             tokio::select! {
+                Some((module, action)) = action_receiver.recv() => {
+                    // A missing clock sample only drops this press; a send failure ends the connection.
+                    if let Err(ClientError::Unreachable) = connection.command(&module, &action).await {
+                        break;
+                    }
+                }
+                Some((provision_id, result)) = answer_receiver.recv() => {
+                    let reply = result.as_ref().map(|_| ()).map_err(String::as_str);
+                    if let Err(ClientError::Unreachable) = connection.provision_result(provision_id, reply).await {
+                        break;
+                    }
+                }
                 message = connection.next() => {
                     match message {
+                        Ok(Some(message @ ServerMessage::Provision { .. })) => {
+                            if let Ok(event) = ProvisionEvent::from_message(message)
+                                && let Some((provision_id, reason)) =
+                                    enqueue_provision(&shared, &id, &answer_sender, event)
+                                && let Err(ClientError::Unreachable) =
+                                    connection.provision_result(provision_id, Err(reason)).await
+                            {
+                                break;
+                            }
+                        }
                         Ok(Some(ServerMessage::Update { topic, value, age_ms, ttl_ms })) => {
                             let now = Instant::now();
                             let mut state = lock_state(&shared);
@@ -1094,6 +1394,7 @@ async fn run_worker(
             }
         }
 
+        set_actions(&shared, &id, None);
         if terminal {
             if !wait_epoch(&mut epoch).await {
                 return;
@@ -1124,6 +1425,127 @@ async fn run_worker(
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    fn provision_event(item: ProvisionKind, value: &str) -> ProvisionEvent {
+        ProvisionEvent {
+            id: 9,
+            schema: PROVISION_SCHEMA,
+            item,
+            name: None,
+            value: glance_client::SecretText::new(value.to_owned()),
+            replace: false,
+            requires_confirmation: true,
+        }
+    }
+
+    #[test]
+    fn triage_declines_unknown_invalid_and_extra_provisions() {
+        let good = provision_event(ProvisionKind::GithubToken, "ghp_x");
+        assert_eq!(triage_provision(&good, 0), Triage::Enqueue);
+        assert_eq!(
+            triage_provision(&good, MAX_PENDING_PROVISIONS - 1),
+            Triage::Enqueue
+        );
+        assert_eq!(
+            triage_provision(&good, MAX_PENDING_PROVISIONS),
+            Triage::Reject("busy")
+        );
+        let unknown = provision_event(ProvisionKind::Unknown, "x");
+        assert_eq!(
+            triage_provision(&unknown, 0),
+            Triage::Reject("unsupported item")
+        );
+        let empty = provision_event(ProvisionKind::GithubToken, "");
+        assert_eq!(
+            triage_provision(&empty, 0),
+            Triage::Reject("unsupported item")
+        );
+        let bad_caldav = provision_event(
+            ProvisionKind::Caldav {
+                server: String::new(),
+                username: "me".to_owned(),
+            },
+            "pw",
+        );
+        assert_eq!(
+            triage_provision(&bad_caldav, 0),
+            Triage::Reject("unsupported item")
+        );
+        let mut future = provision_event(ProvisionKind::GithubToken, "x");
+        future.schema = PROVISION_SCHEMA + 1;
+        assert_eq!(
+            triage_provision(&future, 0),
+            Triage::Reject("unsupported item")
+        );
+    }
+
+    #[test]
+    fn provisions_queue_up_to_the_limit_and_free_their_slot_when_answered() {
+        let shared = Arc::new(Mutex::new(ManagerState {
+            slots: Vec::new(),
+            selected: None,
+            pairing: PairingUi {
+                status: String::new(),
+                busy: false,
+            },
+            discovered: Vec::new(),
+            provisions: VecDeque::new(),
+            provision_in_flight: Arc::new(AtomicUsize::new(0)),
+        }));
+        let helper = Ident::parse("pc").unwrap();
+        let (answers, mut received) = mpsc::unbounded_channel::<ProvisionAnswer>();
+        for index in 0..MAX_PENDING_PROVISIONS {
+            let mut event = provision_event(ProvisionKind::GithubToken, "ghp_x");
+            event.id = index as u64;
+            assert_eq!(enqueue_provision(&shared, &helper, &answers, event), None);
+        }
+        let extra = provision_event(ProvisionKind::GithubToken, "ghp_x");
+        assert_eq!(
+            enqueue_provision(&shared, &helper, &answers, extra.clone()),
+            Some((9, "busy"))
+        );
+        let handle_queue: Vec<ProvisionRequest> =
+            lock_state(&shared).provisions.drain(..).collect();
+        assert_eq!(handle_queue.len(), MAX_PENDING_PROVISIONS);
+        assert_eq!(handle_queue[0].helper_name, "pc");
+        // Still pending until answered, even after the UI took them.
+        assert_eq!(
+            enqueue_provision(&shared, &helper, &answers, extra.clone()),
+            Some((9, "busy"))
+        );
+        let mut requests = handle_queue.into_iter();
+        let first = requests.next().unwrap();
+        assert!(first.reply.is_open());
+        first.reply.answer(Err("declined by user"));
+        assert_eq!(
+            received.try_recv().unwrap(),
+            (0, Err("declined by user".to_owned()))
+        );
+        assert_eq!(enqueue_provision(&shared, &helper, &answers, extra), None);
+        // Dropping a request unanswered also frees its slot.
+        drop(requests);
+        assert_eq!(
+            lock_state(&shared)
+                .provision_in_flight
+                .load(Ordering::Relaxed),
+            1
+        );
+        drop(received);
+        let leftover: Vec<ProvisionRequest> = lock_state(&shared).provisions.drain(..).collect();
+        assert!(leftover.iter().all(|request| !request.reply.is_open()));
+    }
+
+    #[test]
+    fn merge_addresses_never_drops_saved_loopback() {
+        let saved = vec!["127.0.0.1:7878".to_owned(), "10.0.0.9:7878".to_owned()];
+        let discovered: Vec<String> = (0..12).map(|i| format!("192.168.1.{i}:7878")).collect();
+        let merged = merge_addresses(&saved, &discovered);
+        assert_eq!(merged.len(), MAX_ADDRESSES);
+        assert_eq!(merged[0], "127.0.0.1:7878");
+        assert_eq!(merged[1], "192.168.1.0:7878");
+        assert!(is_loopback_address("[::1]:7878"));
+        assert!(!is_loopback_address("10.0.0.9:7878"));
+    }
     use crate::secret_store::PlainFileSecretStore;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration as StdDuration;
@@ -1228,6 +1650,166 @@ mod tests {
         assert_eq!(snapshot.helpers.len(), 1);
         assert!(snapshot.helpers[0].status.contains("Credential missing"));
         assert!(!snapshot.helpers[0].connected);
+    }
+
+    #[test]
+    fn slots_convert_between_stored_paired_and_missing_credentials() {
+        let mut saved = stored("h0123456789abcdef", "First");
+        saved.addresses = vec!["192.0.2.10:47800".to_owned(), "192.0.2.11:47800".to_owned()];
+        saved.permissions = Permissions {
+            view: true,
+            media: false,
+            actions: true,
+        };
+        let slot = HelperSlot::from_stored(saved.clone());
+        assert!(slot.credential.is_some());
+        assert_eq!(format_detail(&slot), "192.0.2.10:47800  +1");
+        assert_eq!(
+            format_permissions(slot.permissions),
+            "view \u{00b7} actions"
+        );
+        let round = slot.to_stored().unwrap();
+        assert_eq!(round.id, saved.id);
+        assert_eq!(round.addresses, saved.addresses);
+        let paired = slot.to_paired().unwrap();
+        assert_eq!(paired.helper.name, "First");
+        assert_eq!(paired.permissions, saved.permissions);
+        assert_eq!(paired.addresses.len(), 2);
+
+        let single = HelperSlot::from_stored(stored("hfedcba9876543210", "Second"));
+        assert_eq!(format_detail(&single), "No address yet");
+
+        let missing = HelperSlot::missing_credential(Ident::parse("hfedcba9876543210").unwrap());
+        assert!(missing.credential.is_none());
+        assert_eq!(missing.status, ConnectionState::CredentialMissing);
+        assert_eq!(
+            format_detail(&missing),
+            "Credential missing from secret storage"
+        );
+        assert!(missing.to_stored().is_none());
+        assert!(missing.to_paired().is_none());
+        assert_eq!(format_permissions(Permissions::default()), "none");
+
+        let from_paired = HelperSlot::from_paired(PairedHelper {
+            helper: HelperInfo {
+                id: Ident::parse("h0123456789abcdef").unwrap(),
+                name: "Paired".to_owned(),
+                version: "2.0".to_owned(),
+            },
+            fingerprint: [4; 32],
+            addresses: vec!["127.0.0.1:47800".to_owned()],
+            credential: Secret::from_bytes([5; 32]),
+            permissions: Permissions {
+                view: true,
+                media: true,
+                actions: false,
+            },
+        });
+        assert_eq!(from_paired.version, "2.0");
+        assert_eq!(
+            from_paired.status,
+            ConnectionState::Offline {
+                message: "Connecting…".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn errors_topics_and_loopback_helpers_are_mapped() {
+        assert_eq!(
+            client_error_text(&ClientError::Unreachable),
+            "Helper is unreachable"
+        );
+        assert_eq!(
+            client_error_text(&ClientError::WrongCertificate),
+            "Wrong certificate — check the helper and scan its QR code again"
+        );
+        assert_eq!(
+            client_error_text(&ClientError::Refused(RefusedReason::BadPairingCode)),
+            "Pairing code did not match"
+        );
+        assert_eq!(
+            client_error_text(&ClientError::Refused(RefusedReason::PairingClosed)),
+            "Pairing code is closed or expired"
+        );
+        assert_eq!(
+            client_error_text(&ClientError::Refused(RefusedReason::BadCredential)),
+            "Phone was revoked on this helper — pair again"
+        );
+        assert_eq!(
+            client_error_text(&ClientError::Refused(RefusedReason::Version)),
+            "Helper does not support this protocol version"
+        );
+        assert_eq!(
+            client_error_text(&ClientError::Refused(RefusedReason::Busy)),
+            "Helper is busy — try again"
+        );
+        assert_eq!(
+            client_error_text(&ClientError::BadHelperProof),
+            "Helper could not prove the pairing code"
+        );
+        assert_eq!(
+            client_error_text(&ClientError::InvalidCode),
+            "Enter the 12-character pairing code"
+        );
+        assert_eq!(
+            client_error_text(&ClientError::Protocol),
+            "Helper sent an unexpected message"
+        );
+
+        assert_eq!(
+            connect_refusal_text(RefusedReason::Busy),
+            "Helper is busy — retrying"
+        );
+        assert_eq!(
+            connect_refusal_text(RefusedReason::Version),
+            "Helper protocol version is not supported"
+        );
+        assert_eq!(
+            connect_refusal_text(RefusedReason::BadCredential),
+            "Revoked — pair again"
+        );
+        assert_eq!(
+            connect_refusal_text(RefusedReason::PairingClosed),
+            "Helper refused the connection"
+        );
+
+        assert!(is_loopback_address("127.0.0.1:47800"));
+        assert!(is_loopback_address("localhost:47800"));
+        assert!(is_loopback_address("[::1]:47800"));
+        assert!(!is_loopback_address("192.0.2.10:47800"));
+
+        let topic = |text: &str| Topic::parse(text).unwrap();
+        let module = |topics: Vec<Topic>| glance_protocol::Module {
+            id: Ident::parse("m").unwrap(),
+            topics,
+            actions: Vec::new(),
+        };
+        let welcome = Welcome {
+            protocol: 1,
+            clock_ms: 0,
+            helper: HelperInfo {
+                id: Ident::parse("h0123456789abcdef").unwrap(),
+                name: "Helper".to_owned(),
+                version: "1".to_owned(),
+            },
+            modules: vec![
+                module(vec![topic("media"), topic("system")]),
+                module(vec![topic("media"), topic("docker")]),
+            ],
+            permissions: Permissions::default(),
+        };
+        assert_eq!(
+            collect_topics(&welcome),
+            vec![topic("docker"), topic("media"), topic("system")]
+        );
+
+        let many: Vec<Topic> = (0..70).map(|index| topic(&format!("t{index}"))).collect();
+        let welcome = Welcome {
+            modules: vec![module(many)],
+            ..welcome
+        };
+        assert_eq!(collect_topics(&welcome).len(), CLIENT_HELLO_TOPICS);
     }
 
     fn stored(id: &str, name: &str) -> StoredHelper {

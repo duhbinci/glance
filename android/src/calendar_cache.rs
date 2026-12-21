@@ -439,8 +439,7 @@ mod tests {
 
     #[test]
     fn duplicate_meeting_from_device_and_direct_provider_is_shown_once() {
-        let account =
-            AccountSettings::ics("Holidays", "https://example.test/holidays.ics").unwrap();
+        let account = AccountSettings::ics("Holidays").unwrap();
         let account_id = account.id.clone();
         let mut settings = AppSettings::default();
         settings.add_account(account).unwrap();
@@ -491,8 +490,7 @@ mod tests {
 
     #[test]
     fn expired_direct_account_needs_sign_in_and_gets_a_default_colour() {
-        let mut account =
-            AccountSettings::ics("Holidays", "https://example.test/holidays.ics").unwrap();
+        let mut account = AccountSettings::ics("Holidays").unwrap();
         account.status = AccountStatus::SignInAgain {
             reason: Some("token expired".to_owned()),
         };

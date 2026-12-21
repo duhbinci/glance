@@ -184,6 +184,23 @@ pub fn default_secret_store(data_dir: &Path) -> Box<dyn SecretStore> {
     }
 }
 
+/// Builds a platform secret store for one named secret in its own file, so it
+/// never shares a file with the calendar or helper credentials.
+pub fn named_secret_store(data_dir: &Path, stem: &str) -> Box<dyn SecretStore> {
+    #[cfg(target_os = "android")]
+    {
+        Box::new(AndroidKeystoreStore::new(
+            data_dir.join(format!("{stem}.bin")),
+        ))
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        Box::new(PlainFileSecretStore::new(
+            data_dir.join(format!("{stem}.txt")),
+        ))
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {

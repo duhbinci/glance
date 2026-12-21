@@ -44,7 +44,9 @@ impl SettingsHandle {
                     store = Some(opened);
                 }
                 Err(error) => {
-                    storage_status = format!("Settings unavailable: {error}");
+                    let message = format!("Settings unavailable: {error}");
+                    crate::logs::record("settings", &message);
+                    storage_status = message;
                 }
             }
         }
@@ -81,6 +83,7 @@ impl SettingsHandle {
             }
             Some(Err(error)) => {
                 let message = format!("Could not save settings: {error}");
+                crate::logs::record("settings", &message);
                 data.storage_status = message.clone();
                 return Err(message);
             }
@@ -136,7 +139,9 @@ fn mark_checked(data: &mut SettingsData, now: Timestamp) {
     match save_result {
         Some(Ok(())) | None => {}
         Some(Err(error)) => {
-            data.storage_status = format!("Could not save settings: {error}");
+            let message = format!("Could not save settings: {error}");
+            crate::logs::record("settings", &message);
+            data.storage_status = message;
         }
     }
 }
@@ -349,7 +354,9 @@ pub fn attach(ui: &GlanceApp, handle: SettingsHandle) {
                     data.dirty = true;
                 }
                 Some(Err(error)) => {
-                    data.storage_status = format!("Could not save settings: {error}");
+                    let message = format!("Could not save settings: {error}");
+                    crate::logs::record("settings", &message);
+                    data.storage_status = message;
                 }
                 None => {
                     data.settings = candidate;
@@ -385,7 +392,9 @@ pub fn attach(ui: &GlanceApp, handle: SettingsHandle) {
                     data.dirty = true;
                 }
                 Some(Err(error)) => {
-                    data.storage_status = format!("Could not reset settings: {error}");
+                    let message = format!("Could not reset settings: {error}");
+                    crate::logs::record("settings", &message);
+                    data.storage_status = message;
                 }
             }
             apply_ui(&ui, &data);
@@ -407,5 +416,233 @@ pub fn attach(ui: &GlanceApp, handle: SettingsHandle) {
         if due {
             trigger_check(ui, &shared, &platform, &weak);
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use glance_core::settings::SETTINGS_FILE;
+    use glance_core::update::UpdateArtifact;
+
+    use crate::test_platform::test_ui;
+
+    static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new() -> Self {
+            let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+            let path = std::env::temp_dir()
+                .join(format!("glance-settings-test-{}-{n}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn options(dir: &TempDir) -> Options {
+        Options {
+            data_dir: Some(dir.0.clone()),
+            ..Options::default()
+        }
+    }
+
+    fn data(dir: Option<&TempDir>) -> SettingsData {
+        SettingsData {
+            store: dir.map(|dir| SettingsStore::open(&dir.0).unwrap()),
+            settings: AppSettings::default(),
+            update: UpdateController::new(),
+            reset_confirm: false,
+            storage_status: String::new(),
+            dirty: false,
+        }
+    }
+
+    #[test]
+    fn open_loads_saved_settings_and_update_persists_and_marks_dirty() {
+        let dir = TempDir::new();
+        let handle = SettingsHandle::open(&options(&dir));
+        assert!(handle.settings().updates.auto_check);
+        assert!(!handle.take_dirty());
+
+        let updated = handle
+            .update(|settings| settings.updates.auto_check = false)
+            .unwrap();
+        assert!(!updated.updates.auto_check);
+        assert!(handle.take_dirty());
+        assert!(!handle.take_dirty(), "dirty clears after it is taken");
+
+        let reopened = SettingsHandle::open(&options(&dir));
+        assert!(!reopened.settings().updates.auto_check);
+    }
+
+    #[test]
+    fn without_a_data_dir_edits_stay_in_memory() {
+        let handle = SettingsHandle::open(&Options::default());
+        let updated = handle
+            .update(|settings| settings.clock.twelve_hour = false)
+            .unwrap();
+        assert!(!updated.clock.twelve_hour);
+        assert!(!handle.settings().clock.twelve_hour);
+        assert!(handle.take_dirty());
+    }
+
+    #[test]
+    fn a_failed_save_is_reported_and_keeps_the_old_settings() {
+        let dir = TempDir::new();
+        let handle = SettingsHandle::open(&options(&dir));
+        // A directory where the settings file belongs makes the next save fail.
+        std::fs::create_dir_all(dir.0.join(SETTINGS_FILE)).unwrap();
+        let error = handle
+            .update(|settings| settings.updates.auto_check = false)
+            .unwrap_err();
+        assert!(error.starts_with("Could not save settings:"));
+        assert!(handle.settings().updates.auto_check);
+        assert!(!handle.take_dirty());
+    }
+
+    #[test]
+    fn apply_ui_copies_about_and_update_values() {
+        let ui = test_ui();
+        let mut data = data(None);
+        data.storage_status = "Settings saved.".to_owned();
+        data.reset_confirm = true;
+        data.settings.updates.auto_check = false;
+        apply_ui(&ui, &data);
+        assert_eq!(ui.get_settings_app_version().as_str(), APP_VERSION);
+        assert_eq!(ui.get_settings_licence_text().as_str(), LICENCE_SUMMARY);
+        assert_eq!(ui.get_settings_slint_notice().as_str(), SLINT_NOTICE);
+        assert_eq!(ui.get_settings_font_notice().as_str(), FONT_NOTICE);
+        assert_eq!(ui.get_settings_update_status().as_str(), "Not checked yet");
+        assert!(!ui.get_settings_auto_check());
+        assert!(ui.get_settings_reset_confirm());
+        assert_eq!(ui.get_settings_storage_status().as_str(), "Settings saved.");
+        assert!(!ui.get_settings_busy());
+    }
+
+    #[test]
+    fn complete_check_records_state_and_last_checked() {
+        let dir = TempDir::new();
+        let now: Timestamp = "2026-12-21T10:00:00Z".parse().unwrap();
+
+        let mut up_to_date = data(Some(&dir));
+        complete_check(
+            &mut up_to_date,
+            CheckResult::UpToDate {
+                latest: "9.9.9".to_owned(),
+            },
+            now,
+        );
+        assert_eq!(
+            up_to_date.settings.updates.last_checked.as_deref(),
+            Some(now.to_string().as_str())
+        );
+        assert!(up_to_date.update.ui().status.contains("up to date"));
+
+        let mut available = data(Some(&dir));
+        complete_check(
+            &mut available,
+            CheckResult::Available {
+                version: "9.9.9".to_owned(),
+                notes: String::new(),
+                artifact: UpdateArtifact {
+                    abi: "arm64-v8a".to_owned(),
+                    url: "https://example.invalid/glance.apk".to_owned(),
+                    sha256: "0".repeat(64),
+                    size: 10,
+                    signer_sha256: None,
+                    signature: None,
+                },
+            },
+            now,
+        );
+        assert!(available.update.pending().is_some());
+        assert!(available.update.ui().can_download);
+        assert!(available.settings.updates.last_checked.is_some());
+
+        let mut no_artifact = data(Some(&dir));
+        complete_check(
+            &mut no_artifact,
+            CheckResult::NoArtifact {
+                latest: "9.9.9".to_owned(),
+                abi: "x86_64".to_owned(),
+            },
+            now,
+        );
+        assert!(no_artifact.update.ui().status.contains("No update"));
+        assert!(no_artifact.settings.updates.last_checked.is_some());
+
+        let mut failed = data(Some(&dir));
+        complete_check(
+            &mut failed,
+            CheckResult::Failed {
+                message: "offline".to_owned(),
+            },
+            now,
+        );
+        assert!(failed.update.ui().status.contains("failed"));
+        assert!(failed.settings.updates.last_checked.is_none());
+    }
+
+    #[test]
+    fn mark_checked_reports_a_save_error() {
+        let dir = TempDir::new();
+        let mut data = data(Some(&dir));
+        std::fs::create_dir_all(dir.0.join(SETTINGS_FILE)).unwrap();
+        mark_checked(&mut data, Timestamp::now());
+        assert!(data.storage_status.starts_with("Could not save settings:"));
+    }
+
+    #[test]
+    fn attach_toggles_auto_check_and_resets_after_two_taps() {
+        let dir = TempDir::new();
+        let ui = test_ui();
+        let handle = SettingsHandle::open(&options(&dir));
+        attach(&ui, handle.clone());
+
+        let initial = ui.get_settings_auto_check();
+        ui.invoke_settings_toggle_auto_check();
+        assert_eq!(ui.get_settings_auto_check(), !initial);
+        assert!(handle.take_dirty());
+
+        ui.invoke_settings_reset_requested();
+        assert!(ui.get_settings_reset_confirm());
+        assert!(
+            ui.get_settings_storage_status()
+                .as_str()
+                .contains("Tap Reset again")
+        );
+        ui.invoke_settings_reset_requested();
+        assert!(!ui.get_settings_reset_confirm());
+        assert_eq!(
+            ui.get_settings_storage_status().as_str(),
+            "Settings reset to defaults."
+        );
+        assert!(ui.get_settings_auto_check());
+        assert!(handle.take_dirty());
+    }
+
+    #[test]
+    fn a_poisoned_lock_still_returns_the_data() {
+        let shared = Arc::new(Mutex::new(data(None)));
+        let clone = Arc::clone(&shared);
+        let _ = std::thread::spawn(move || {
+            let _guard = clone.lock().unwrap();
+            panic!("poison the lock");
+        })
+        .join();
+        assert!(shared.is_poisoned());
+        assert_eq!(lock_data(&shared).settings, AppSettings::default());
     }
 }
