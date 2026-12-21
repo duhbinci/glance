@@ -538,6 +538,10 @@ mod tests {
     }
 
     fn stub(id: &str, topics: &[&str]) -> Box<dyn Module> {
+        stub_full(id, topics, &[])
+    }
+
+    fn stub_full(id: &str, topics: &[&str], actions: &[(&str, &str)]) -> Box<dyn Module> {
         Box::new(StubModule {
             info: ModuleInfo {
                 id: Ident::parse(id).unwrap(),
@@ -545,7 +549,13 @@ mod tests {
                     .iter()
                     .map(|topic| Topic::parse(topic).unwrap())
                     .collect(),
-                actions: Vec::new(),
+                actions: actions
+                    .iter()
+                    .map(|(id, label)| glance_protocol::Action {
+                        id: Ident::parse(id).unwrap(),
+                        label: (*label).to_string(),
+                    })
+                    .collect(),
             },
         })
     }
@@ -663,5 +673,190 @@ mod tests {
         assert!(replaced.is_empty());
         assert!(!hub.is_wanted(&known));
         hub.remove_subscriber(id);
+    }
+
+    #[test]
+    fn action_permission_checks_the_granted_permissions() {
+        let media = ActionPermission::Media;
+        assert!(media.allowed(&Permissions {
+            media: true,
+            ..Permissions::default()
+        }));
+        assert!(!media.allowed(&Permissions::default()));
+        let actions = ActionPermission::Actions;
+        assert!(actions.allowed(&Permissions {
+            actions: true,
+            ..Permissions::default()
+        }));
+        assert!(!actions.allowed(&Permissions::default()));
+    }
+
+    fn hub_error(modules: Vec<Box<dyn Module>>) -> HubError {
+        match Hub::new(modules) {
+            Err(error) => error,
+            Ok(_) => panic!("expected a hub error"),
+        }
+    }
+
+    #[test]
+    fn module_and_topic_limits_are_rejected() {
+        let topics: Vec<String> = (0..65).map(|index| format!("t{index}")).collect();
+        let topics: Vec<&str> = topics.iter().map(String::as_str).collect();
+        let error = hub_error(vec![stub("one", &topics)]);
+        assert!(matches!(error, HubError::TooManyItems(id) if id.as_str() == "one"));
+
+        let actions: Vec<(String, String)> = (0..65)
+            .map(|index| (format!("a{index}"), format!("Action {index}")))
+            .collect();
+        let actions: Vec<(&str, &str)> = actions
+            .iter()
+            .map(|(id, label)| (id.as_str(), label.as_str()))
+            .collect();
+        let error = hub_error(vec![stub_full("one", &[], &actions)]);
+        assert!(matches!(error, HubError::TooManyItems(id) if id.as_str() == "one"));
+
+        for actions in [
+            vec![("ping", "")],
+            vec![("ping", "Ping"), ("ping", "Again")],
+        ] {
+            let error = hub_error(vec![stub_full("one", &[], &actions)]);
+            assert!(matches!(error, HubError::InvalidMetadata));
+        }
+        let long_label = "l".repeat(65);
+        let error = hub_error(vec![stub_full("one", &[], &[("ping", &long_label)])]);
+        assert!(matches!(error, HubError::InvalidMetadata));
+    }
+
+    #[test]
+    fn module_and_action_lookups() {
+        let (hub, _runtimes) =
+            Hub::new(vec![stub_full("one", &["system"], &[("ping", "Ping")])]).unwrap();
+        let one = Ident::parse("one").unwrap();
+        let two = Ident::parse("two").unwrap();
+        let ping = Ident::parse("ping").unwrap();
+        let other = Ident::parse("other").unwrap();
+        assert!(hub.has_module(&one));
+        assert!(!hub.has_module(&two));
+        assert!(hub.has_action(&one, &ping));
+        assert!(!hub.has_action(&one, &other));
+        assert!(!hub.has_action(&two, &ping));
+
+        let target = hub.resolve_action(&one, &ping).unwrap();
+        assert_eq!(target.permission, ActionPermission::Actions);
+        assert!(hub.resolve_action(&one, &other).is_none());
+        assert!(hub.resolve_action(&two, &ping).is_none());
+
+        let infos = hub.modules_info();
+        assert_eq!(infos.len(), 1);
+        assert_eq!(infos[0].id.as_str(), "one");
+        assert_eq!(infos[0].topics[0].as_str(), "system");
+        assert_eq!(infos[0].actions[0].label, "Ping");
+    }
+
+    #[test]
+    fn subscriptions_move_between_topics() {
+        let (hub, _runtimes) = Hub::new(vec![stub("one", &["system", "other"])]).unwrap();
+        let system = Topic::parse("system").unwrap();
+        let other = Topic::parse("other").unwrap();
+        let (id, clean) = hub.register_subscriber(std::slice::from_ref(&system));
+        assert_eq!(clean, vec![system.clone()]);
+        assert!(hub.is_wanted(&system));
+        let clean = hub.set_subscriptions(id, std::slice::from_ref(&other));
+        assert_eq!(clean, vec![other.clone()]);
+        assert!(!hub.is_wanted(&system));
+        assert!(hub.is_wanted(&other));
+        hub.remove_subscriber(id);
+        assert!(!hub.is_wanted(&other));
+        // Removing twice and setting an unknown id change nothing.
+        hub.remove_subscriber(id);
+        assert!(hub.set_subscriptions(id, &[system]).is_empty());
+    }
+
+    #[tokio::test]
+    async fn wanted_wakes_when_a_phone_subscribes() {
+        let (hub, _runtimes) = Hub::new(vec![stub("one", &["system"])]).unwrap();
+        let topic = Topic::parse("system").unwrap();
+        let waiting = tokio::spawn({
+            let hub = hub.clone();
+            let topic = topic.clone();
+            async move { hub.wanted(&topic).await }
+        });
+        let (id, _) = hub.register_subscriber(&[topic]);
+        tokio::time::timeout(Duration::from_secs(1), waiting)
+            .await
+            .unwrap()
+            .unwrap();
+        hub.remove_subscriber(id);
+    }
+
+    #[tokio::test]
+    async fn module_context_publishes_and_sees_subscriptions() {
+        let (hub, runtimes) = Hub::new(vec![stub("one", &["system"])]).unwrap();
+        let (_module, ctx) = &runtimes[0];
+        let topic = Topic::parse("system").unwrap();
+        assert!(!ctx.is_wanted(&topic));
+        let (id, _) = hub.register_subscriber(std::slice::from_ref(&topic));
+        assert!(ctx.is_wanted(&topic));
+        ctx.publish(&topic, json!({"n": 1}), Duration::from_secs(5));
+        let mut sent = HashMap::new();
+        let updates = hub.pending_updates(
+            std::slice::from_ref(&topic),
+            &mut sent,
+            true,
+            Instant::now(),
+        );
+        assert_eq!(updates.len(), 1);
+        assert_eq!(updates[0].value, json!({"n": 1}));
+        hub.remove_subscriber(id);
+    }
+
+    #[test]
+    fn publish_from_the_wrong_module_is_ignored() {
+        let (hub, _runtimes) = Hub::new(vec![stub("one", &["system"])]).unwrap();
+        let topic = Topic::parse("system").unwrap();
+        hub.publish(
+            &Ident::parse("two").unwrap(),
+            &topic,
+            json!({"x": 1}),
+            Duration::from_secs(1),
+            Instant::now(),
+        );
+        let mut sent = HashMap::new();
+        assert!(
+            hub.pending_updates(&[topic], &mut sent, true, Instant::now())
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn module_snapshots_show_last_age() {
+        let (hub, _runtimes) = Hub::new(vec![stub("one", &["system", "other"])]).unwrap();
+        let snapshots = hub.module_snapshots();
+        assert_eq!(snapshots.len(), 1);
+        assert_eq!(snapshots[0].id.as_str(), "one");
+        assert!(
+            snapshots[0]
+                .topics
+                .iter()
+                .all(|topic| topic.last_age.is_none())
+        );
+
+        hub.publish(
+            &Ident::parse("one").unwrap(),
+            &Topic::parse("system").unwrap(),
+            json!(1),
+            Duration::from_secs(60),
+            Instant::now(),
+        );
+        let snapshots = hub.module_snapshots();
+        assert!(snapshots[0].topics[0].last_age.is_some());
+        assert!(snapshots[0].topics[1].last_age.is_none());
+    }
+
+    #[tokio::test]
+    async fn default_action_handler_refuses() {
+        let module = stub("one", &[]);
+        let outcome = module.handle_action(&Ident::parse("ping").unwrap()).await;
+        assert_eq!(outcome, Err("action is not available".to_string()));
     }
 }

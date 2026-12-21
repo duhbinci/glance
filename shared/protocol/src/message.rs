@@ -8,6 +8,9 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::pairing::Proof;
+use crate::provision::{
+    MAX_PROVISION_ERROR_CHARS, ProvisionKind, SecretText, is_valid_provision_value,
+};
 use crate::secret::Secret;
 use crate::{is_valid_ident, is_valid_name};
 
@@ -308,6 +311,16 @@ pub enum ClientMessage {
         #[serde(rename = "deadlineMs")]
         deadline_ms: u64,
     },
+    /// Answer to a `provision` message. Only sent to helpers that sent `provision`.
+    ProvisionResult {
+        /// Id from the `provision` message.
+        id: u64,
+        /// True when the phone stored the value.
+        ok: bool,
+        /// Readable reason on failure or refusal (never contains the value).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
 }
 
 /// Messages sent by the helper.
@@ -367,9 +380,34 @@ pub enum ServerMessage {
         /// Why the helper refused.
         reason: RefusedReason,
     },
+    /// Pushes a secret or setting to the phone. Only sent to phones paired with the
+    /// provision permission. The phone answers with `provision_result`.
+    Provision {
+        /// Id chosen by the helper, echoed in `provision_result`.
+        id: u64,
+        /// Item schema version (see `PROVISION_SCHEMA`).
+        schema: u16,
+        /// What the value is.
+        item: ProvisionKind,
+        /// Optional user label, e.g. an account name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        /// The secret value. At most 8 KiB.
+        value: SecretText,
+        /// Replace an existing value of the same kind and name.
+        #[serde(default)]
+        replace: bool,
+        /// The phone must ask the user on screen before storing.
+        #[serde(rename = "requiresConfirmation", default = "default_true")]
+        requires_confirmation: bool,
+    },
     /// A server message type added after this protocol version.
     #[serde(other)]
     Unknown,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// Reason a helper refused a connection.
@@ -421,6 +459,9 @@ pub enum DecodeError {
     /// Command error text is too long.
     #[error("error text is too long")]
     ErrorTooLong,
+    /// Provision item or value is invalid or too large.
+    #[error("invalid provision item")]
+    InvalidProvision,
 }
 
 /// Decodes and validates one client message.
@@ -473,6 +514,12 @@ fn validate_client(message: &ClientMessage) -> Result<(), DecodeError> {
         }
         ClientMessage::Pair { device_name, .. } => validate_name(device_name),
         ClientMessage::Command { .. } => Ok(()),
+        ClientMessage::ProvisionResult { error, .. } => match error {
+            Some(text) if text.chars().count() > MAX_PROVISION_ERROR_CHARS => {
+                Err(DecodeError::ErrorTooLong)
+            }
+            _ => Ok(()),
+        },
     }
 }
 
@@ -502,6 +549,17 @@ fn validate_server(message: &ServerMessage) -> Result<(), DecodeError> {
             Some(text) if text.chars().count() > 256 => Err(DecodeError::ErrorTooLong),
             _ => Ok(()),
         },
+        ServerMessage::Provision {
+            item, name, value, ..
+        } => {
+            if !item.is_valid() || !is_valid_provision_value(value) {
+                return Err(DecodeError::InvalidProvision);
+            }
+            if let Some(name) = name {
+                validate_name(name).map_err(|_| DecodeError::InvalidProvision)?;
+            }
+            Ok(())
+        }
         ServerMessage::Unknown => Ok(()),
     }
 }

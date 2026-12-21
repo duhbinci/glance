@@ -44,6 +44,8 @@ pub enum PairingOutcome {
         name: String,
         /// Permissions granted by the open code.
         permissions: Permissions,
+        /// Whether the phone may receive provisioned secrets.
+        provision: bool,
     },
     /// The two-minute lifetime passed.
     Expired,
@@ -70,14 +72,20 @@ pub struct PairingClaim {
     pub helper_proof: Proof,
     /// Permissions the new phone receives.
     pub permissions: Permissions,
+    /// Whether the new phone may receive provisioned secrets.
+    pub provision: bool,
 }
 
 impl PairingClaim {
     /// Marks the pairing successful after the phone is safely saved.
     pub fn complete(self, name: String) {
         let permissions = self.permissions;
-        self.sender
-            .send_replace(PairingOutcome::Paired { name, permissions });
+        let provision = self.provision;
+        self.sender.send_replace(PairingOutcome::Paired {
+            name,
+            permissions,
+            provision,
+        });
     }
 
     /// Marks a claimed pairing cancelled when saving the phone failed.
@@ -91,6 +99,7 @@ struct OpenEntry {
     deadline: Instant,
     code: PairingCode,
     permissions: Permissions,
+    provision: bool,
     sender: watch::Sender<PairingOutcome>,
 }
 
@@ -195,7 +204,18 @@ impl PairingManager {
     /// Opens a new code, replacing any previous one and resetting address tries.
     pub fn open(
         &self,
+        permissions: Permissions,
+        addresses: Vec<String>,
+        now: Instant,
+    ) -> Result<PairingHandle, PairingOpenError> {
+        self.open_with(permissions, false, addresses, now)
+    }
+
+    /// Opens a new code that may also grant the provision permission.
+    pub fn open_with(
+        &self,
         mut permissions: Permissions,
+        provision: bool,
         addresses: Vec<String>,
         now: Instant,
     ) -> Result<PairingHandle, PairingOpenError> {
@@ -225,6 +245,7 @@ impl PairingManager {
             deadline,
             code,
             permissions,
+            provision,
             sender,
         });
         drop(inner);
@@ -279,6 +300,7 @@ impl PairingManager {
         if phone_proof.matches(&expected) {
             let helper_proof = open.code.helper_proof(&self.fingerprint);
             let permissions = open.permissions;
+            let provision = open.provision;
             let Some(open) = inner.open.take() else {
                 return Err(PairFailure::PairingClosed);
             };
@@ -286,6 +308,7 @@ impl PairingManager {
                 sender: open.sender,
                 helper_proof,
                 permissions,
+                provision,
             });
         }
 
@@ -449,7 +472,8 @@ mod tests {
                     view: true,
                     media: true,
                     actions: false
-                }
+                },
+                provision: false,
             }
         );
     }
@@ -642,5 +666,51 @@ mod tests {
         );
         let later = now + Duration::from_secs(1);
         assert!(manager.try_pair(unknown, later, &right).is_ok());
+    }
+
+    #[test]
+    fn identity_getters_return_the_configured_values() {
+        let manager = manager();
+        assert_eq!(manager.helper_id().as_str(), "h0123456789abcdef");
+        assert_eq!(manager.fingerprint(), [9u8; 32]);
+    }
+
+    #[tokio::test]
+    async fn open_with_grants_provision_and_claim_carries_it() {
+        let now = Instant::now();
+        let manager = manager();
+        let handle = manager
+            .open_with(
+                Permissions::default(),
+                true,
+                vec!["192.0.2.10:1".to_string()],
+                now,
+            )
+            .unwrap();
+        assert!(handle.offer().code.display().contains('-'));
+        let proof = handle.offer().code.phone_proof(&handle.offer().fingerprint);
+        let claim = manager
+            .try_pair(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)), now, &proof)
+            .unwrap();
+        assert!(claim.provision);
+        assert!(claim.permissions.view);
+        claim.abort();
+        let mut handle = handle;
+        assert_eq!(handle.wait().await, PairingOutcome::Cancelled);
+    }
+
+    #[test]
+    fn cancelling_an_old_handle_keeps_the_new_code() {
+        let now = Instant::now();
+        let manager = manager();
+        let mut old = open(&manager, now);
+        let new = open(&manager, now);
+        old.cancel();
+        let proof = new.offer().code.phone_proof(&new.offer().fingerprint);
+        assert!(
+            manager
+                .try_pair(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)), now, &proof)
+                .is_ok()
+        );
     }
 }

@@ -359,8 +359,20 @@ fn http_agent() -> ureq::Agent {
     let config = ureq::Agent::config_builder()
         .timeout_global(Some(REQUEST_TIMEOUT))
         .tls_config(tls)
+        .ip_family(ip_family())
         .build();
     config.into()
+}
+
+/// On Android, dual-stack Wi-Fi networks can reject the IPv6 route for hosts with AAAA
+/// records (geocoding-api.open-meteo.com) with `EACCES` instead of falling through; the
+/// weather endpoints always answer over IPv4, so pin the family there.
+fn ip_family() -> ureq::config::IpFamily {
+    if cfg!(target_os = "android") {
+        ureq::config::IpFamily::Ipv4Only
+    } else {
+        ureq::config::IpFamily::Any
+    }
 }
 
 #[allow(deprecated)]
@@ -657,7 +669,7 @@ pub fn parse_wttr(body: &str) -> Result<Weather, WeatherError> {
                 .collect()
         })
         .unwrap_or_default();
-    let current_hour = local_hour().to_string();
+    let current_hour = format!("{:02}", local_hour());
     let precipitation_probability = hourly
         .iter()
         .find(|hour| hour.time.starts_with(&current_hour))
@@ -692,9 +704,18 @@ fn local_hour() -> i32 {
 }
 
 fn format_hour(raw: &str) -> String {
-    match raw.parse::<i32>().ok() {
-        Some(hour) => format!("{hour:02}:00"),
-        None => String::new(),
+    // wttr.in sends the hour as HHMM without leading zeros, such as "0", "600" or "2130".
+    match raw.trim().parse::<u32>().ok() {
+        Some(value) if value <= 2359 => {
+            let hour = value / 100;
+            let minute = value % 100;
+            if hour < 24 && minute < 60 {
+                format!("{hour:02}:{minute:02}")
+            } else {
+                String::new()
+            }
+        }
+        _ => String::new(),
     }
 }
 
@@ -937,5 +958,377 @@ mod tests {
     fn open_meteo_error_body_is_reported() {
         let error = parse_open_meteo(r#"{"error":true,"reason":"bad coordinate"}"#).unwrap_err();
         assert!(matches!(error, WeatherError::Parse { .. }));
+    }
+
+    fn weather(current: Option<&str>, sunrise: Option<&str>, sunset: Option<&str>) -> Weather {
+        Weather {
+            temperature_c: 20.0,
+            high_c: None,
+            low_c: None,
+            mood: "clear".to_string(),
+            weather_code: None,
+            is_day: true,
+            current_time: current.map(str::to_string),
+            precipitation_mm: 0.0,
+            precipitation_probability: None,
+            sunrise: sunrise.map(str::to_string),
+            sunset: sunset.map(str::to_string),
+            hourly: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn phase_uses_sunrise_and_sunset() {
+        let at = |now| weather(Some(now), Some("06:00"), Some("18:00"));
+        assert_eq!(at("00:00").phase(), Some("night"));
+        assert_eq!(at("05:59").phase(), Some("night"));
+        assert_eq!(at("06:00").phase(), Some("dawn"));
+        assert_eq!(at("07:14").phase(), Some("dawn"));
+        assert_eq!(at("07:15").phase(), Some("day"));
+        assert_eq!(at("16:44").phase(), Some("day"));
+        assert_eq!(at("16:45").phase(), Some("dusk"));
+        assert_eq!(at("17:59").phase(), Some("dusk"));
+        assert_eq!(at("18:00").phase(), Some("night"));
+    }
+
+    #[test]
+    fn phase_falls_back_when_sun_times_are_unusable() {
+        // Sunrise after sunset: the pair is ignored and the time-of-day heuristic is used.
+        assert_eq!(
+            weather(Some("10:00"), Some("20:00"), Some("06:00")).phase(),
+            Some("day")
+        );
+        let heuristic = |now: &str| weather(Some(now), None, None).phase();
+        assert_eq!(heuristic("05:30"), Some("dawn"));
+        assert_eq!(heuristic("06:59"), Some("dawn"));
+        assert_eq!(heuristic("07:00"), Some("day"));
+        assert_eq!(heuristic("16:59"), Some("day"));
+        assert_eq!(heuristic("17:00"), Some("dusk"));
+        assert_eq!(heuristic("18:59"), Some("dusk"));
+        assert_eq!(heuristic("19:00"), Some("night"));
+        assert_eq!(heuristic("04:59"), Some("night"));
+        assert_eq!(weather(None, None, None).phase(), None);
+    }
+
+    #[test]
+    fn minutes_of_day_rejects_bad_times() {
+        assert_eq!(minutes_of_day("00:00"), Some(0));
+        assert_eq!(minutes_of_day(" 23:59 "), Some(23 * 60 + 59));
+        assert_eq!(minutes_of_day("12:30:45"), Some(12 * 60 + 30));
+        assert_eq!(minutes_of_day("24:00"), None);
+        assert_eq!(minutes_of_day("12:60"), None);
+        assert_eq!(minutes_of_day("-1:30"), None);
+        assert_eq!(minutes_of_day("nope"), None);
+        assert_eq!(minutes_of_day("12"), None);
+    }
+
+    #[test]
+    fn now_unix_seconds_is_a_recent_epoch() {
+        assert!(now_unix_seconds() > 1_700_000_000);
+    }
+
+    #[test]
+    fn conditions_and_wmo_codes_cover_every_mood() {
+        for (mood, text) in [
+            ("clear", "Clear"),
+            ("partly", "Partly cloudy"),
+            ("overcast", "Overcast"),
+            ("haze", "Haze"),
+            ("fog", "Fog"),
+            ("drizzle", "Drizzle"),
+            ("rain", "Rain"),
+            ("snow", "Snow"),
+            ("storm", "Storm"),
+        ] {
+            assert_eq!(condition_for_mood(mood), text);
+        }
+        assert_eq!(condition_for_mood("future-mood"), "");
+        assert_eq!(mood_for_wmo(1234), "partly");
+        for code in [
+            0, 1, 2, 3, 45, 48, 51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 71, 73, 75, 77, 80, 81, 82,
+            85, 86, 95, 96, 99,
+        ] {
+            assert_ne!(condition_for_mood(mood_for_wmo(code)), "", "code {code}");
+        }
+    }
+
+    #[test]
+    fn weather_accessors_round_and_default() {
+        let mut weather = weather(None, None, None);
+        weather.temperature_c = 18.5;
+        weather.high_c = Some(21.5);
+        weather.low_c = Some(-0.4);
+        assert_eq!(weather.temperature_rounded(), 19);
+        assert_eq!(weather.high_rounded(), Some(22));
+        assert_eq!(weather.low_rounded(), Some(0));
+        assert_eq!(weather.condition(), "Clear");
+        weather.mood = "future".to_string();
+        assert_eq!(weather.condition(), "");
+        weather.high_c = None;
+        weather.low_c = None;
+        assert_eq!(weather.high_rounded(), None);
+        assert_eq!(weather.low_rounded(), None);
+    }
+
+    #[test]
+    fn place_rounding_handles_negative_coordinates() {
+        let place = Place::new("spot", "P", "", "UTC", -27.7172, -85.324);
+        assert_eq!(place.rounded_coordinates(), (-27.7, -85.3));
+        assert_eq!(place.rounded().id, "spot");
+        assert_eq!(
+            Place::new("p", "P", "", "UTC", 0.04, 0.06).rounded_coordinates(),
+            (0.0, 0.1)
+        );
+    }
+
+    #[test]
+    fn geocoding_url_trims_and_encodes_reserved_characters() {
+        let url = geocoding_url("  Zürich & 'x'  ");
+        assert!(url.contains("name=Z%C3%BCrich%20%26%20%27x%27"), "{url}");
+        assert!(url.ends_with("count=5&language=en&format=json"));
+    }
+
+    #[test]
+    fn open_meteo_rejects_malformed_documents() {
+        assert!(matches!(
+            parse_open_meteo("not json"),
+            Err(WeatherError::Parse { .. })
+        ));
+        assert_eq!(
+            parse_open_meteo("{}").unwrap_err().to_string(),
+            "invalid weather response: missing current weather"
+        );
+        assert_eq!(
+            parse_open_meteo(r#"{"current": {"is_day": 1}}"#)
+                .unwrap_err()
+                .to_string(),
+            "invalid weather response: missing temperature"
+        );
+        // A non-string `error` field is not the provider's error format.
+        assert!(matches!(
+            parse_open_meteo(r#"{"error": 42}"#),
+            Err(WeatherError::Parse { .. })
+        ));
+        // Wrong field types are reported as parse errors.
+        assert!(matches!(
+            parse_open_meteo(r#"{"current": {"temperature_2m": "warm"}}"#),
+            Err(WeatherError::Parse { .. })
+        ));
+    }
+
+    #[test]
+    fn open_meteo_defaults_and_partial_hourly_are_tolerated() {
+        let weather = parse_open_meteo(
+            r#"{
+                "current": {"temperature_2m": 5, "time": "2026-12-16T14:05"},
+                "daily": {
+                    "weather_code": [],
+                    "temperature_2m_max": [],
+                    "temperature_2m_min": [],
+                    "sunrise": ["06:45"],
+                    "sunset": ["2026-12-16T17:12:59"]
+                },
+                "hourly": {
+                    "time": [null, "2026-12-16T14:00", "14:30", "14x"],
+                    "precipitation_probability": [99, 40],
+                    "precipitation": [9.9, 0.5]
+                }
+            }"#,
+        )
+        .unwrap();
+        assert!(weather.is_day, "missing is_day defaults to daytime");
+        assert_eq!(weather.mood, "partly");
+        assert_eq!(weather.weather_code, None);
+        assert_eq!(weather.high_c, None);
+        assert_eq!(weather.low_c, None);
+        assert_eq!(weather.sunrise.as_deref(), Some("06:45"));
+        assert_eq!(weather.sunset.as_deref(), Some("17:12"));
+        assert_eq!(weather.hourly.len(), 3);
+        assert_eq!(weather.hourly[0].time, "14:00");
+        assert_eq!(weather.hourly[0].precipitation_probability, Some(40.0));
+        assert_eq!(weather.hourly[0].precipitation_mm, Some(0.5));
+        assert_eq!(weather.hourly[1].time, "14:30");
+        assert_eq!(weather.hourly[1].precipitation_probability, None);
+        assert_eq!(weather.hourly[1].precipitation_mm, None);
+        assert_eq!(weather.hourly[2].time, "14x");
+        // The outlook follows the observation hour, not midnight.
+        assert_eq!(weather.precipitation_probability, Some(40.0));
+
+        let no_time = parse_open_meteo(
+            r#"{"current":{"temperature_2m":1}, "hourly":{"time":["14:00"],"precipitation_probability":[40]}}"#,
+        )
+        .unwrap();
+        assert_eq!(no_time.precipitation_probability, None);
+
+        let night = parse_open_meteo(r#"{"current": {"temperature_2m": 1, "is_day": 0}}"#).unwrap();
+        assert!(!night.is_day);
+    }
+
+    #[test]
+    fn open_meteo_weather_code_prefers_current_then_daily() {
+        let current = parse_open_meteo(
+            r#"{"current":{"temperature_2m":1,"weather_code":95},"daily":{"weather_code":[3]}}"#,
+        )
+        .unwrap();
+        assert_eq!(current.weather_code, Some(95));
+        assert_eq!(current.mood, "storm");
+        let daily =
+            parse_open_meteo(r#"{"current":{"temperature_2m":1},"daily":{"weather_code":[71]}}"#)
+                .unwrap();
+        assert_eq!(daily.weather_code, Some(71));
+        assert_eq!(daily.mood, "snow");
+    }
+
+    #[test]
+    fn wttr_rejects_malformed_documents() {
+        assert!(matches!(
+            parse_wttr("nope"),
+            Err(WeatherError::Parse { .. })
+        ));
+        assert_eq!(
+            parse_wttr("{}").unwrap_err().to_string(),
+            "invalid weather response: missing current condition"
+        );
+        assert_eq!(
+            parse_wttr(r#"{"current_condition":[{}]}"#)
+                .unwrap_err()
+                .to_string(),
+            "invalid weather response: missing temperature"
+        );
+        assert_eq!(
+            parse_wttr(r#"{"current_condition":[{"temp_C":"warm"}]}"#)
+                .unwrap_err()
+                .to_string(),
+            "invalid weather response: missing temperature"
+        );
+    }
+
+    #[test]
+    fn wttr_defaults_and_hourly_edge_cases() {
+        let weather = parse_wttr(
+            r#"{"current_condition":[{"temp_C":" 12.5 ","precipMM":"bad","weatherDesc":[{"value":"Mist"}]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(weather.temperature_c, 12.5);
+        assert_eq!(weather.precipitation_mm, 0.0);
+        assert_eq!(weather.mood, "fog");
+        assert_eq!(weather.high_c, None);
+        assert_eq!(weather.low_c, None);
+        assert!(weather.hourly.is_empty());
+        assert_eq!(weather.precipitation_probability, None);
+        assert!(weather.is_day);
+        assert_eq!(weather.current_time, None);
+        assert_eq!(weather.sunrise, None);
+
+        // An unparsable hour keeps an empty time; the outlook falls back to the first hour.
+        let invalid_hour = parse_wttr(
+            r#"{"current_condition":[{"temp_C":"1"}],"weather":[{"hourly":[{"time":"bad","chanceofrain":"42"}]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(invalid_hour.hourly.len(), 1);
+        assert_eq!(invalid_hour.hourly[0].time, "");
+        assert_eq!(invalid_hour.precipitation_probability, Some(42.0));
+
+        let formatted = parse_wttr(
+            r#"{"current_condition":[{"temp_C":"1"}],"weather":[{"hourly":[
+                {"time":"600","chanceofrain":"42"},
+                {"time":"1200","chanceofrain":"42"}
+            ]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(formatted.hourly[0].time, "06:00");
+        assert_eq!(formatted.hourly[1].time, "12:00");
+        assert_eq!(formatted.precipitation_probability, Some(42.0));
+
+        // Hours outside a day are dropped to an empty time.
+        let out_of_range = parse_wttr(
+            r#"{"current_condition":[{"temp_C":"1"}],"weather":[{"hourly":[{"time":"1260"}]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(out_of_range.hourly[0].time, "");
+    }
+
+    #[test]
+    fn wttr_moods_come_from_codes_then_descriptions() {
+        assert_eq!(mood_for_text(Some(113), "Rain"), "clear");
+        assert_eq!(mood_for_text(Some(116), ""), "partly");
+        assert_eq!(mood_for_text(Some(119), ""), "overcast");
+        assert_eq!(mood_for_text(Some(122), ""), "overcast");
+        assert_eq!(mood_for_text(Some(143), ""), "fog");
+        assert_eq!(mood_for_text(Some(227), ""), "snow");
+        assert_eq!(mood_for_text(Some(200), "Sunny"), "storm");
+        assert_eq!(mood_for_text(Some(176), ""), "rain");
+        // Unknown codes fall back to the description.
+        assert_eq!(mood_for_text(Some(999), "Light Rain"), "rain");
+        assert_eq!(mood_for_text(None, "Thunderstorm"), "storm");
+        assert_eq!(mood_for_text(None, "Snow showers"), "snow");
+        assert_eq!(mood_for_text(None, "Sleet"), "snow");
+        assert_eq!(mood_for_text(None, "Ice pellets"), "snow");
+        assert_eq!(mood_for_text(None, "Drizzle"), "drizzle");
+        assert_eq!(mood_for_text(None, "Showers"), "rain");
+        assert_eq!(mood_for_text(None, "Mist"), "fog");
+        assert_eq!(mood_for_text(None, "Smoke"), "haze");
+        assert_eq!(mood_for_text(None, "Cloudy"), "overcast");
+        assert_eq!(mood_for_text(None, "Sunny"), "clear");
+        assert_eq!(mood_for_text(None, "Clear"), "clear");
+        assert_eq!(mood_for_text(None, "Weird"), "partly");
+        assert_eq!(mood_for_text(None, ""), "partly");
+    }
+
+    #[test]
+    fn geocoding_handles_errors_and_optional_fields() {
+        assert!(matches!(
+            parse_geocoding("nope"),
+            Err(WeatherError::Parse { .. })
+        ));
+        assert!(parse_geocoding("{}").unwrap().is_empty());
+        assert!(parse_geocoding(r#"{"results": [{"name": "X"}]}"#).is_err());
+        let places = parse_geocoding(
+            r#"{"results": [
+                {"name": "Somewhere", "latitude": -27.7172, "longitude": -85.324,
+                 "admin1": "  ", "country": "Nepal"}
+            ]}"#,
+        )
+        .unwrap();
+        assert_eq!(places.len(), 1);
+        assert_eq!(places[0].id, "place--27.7--85.3");
+        assert_eq!(places[0].region, "Nepal");
+        assert_eq!(places[0].timezone, "UTC");
+        assert_eq!(places[0].latitude, -27.7);
+        assert_eq!(places[0].longitude, -85.3);
+    }
+
+    #[test]
+    fn open_meteo_string_error_is_reported() {
+        let error = parse_open_meteo(r#"{"error":"bad coordinate"}"#).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "invalid weather response: bad coordinate"
+        );
+    }
+
+    #[test]
+    fn wttr_outlook_prefers_the_current_hour() {
+        let hour = local_hour();
+        let other = (hour + 1) % 24;
+        let body = format!(
+            r#"{{"current_condition":[{{"temp_C":"1"}}],"weather":[{{"hourly":[
+                {{"time":"{other}00","chanceofrain":"99"}},
+                {{"time":"{hour:02}00","chanceofrain":"42"}}
+            ]}}]}}"#
+        );
+        let weather = parse_wttr(&body).unwrap();
+        assert_eq!(weather.precipitation_probability, Some(42.0));
+    }
+
+    #[test]
+    fn cache_age_never_goes_negative_and_coordinates_match_at_the_margin() {
+        let cached = CachedWeather::new(&place(), "wttr.in", weather(None, None, None), 5_000);
+        assert_eq!(cached.age_seconds(4_000), 0);
+        assert!(cached.is_fresh(4_000));
+        assert!(cached.matches(&Place::new("near", "Near", "", "UTC", 27.85, 85.324)));
+        assert!(!cached.matches(&Place::new("far", "Far", "", "UTC", 27.87, 85.324)));
+        // Matching by id ignores the coordinates.
+        assert!(cached.matches(&Place::new("home", "Elsewhere", "", "UTC", 0.0, 0.0)));
     }
 }

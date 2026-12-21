@@ -1451,7 +1451,7 @@ fn layout_unknown(
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
-    use crate::custom::page::{GridRect, parse_page_toml};
+    use crate::custom::page::{GridRect, GridSize, parse_page_toml};
     use serde_json::json;
 
     const RACK: &str = r#"
@@ -1670,5 +1670,598 @@ value = "legion/system.load"
         let model = layout_page(&page, &context(800.0, 360.0, Insets::default()));
         assert!(model.widgets[0].placeholder);
         assert_eq!(model.widgets[0].value_text, MISSING_PLACEHOLDER);
+    }
+
+    #[test]
+    fn orientation_rect_and_feed_helpers() {
+        assert_eq!(Orientation::from_size(10.0, 20.0), Orientation::Portrait);
+        assert_eq!(Orientation::from_size(20.0, 10.0), Orientation::Landscape);
+        assert_eq!(Orientation::from_size(10.0, 10.0), Orientation::Landscape);
+        assert_eq!(Orientation::Landscape.as_str(), "landscape");
+        assert_eq!(Orientation::Portrait.as_str(), "portrait");
+        let rect = Rect::new(1.0, 2.0, 3.0, 4.0);
+        assert_eq!((rect.right(), rect.bottom()), (4.0, 6.0));
+        assert_eq!(FeedValue::fresh(json!(1)).status, FeedStatus::Fresh);
+        assert_eq!(FeedValue::stale(json!(2)).status, FeedStatus::Stale);
+        let missing = FeedValue::missing();
+        assert_eq!(missing.status, FeedStatus::Missing);
+        assert!(missing.value.is_null());
+        let context = CustomContext::new(100.0, 200.0, instant(), BTreeMap::new());
+        assert_eq!(context.insets, Insets::default());
+        assert!(!context.twelve_hour);
+        assert_eq!(context.timezone, "UTC");
+        assert!(!system_timezone().is_empty());
+    }
+
+    #[test]
+    fn safe_content_rect_sanitizes_size_insets_and_gutters() {
+        let plain = safe_content_rect(800.0, 360.0, Insets::default());
+        assert!((plain.x - 36.0).abs() < 0.01);
+        assert!((plain.y - 10.8).abs() < 0.01);
+        assert!((plain.w - 728.0).abs() < 0.01);
+        assert!((plain.h - 338.4).abs() < 0.01);
+
+        let small = safe_content_rect(100.0, 100.0, Insets::default());
+        assert_eq!(small.x, 12.0);
+        assert_eq!(small.y, 8.0);
+
+        let large = safe_content_rect(4000.0, 4000.0, Insets::default());
+        assert!((large.x - 36.0).abs() < 0.01);
+        assert!((large.y - 28.0).abs() < 0.01);
+
+        let insets = Insets {
+            left: -10.0,
+            right: f32::NAN,
+            top: 12.0,
+            bottom: 900.0,
+        };
+        let sanitized = safe_content_rect(300.0, 200.0, insets);
+        assert!((sanitized.x - 13.5).abs() < 0.01);
+        assert!((sanitized.y - 20.0).abs() < 0.01);
+        assert_eq!(sanitized.h, 0.0);
+        assert!(sanitized.w > 0.0);
+
+        let non_finite = safe_content_rect(f32::INFINITY, f32::NAN, Insets::default());
+        assert!(non_finite.x.is_finite() && non_finite.w.is_finite());
+        assert_eq!(non_finite.w, 0.0);
+    }
+
+    #[test]
+    fn resolve_value_handles_paths_arrays_and_unusable_feeds() {
+        let mut values = BTreeMap::new();
+        values.insert(
+            "plain".to_string(),
+            FeedValue::fresh(json!({"a": 1, "list": [10, 20]})),
+        );
+        values.insert("/slash".to_string(), FeedValue::fresh(json!("s")));
+        values.insert(
+            "helper/system".to_string(),
+            FeedValue::fresh(json!({"a": 1})),
+        );
+        values.insert(
+            "helper/system.deep".to_string(),
+            FeedValue::fresh(json!("direct key")),
+        );
+        values.insert("nullish".to_string(), FeedValue::fresh(Value::Null));
+        values.insert("gone".to_string(), FeedValue::missing());
+        values.insert("stale".to_string(), FeedValue::stale(json!(3)));
+
+        assert_eq!(
+            resolve_value(" plain ", &values).unwrap().0,
+            &json!({"a": 1, "list": [10, 20]})
+        );
+        assert_eq!(resolve_value("plain.a", &values).unwrap().0, &json!(1));
+        assert_eq!(
+            resolve_value("plain.list.1", &values).unwrap().0,
+            &json!(20)
+        );
+        assert!(resolve_value("plain.list.9", &values).is_none());
+        assert!(resolve_value("plain.list.x", &values).is_none());
+        assert!(resolve_value("plain.a.b", &values).is_none());
+        assert_eq!(resolve_value("slash", &values).unwrap().0, &json!("s"));
+        assert_eq!(
+            resolve_value("helper/system", &values).unwrap().0,
+            &json!({"a": 1})
+        );
+        assert_eq!(
+            resolve_value("helper/system.deep", &values).unwrap().0,
+            &json!("direct key")
+        );
+        assert_eq!(
+            resolve_value("helper/system.a", &values).unwrap().0,
+            &json!(1)
+        );
+        assert!(resolve_value("nullish", &values).is_none());
+        assert!(resolve_value("gone", &values).is_none());
+        assert!(resolve_value("gone.x", &values).is_none());
+        assert_eq!(
+            resolve_value("stale", &values).unwrap().1,
+            FeedStatus::Stale
+        );
+        assert!(resolve_value("   ", &values).is_none());
+
+        let nested = FeedValue::fresh(json!({"a": {"b": 2}}));
+        assert_eq!(usable_feed(&nested, Some("a.b")).unwrap().0, &json!(2));
+        assert!(usable_feed(&nested, Some("a.c")).is_none());
+        assert!(usable_feed(&FeedValue::missing(), Some("a")).is_none());
+        assert_eq!(select_fields(&json!({"a": 1}), "a.").unwrap(), &json!(1));
+        assert!(select_fields(&json!(1), "a").is_none());
+    }
+
+    #[test]
+    fn scalar_text_formats_numbers_units_and_flags() {
+        assert_eq!(scalar_text(&json!(42), None).as_deref(), Some("42"));
+        assert_eq!(scalar_text(&json!(-7), None).as_deref(), Some("-7"));
+        assert_eq!(
+            scalar_text(&json!(18446744073709551615u64), None).as_deref(),
+            Some("18446744073709551615")
+        );
+        assert_eq!(scalar_text(&json!(2.0), None).as_deref(), Some("2"));
+        assert_eq!(
+            scalar_text(&json!(41.5), Some("%")).as_deref(),
+            Some("41.5%")
+        );
+        assert_eq!(
+            scalar_text(&json!("92%"), Some("%")).as_deref(),
+            Some("92%")
+        );
+        assert_eq!(scalar_text(&json!("ok"), Some("  ")).as_deref(), Some("ok"));
+        assert_eq!(scalar_text(&json!(true), None).as_deref(), Some("On"));
+        assert_eq!(scalar_text(&json!(false), None).as_deref(), Some("Off"));
+        assert!(scalar_text(&json!(null), None).is_none());
+        assert!(scalar_text(&json!([1]), None).is_none());
+        assert_eq!(format_float(1.234), "1.23");
+        assert_eq!(format_float(100.1), "100.1");
+        assert_eq!(format_float(1e16), "10000000000000000");
+        assert_eq!(format_float(-0.5), "-0.5");
+    }
+
+    #[test]
+    fn scalar_number_parses_only_finite_numbers() {
+        assert_eq!(scalar_number(&json!(3)), Some(3.0));
+        assert_eq!(scalar_number(&json!(3.5)), Some(3.5));
+        assert_eq!(scalar_number(&json!(" 4.25 ")), Some(4.25));
+        assert_eq!(scalar_number(&json!("nope")), None);
+        assert_eq!(scalar_number(&json!("inf")), None);
+        assert_eq!(scalar_number(&json!("NaN")), None);
+        assert_eq!(scalar_number(&json!(true)), None);
+        assert_eq!(scalar_number(&json!(null)), None);
+    }
+
+    #[test]
+    fn list_values_become_items_with_tones_and_details() {
+        let objects = list_items(&json!([
+            {"title": "Docker", "detail": "running", "status": "ok"},
+            {"name": "Backup", "value": 3, "state": "error"},
+            {"label": "Odd"},
+            {"plain": "only scalar"},
+            {"nested": {"a": 1}, "fallback": "kept"},
+            {"title": "Flag", "value": true},
+            {"title": "Nil", "value": null},
+            7
+        ]));
+        assert_eq!(objects.len(), 8);
+        assert_eq!(objects[0].text, "Docker");
+        assert_eq!(objects[0].detail, "running");
+        assert_eq!(objects[0].tone, CustomTone::Ok);
+        assert_eq!(objects[1].text, "Backup");
+        assert_eq!(objects[1].detail, "3");
+        assert_eq!(objects[1].tone, CustomTone::Red);
+        assert_eq!(objects[2].text, "Odd");
+        assert_eq!(objects[2].tone, CustomTone::Ok);
+        assert_eq!(objects[3].text, "plain");
+        assert_eq!(objects[3].detail, "");
+        assert_eq!(objects[4].text, "fallback");
+        assert_eq!(objects[5].detail, "On");
+        assert_eq!(objects[6].detail, "");
+        assert_eq!(objects[7].text, "7");
+
+        let mapped = list_items(&json!({"alpha": 1, "beta": {"nested": true}}));
+        assert_eq!(mapped.len(), 2);
+        assert_eq!(mapped[0].text, "alpha");
+        assert_eq!(mapped[0].detail, "1");
+        assert!(mapped[1].detail.contains("nested"));
+
+        let scalar = list_items(&json!("solo"));
+        assert_eq!(scalar.len(), 1);
+        assert_eq!(scalar[0].text, "solo");
+        assert_eq!(scalar[0].tone, CustomTone::Ok);
+
+        assert!(list_items(&json!([])).is_empty());
+        let null = list_items(&json!(null));
+        assert_eq!(null.len(), 1);
+        assert_eq!(null[0].text, "");
+    }
+
+    #[test]
+    fn status_tones_map_known_states() {
+        for status in ["ok", "up", "done", "pass", "running", " OK "] {
+            assert_eq!(status_tone_str(status), CustomTone::Ok);
+        }
+        for status in ["warn", "warning", "starting"] {
+            assert_eq!(status_tone_str(status), CustomTone::Warn);
+        }
+        for status in ["error", "fail", "failed", "down", "waiting", "offline"] {
+            assert_eq!(status_tone_str(status), CustomTone::Red);
+        }
+        assert_eq!(status_tone_str("unknown"), CustomTone::Ink);
+        assert_eq!(status_tone(&json!({"status": "down"})), CustomTone::Red);
+        assert_eq!(status_tone(&json!({"state": "warn"})), CustomTone::Warn);
+        assert_eq!(status_tone(&json!({"other": 1})), CustomTone::Ok);
+        assert_eq!(status_tone(&json!(1)), CustomTone::Ok);
+    }
+
+    #[test]
+    fn truncate_counts_characters_not_bytes() {
+        assert_eq!(truncate("short", 10), "short");
+        assert_eq!(truncate("exactly", 7), "exactly");
+        assert_eq!(truncate("abcdef", 4), "abc…");
+        assert_eq!(truncate("नमस्ते", 3), "नम…");
+        assert_eq!(truncate("abc", 0), "…");
+    }
+
+    #[test]
+    fn font_scale_and_inner_rect_clamp_to_floor() {
+        let metrics = FontScale {
+            floor: 10.0,
+            label: 12.0,
+            body: 16.0,
+            detail: 11.0,
+            usable_height: 400.0,
+        };
+        assert!((metrics.line_height(9.0) - 12.2).abs() < 0.01);
+        assert!((metrics.line_height(12.0) - 14.64).abs() < 0.01);
+        assert_eq!(metrics.clamp_primary(5.0, 0.1), 10.0);
+        assert_eq!(metrics.clamp_primary(20.0, 0.1), 20.0);
+        assert_eq!(metrics.clamp_primary(100.0, 0.1), 40.0);
+
+        let tiny = InnerRect::new(Rect::new(0.0, 0.0, 8.0, 8.0));
+        assert_eq!((tiny.x, tiny.y, tiny.w, tiny.h), (4.0, 4.0, 0.0, 0.0));
+        assert_eq!(tiny.bottom, 4.0);
+        let big = InnerRect::new(Rect::new(0.0, 0.0, 200.0, 100.0));
+        assert_eq!((big.x, big.y, big.w, big.h), (10.0, 10.0, 180.0, 80.0));
+        assert_eq!(big.bottom, 90.0);
+
+        let mut texts = Vec::new();
+        add_text(
+            &mut texts,
+            Rect::new(0.0, 0.0, 0.0, 10.0),
+            "zero width",
+            5.0,
+            400,
+            CustomTone::Ink,
+            TextAlign::Left,
+            false,
+        );
+        add_text(
+            &mut texts,
+            Rect::new(0.0, 0.0, 10.0, 6.0),
+            "short",
+            5.0,
+            400,
+            CustomTone::Ink,
+            TextAlign::Left,
+            false,
+        );
+        assert!(texts.is_empty());
+        add_text(
+            &mut texts,
+            Rect::new(0.0, 0.0, 10.0, 10.0),
+            "ok",
+            0.0,
+            400,
+            CustomTone::Ink,
+            TextAlign::Left,
+            false,
+        );
+        assert_eq!(texts.len(), 1);
+        assert_eq!(texts[0].font_size, 1.0);
+    }
+
+    #[test]
+    fn layout_page_sanitizes_window_size_and_empty_grid() {
+        let page = CustomPage::new("Empty");
+        let model = layout_page(&page, &context(f32::NAN, f32::INFINITY, Insets::default()));
+        assert_eq!(model.orientation, Orientation::Landscape);
+        assert!(model.safe.w.is_finite() && model.safe.h.is_finite());
+        assert_eq!(model.columns, 12);
+        assert_eq!(model.rows, 6);
+        assert!(model.widgets.is_empty());
+        assert!(model.shapes.is_empty());
+        assert!(model.texts.is_empty());
+
+        let mut zero_grid = CustomPage::new("Zero");
+        zero_grid.grid = GridSize {
+            columns: 0,
+            rows: 0,
+        };
+        zero_grid
+            .widgets
+            .push(Widget::new(WidgetKind::Text, GridRect::new(0, 0, 1, 1)));
+        let model = layout_page(&zero_grid, &context(800.0, 360.0, Insets::default()));
+        assert_eq!((model.columns, model.rows), (1, 1));
+    }
+
+    #[test]
+    fn zero_sized_widgets_still_produce_models_without_text() {
+        let mut page = CustomPage::new("Zero");
+        page.widgets
+            .push(Widget::new(WidgetKind::Value, GridRect::new(0, 0, 0, 0)));
+        page.widgets[0].value = Some("v".to_string());
+        let mut ctx = context(800.0, 360.0, Insets::default());
+        ctx.values
+            .insert("v".to_string(), FeedValue::fresh(json!(1)));
+        let model = layout_page(&page, &ctx);
+        let widget = &model.widgets[0];
+        assert_eq!((widget.rect.w, widget.rect.h), (0.0, 0.0));
+        assert!(!model.texts.iter().any(|text| text.text == "1"));
+    }
+
+    #[test]
+    fn oversized_widget_cells_are_clamped_to_the_grid() {
+        let mut page = CustomPage::new("Big");
+        page.widgets
+            .push(Widget::new(WidgetKind::Text, GridRect::new(11, 5, 8, 8)));
+        let model = layout_page(&page, &context(800.0, 360.0, Insets::default()));
+        let widget = &model.widgets[0];
+        assert!(widget.rect.w <= model.grid.w + 0.01);
+        assert!(widget.rect.h <= model.grid.h + 0.01);
+    }
+
+    #[test]
+    fn text_widgets_show_placeholders_when_empty() {
+        let mut page = CustomPage::new("Text");
+        page.widgets
+            .push(Widget::new(WidgetKind::Text, GridRect::new(0, 0, 4, 2)));
+        page.widgets[0].text = Some("   ".to_string());
+        let model = layout_page(&page, &context(800.0, 360.0, Insets::default()));
+        let widget = &model.widgets[0];
+        assert!(widget.placeholder && widget.missing);
+        assert_eq!(widget.value_text, MISSING_PLACEHOLDER);
+        assert_eq!(widget.severity, Severity::Missing);
+        assert!(
+            model
+                .texts
+                .iter()
+                .any(|text| text.text == MISSING_PLACEHOLDER && text.tone == CustomTone::Soft)
+        );
+        page.widgets[0].text = Some("Hello".to_string());
+        let model = layout_page(&page, &context(800.0, 360.0, Insets::default()));
+        assert!(!model.widgets[0].placeholder);
+        assert_eq!(model.widgets[0].value_text, "Hello");
+    }
+
+    #[test]
+    fn value_widgets_format_stale_and_missing_feeds() {
+        let mut values = BTreeMap::new();
+        values.insert("feed".to_string(), FeedValue::fresh(json!(41.5)));
+        values.insert("old".to_string(), FeedValue::stale(json!("last")));
+        values.insert("flag".to_string(), FeedValue::fresh(json!(true)));
+        values.insert("object".to_string(), FeedValue::fresh(json!({"a": 1})));
+        let ctx = CustomContext::new(800.0, 360.0, instant(), values);
+        let mut page = CustomPage::new("Values");
+        for _ in 0..4 {
+            page.widgets
+                .push(Widget::new(WidgetKind::Value, GridRect::new(0, 0, 4, 2)));
+        }
+        page.widgets[0].value = Some("feed".to_string());
+        page.widgets[0].unit = Some(" % ".to_string());
+        page.widgets[1].value = Some("old".to_string());
+        page.widgets[2].value = Some("flag".to_string());
+        page.widgets[3].value = Some("object".to_string());
+        let model = layout_page(&page, &ctx);
+        assert_eq!(model.widgets[0].value_text, "41.5%");
+        assert!(!model.widgets[0].stale);
+        assert_eq!(model.widgets[1].value_text, "last");
+        assert!(model.widgets[1].stale);
+        assert_eq!(model.widgets[1].detail_text, "old");
+        assert!(model.texts.iter().any(|text| {
+            text.text == "old" && text.tone == CustomTone::Warn && text.align == TextAlign::Right
+        }));
+        assert_eq!(model.widgets[2].value_text, "On");
+        assert!(model.widgets[3].missing);
+        assert_eq!(model.widgets[3].value_text, MISSING_PLACEHOLDER);
+        assert_eq!(model.widgets[3].severity, Severity::Missing);
+    }
+
+    #[test]
+    fn gauge_severity_progress_and_stale_detail() {
+        let mut values = BTreeMap::new();
+        values.insert("hot".to_string(), FeedValue::fresh(json!(95)));
+        values.insert("warm".to_string(), FeedValue::fresh(json!(90)));
+        values.insert("cold".to_string(), FeedValue::fresh(json!("-10")));
+        values.insert("old".to_string(), FeedValue::stale(json!(50.0)));
+        values.insert("text".to_string(), FeedValue::fresh(json!("abc")));
+        values.insert("frac".to_string(), FeedValue::fresh(json!(42.5)));
+        let ctx = CustomContext::new(800.0, 360.0, instant(), values);
+        let mut page = CustomPage::new("Gauges");
+        page.grid = GridSize::new(12, 12).unwrap();
+        for _ in 0..7 {
+            page.widgets
+                .push(Widget::new(WidgetKind::Gauge, GridRect::new(0, 0, 12, 6)));
+        }
+        page.widgets
+            .push(Widget::new(WidgetKind::Gauge, GridRect::new(0, 0, 1, 1)));
+        page.widgets[0].value = Some("hot".to_string());
+        page.widgets[0].danger_above = Some(90.0);
+        page.widgets[0].warn_above = Some(80.0);
+        page.widgets[1].value = Some("warm".to_string());
+        page.widgets[1].warn_above = Some(80.0);
+        page.widgets[1].label = String::new();
+        page.widgets[2].value = Some("cold".to_string());
+        page.widgets[2].min = Some(0.0);
+        page.widgets[2].max = Some(f64::INFINITY);
+        page.widgets[3].value = Some("old".to_string());
+        page.widgets[4].value = Some("text".to_string());
+        page.widgets[5].value = Some("frac".to_string());
+        page.widgets[5].unit = None;
+        page.widgets[5].label = "Fraction".to_string();
+        page.widgets[6].value = Some("nothing".to_string());
+        page.widgets[7].value = Some("old".to_string());
+
+        let model = layout_page(&page, &ctx);
+        let hot = &model.widgets[0];
+        assert_eq!(hot.severity, Severity::Danger);
+        assert_eq!(hot.value_text, "95%");
+        assert!((hot.normalized - 0.95).abs() < 0.01);
+        assert!(
+            model
+                .shapes
+                .iter()
+                .any(|shape| shape.kind == CustomShapeKind::Fill && shape.tone == CustomTone::Red)
+        );
+
+        let warm = &model.widgets[1];
+        assert_eq!(warm.severity, Severity::Warn);
+        assert_eq!(warm.value_text, "90%");
+        assert!(
+            model
+                .texts
+                .iter()
+                .any(|text| text.text == "90%" && text.align == TextAlign::Right)
+        );
+
+        let cold = &model.widgets[2];
+        assert_eq!(cold.severity, Severity::Normal);
+        assert_eq!(cold.normalized, 0.0);
+        assert_eq!(cold.value_text, "-10%");
+
+        let old = &model.widgets[3];
+        assert!(old.stale);
+        assert_eq!(old.detail_text, "old");
+        assert_eq!(old.severity, Severity::Normal);
+        assert!(
+            model
+                .texts
+                .iter()
+                .any(|text| text.text == "old" && text.tone == CustomTone::Warn)
+        );
+        assert!(
+            model
+                .shapes
+                .iter()
+                .any(|shape| shape.kind == CustomShapeKind::Fill && shape.tone == CustomTone::Soft)
+        );
+
+        let text = &model.widgets[4];
+        assert!(text.missing && text.placeholder);
+        assert_eq!(text.severity, Severity::Missing);
+
+        let fraction = &model.widgets[5];
+        assert_eq!(fraction.value_text, "42.5");
+        assert_eq!(fraction.severity, Severity::Normal);
+        let unresolvable = &model.widgets[6];
+        assert!(unresolvable.missing);
+        assert_eq!(unresolvable.value_text, MISSING_PLACEHOLDER);
+        let tiny = &model.widgets[7];
+        assert!(tiny.stale);
+        assert_eq!(
+            model
+                .shapes
+                .iter()
+                .filter(|shape| shape.kind == CustomShapeKind::Fill)
+                .count(),
+            6,
+            "a missing gauge draws no fill"
+        );
+    }
+
+    #[test]
+    fn list_widgets_cover_stale_empty_and_object_values() {
+        let mut values = BTreeMap::new();
+        values.insert("items".to_string(), FeedValue::fresh(json!([1, 2, 3])));
+        values.insert("empty".to_string(), FeedValue::fresh(json!([])));
+        values.insert("old".to_string(), FeedValue::stale(json!({"a": {"b": 2}})));
+        values.insert(
+            "many".to_string(),
+            FeedValue::fresh(json!((0..40).collect::<Vec<u32>>())),
+        );
+        let ctx = CustomContext::new(800.0, 360.0, instant(), values);
+        let mut page = CustomPage::new("Lists");
+        for _ in 0..5 {
+            page.widgets
+                .push(Widget::new(WidgetKind::List, GridRect::new(0, 0, 12, 6)));
+        }
+        page.widgets[0].value = Some("items".to_string());
+        page.widgets[1].value = Some("empty".to_string());
+        page.widgets[2].value = Some("old".to_string());
+        page.widgets[3].value = Some("many".to_string());
+        page.widgets[4].value = Some("nothing".to_string());
+        let model = layout_page(&page, &ctx);
+        assert_eq!(model.widgets[0].items.len(), 3);
+        assert_eq!(model.widgets[0].value_text, "1");
+        assert!(model.widgets[1].missing);
+        assert_eq!(model.widgets[1].value_text, MISSING_PLACEHOLDER);
+        assert!(model.widgets[2].stale);
+        assert_eq!(model.widgets[2].detail_text, "old");
+        assert!(model.widgets[3].items.len() > 10);
+        assert!(model.widgets[4].missing);
+        assert_eq!(model.widgets[4].value_text, MISSING_PLACEHOLDER);
+        assert!(model.texts.iter().any(|text| text.text == "old"));
+        let dots = model
+            .shapes
+            .iter()
+            .filter(|shape| shape.kind == CustomShapeKind::Dot)
+            .count();
+        assert!(dots > 3 && dots <= 16 * 4);
+    }
+
+    #[test]
+    fn clock_widgets_honor_twelve_hour_and_timezone_fallbacks() {
+        let mut page = CustomPage::new("Clock");
+        page.widgets
+            .push(Widget::new(WidgetKind::Clock, GridRect::new(0, 0, 6, 3)));
+        page.widgets
+            .push(Widget::new(WidgetKind::Clock, GridRect::new(6, 0, 6, 3)));
+        page.widgets[0].timezone = Some("  ".to_string());
+        page.widgets[1].timezone = Some("Asia/Kathmandu".to_string());
+        let mut ctx = context(800.0, 360.0, Insets::default());
+        ctx.twelve_hour = true;
+        let model = layout_page(&page, &ctx);
+        assert!(model.widgets[0].value_text.starts_with("12:09"));
+        assert!(model.widgets[0].value_text.ends_with("PM"));
+        assert!(model.widgets[0].detail_text.contains("December"));
+        assert!(model.widgets[1].value_text.starts_with("05:54"));
+        assert!(model.widgets[1].value_text.ends_with("PM"));
+
+        ctx.timezone = "   ".to_string();
+        page.widgets[0].timezone = None;
+        let model = layout_page(&page, &ctx);
+        assert!(model.widgets[0].value_text.starts_with("12:09"));
+    }
+
+    #[test]
+    fn small_clock_hides_the_date() {
+        let mut page = CustomPage::new("Tiny");
+        page.grid = GridSize::new(12, 24).unwrap();
+        page.widgets
+            .push(Widget::new(WidgetKind::Clock, GridRect::new(0, 0, 12, 1)));
+        let model = layout_page(&page, &context(360.0, 360.0, Insets::default()));
+        let clock = &model.widgets[0];
+        assert!(clock.detail_text.is_empty());
+        assert!(
+            !model
+                .texts
+                .iter()
+                .any(|text| text.text.contains("December"))
+        );
+    }
+
+    #[test]
+    fn unknown_widgets_hide_detail_when_there_is_no_room() {
+        let mut page = CustomPage::new("Unknown");
+        page.grid = GridSize::new(12, 24).unwrap();
+        page.widgets
+            .push(Widget::new(WidgetKind::Unknown, GridRect::new(0, 0, 1, 1)));
+        let model = layout_page(&page, &context(360.0, 360.0, Insets::default()));
+        let widget = &model.widgets[0];
+        assert!(widget.placeholder);
+        assert!(widget.detail_text.contains("Unknown widget"));
+        assert!(
+            !model
+                .texts
+                .iter()
+                .any(|text| text.text.contains("Unknown widget"))
+        );
     }
 }

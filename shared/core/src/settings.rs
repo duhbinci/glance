@@ -64,6 +64,45 @@ impl Default for UpdateSettings {
     }
 }
 
+/// How often the dashboard pages refresh their data on their own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RefreshSettings {
+    /// Minutes between automatic refreshes, kept between 1 and 60.
+    pub interval_minutes: u32,
+}
+
+impl Default for RefreshSettings {
+    fn default() -> Self {
+        Self {
+            interval_minutes: 5,
+        }
+    }
+}
+
+impl RefreshSettings {
+    /// Smallest allowed interval.
+    pub const MIN_MINUTES: u32 = 1;
+    /// Largest allowed interval.
+    pub const MAX_MINUTES: u32 = 60;
+
+    /// The interval clamped to the supported range.
+    pub fn effective_minutes(&self) -> u32 {
+        self.interval_minutes
+            .clamp(Self::MIN_MINUTES, Self::MAX_MINUTES)
+    }
+
+    /// Moves to the next interval, wrapping back to the minimum after the maximum.
+    pub fn next(&mut self) {
+        let next = self.effective_minutes() + 1;
+        self.interval_minutes = if next > Self::MAX_MINUTES {
+            Self::MIN_MINUTES
+        } else {
+            next
+        };
+    }
+}
+
 /// Whether Home uses a fixed saved place or the phone's approximate current location.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -200,6 +239,11 @@ pub struct SavedPlace {
 }
 
 impl SavedPlace {
+    /// True for the blank placeholder Home that follows the phone's clock.
+    pub fn is_system_time(&self) -> bool {
+        self.id == SYSTEM_TIME_PLACE_ID
+    }
+
     /// Creates a saved place.
     pub fn new(
         id: impl Into<String>,
@@ -220,8 +264,19 @@ impl SavedPlace {
     }
 }
 
-/// Default public city used on a brand-new install before the user picks Home.
+/// Id of the placeholder Home used until a place is chosen or inferred from location.
+pub const SYSTEM_TIME_PLACE_ID: &str = "system-time";
+
+/// Default Home on a brand-new install: no city, just the phone's own clock.
+///
+/// The name stays blank and the zone is resolved from the phone each time it is read
+/// (see [`AppSettings::effective_home`]). A first location grant replaces it.
 pub fn default_home_place() -> SavedPlace {
+    SavedPlace::new(SYSTEM_TIME_PLACE_ID, "", "", "UTC", 0.0, 0.0)
+}
+
+/// Kathmandu, kept as a sample city for tests and previews.
+fn kathmandu_place() -> SavedPlace {
     SavedPlace::new(
         "kathmandu",
         "Kathmandu",
@@ -235,7 +290,7 @@ pub fn default_home_place() -> SavedPlace {
 /// Default saved places for a brand-new install (all public city centres).
 pub fn default_places() -> Vec<SavedPlace> {
     vec![
-        default_home_place(),
+        kathmandu_place(),
         SavedPlace::new(
             "london",
             "London",
@@ -279,6 +334,67 @@ pub fn default_places() -> Vec<SavedPlace> {
     ]
 }
 
+/// Dashboard page ids, in swipe order.
+pub const PAGE_IDS: [&str; 11] = [
+    "home",
+    "calendar",
+    "world",
+    "claude",
+    "sessions",
+    "ship",
+    "music",
+    "system",
+    "shortcuts",
+    "focus",
+    "custom",
+];
+
+/// Dashboard page preferences.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PageSettings {
+    /// Page ids hidden from the dashboard. Home is never hidden.
+    pub hidden: Vec<String>,
+    /// Page ids whose background art is turned off.
+    pub plain: Vec<String>,
+}
+
+impl PageSettings {
+    /// True when the page id is hidden. Home is never hidden.
+    pub fn is_hidden(&self, id: &str) -> bool {
+        id != "home" && self.hidden.iter().any(|hidden| hidden == id)
+    }
+
+    /// True when the page id has no background art.
+    pub fn is_plain(&self, id: &str) -> bool {
+        self.plain.iter().any(|plain| plain == id)
+    }
+
+    /// Shows or hides a dashboard page. Home cannot be hidden.
+    pub fn toggle_hidden(&mut self, id: &str) {
+        if id == "home" || !PAGE_IDS.contains(&id) {
+            return;
+        }
+        toggle_entry(&mut self.hidden, id);
+    }
+
+    /// Turns the background art of a dashboard page on or off.
+    pub fn toggle_plain(&mut self, id: &str) {
+        if !PAGE_IDS.contains(&id) {
+            return;
+        }
+        toggle_entry(&mut self.plain, id);
+    }
+}
+
+fn toggle_entry(list: &mut Vec<String>, id: &str) {
+    if let Some(index) = list.iter().position(|entry| entry == id) {
+        list.remove(index);
+    } else {
+        list.push(id.to_owned());
+    }
+}
+
 /// All persistent settings owned by the app.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -287,6 +403,8 @@ pub struct AppSettings {
     pub clock: ClockSettings,
     /// Update preferences.
     pub updates: UpdateSettings,
+    /// Automatic page refresh interval.
+    pub refresh: RefreshSettings,
     /// Sky theme override.
     pub theme: ThemeChoice,
     /// Fixed Home place used when `location_mode` is Fixed.
@@ -297,6 +415,8 @@ pub struct AppSettings {
     pub location_mode: LocationMode,
     /// Last coarse location when `location_mode` is Current.
     pub current_location: Option<GeoPoint>,
+    /// Dashboard page show/hide and art preferences.
+    pub pages: PageSettings,
 }
 
 impl Default for AppSettings {
@@ -304,11 +424,14 @@ impl Default for AppSettings {
         Self {
             clock: ClockSettings::default(),
             updates: UpdateSettings::default(),
+            refresh: RefreshSettings::default(),
             theme: ThemeChoice::default(),
             home_place: default_home_place(),
-            places: default_places(),
+            // Only Home is shown by default; the user adds other clocks themselves.
+            places: Vec::new(),
             location_mode: LocationMode::Fixed,
             current_location: None,
+            pages: PageSettings::default(),
         }
     }
 }
@@ -324,6 +447,10 @@ impl AppSettings {
                 timezone: phone_timezone(),
                 latitude: point.latitude,
                 longitude: point.longitude,
+            },
+            _ if self.home_place.is_system_time() => SavedPlace {
+                timezone: phone_timezone(),
+                ..self.home_place.clone()
             },
             _ => self.home_place.clone(),
         }
@@ -495,10 +622,9 @@ fn migrate_2_to_3(value: &mut Value) -> Result<(), SettingsError> {
     {
         object.insert("home_place".to_owned(), place);
     }
-    if !object.contains_key("places")
-        && let Ok(places) = serde_json::to_value(default_places())
-    {
-        object.insert("places".to_owned(), places);
+    if !object.contains_key("places") {
+        // New installs start with no extra World clock cities; Home alone is shown.
+        object.insert("places".to_owned(), Value::Array(Vec::new()));
     }
     object
         .entry("location_mode")
@@ -636,6 +762,8 @@ fn render_settings(settings: &AppSettings) -> Result<Vec<u8>, SettingsError> {
         places: &'a [SavedPlace],
         location_mode: LocationMode,
         current_location: Option<GeoPoint>,
+        pages: &'a PageSettings,
+        refresh: &'a RefreshSettings,
     }
     let mut bytes = serde_json::to_vec_pretty(&Document {
         schema: CURRENT_SCHEMA,
@@ -646,6 +774,8 @@ fn render_settings(settings: &AppSettings) -> Result<Vec<u8>, SettingsError> {
         places: &settings.places,
         location_mode: settings.location_mode,
         current_location: settings.current_location,
+        pages: &settings.pages,
+        refresh: &settings.refresh,
     })
     .map_err(|error| SettingsError::Io {
         message: error.to_string(),
@@ -788,6 +918,21 @@ mod tests {
     }
 
     #[test]
+    fn default_home_is_blank_and_follows_the_phone_clock() {
+        let settings = AppSettings::default();
+        assert!(settings.places.is_empty());
+        assert!(settings.home_place.is_system_time());
+        let home = settings.effective_home();
+        assert!(home.name.is_empty());
+        assert!(!home.timezone.is_empty());
+        // A first location grant counts as "no Home chosen yet".
+        let mut chosen = settings.clone();
+        chosen.home_place = kathmandu_place();
+        assert!(!chosen.home_place.is_system_time());
+        assert_eq!(chosen.effective_home().name, "Kathmandu");
+    }
+
+    #[test]
     fn defaults_and_round_trip_persist() {
         let dir = temp_dir("roundtrip");
         let mut store = SettingsStore::open(&dir).unwrap();
@@ -802,6 +947,7 @@ mod tests {
         changed.updates.auto_check = false;
         changed.updates.manifest_url = "https://updates.example/manifest.json".to_owned();
         changed.updates.last_checked = Some("2026-12-16T12:00:00Z".to_owned());
+        changed.refresh.interval_minutes = 17;
         store.save(changed.clone()).unwrap();
 
         let reopened = SettingsStore::open(&dir).unwrap();
@@ -910,6 +1056,24 @@ mod tests {
     }
 
     #[test]
+    fn refresh_interval_is_clamped_and_wraps() {
+        let mut refresh = RefreshSettings {
+            interval_minutes: 0,
+        };
+        assert_eq!(refresh.effective_minutes(), RefreshSettings::MIN_MINUTES);
+        refresh.interval_minutes = 999;
+        assert_eq!(refresh.effective_minutes(), RefreshSettings::MAX_MINUTES);
+        refresh.interval_minutes = 60;
+        refresh.next();
+        assert_eq!(refresh.interval_minutes, RefreshSettings::MIN_MINUTES);
+        refresh.next();
+        assert_eq!(refresh.interval_minutes, 2);
+        let parsed: AppSettings =
+            serde_json::from_str(r#"{"schema":3,"clock":{},"updates":{}}"#).unwrap();
+        assert_eq!(parsed.refresh, RefreshSettings::default());
+    }
+
+    #[test]
     fn auto_check_due_after_interval_or_missing_time() {
         let now: Timestamp = "2026-12-16T12:00:00Z".parse().unwrap();
         assert!(auto_check_due(None, now, AUTO_CHECK_INTERVAL_SECONDS));
@@ -928,5 +1092,46 @@ mod tests {
             now,
             AUTO_CHECK_INTERVAL_SECONDS
         ));
+    }
+
+    #[test]
+    fn page_settings_toggle_and_round_trip() {
+        let mut pages = PageSettings::default();
+        assert!(!pages.is_hidden("world"));
+        assert!(!pages.is_plain("world"));
+        pages.toggle_hidden("world");
+        assert!(pages.is_hidden("world"));
+        pages.toggle_hidden("world");
+        assert!(!pages.is_hidden("world"));
+        pages.toggle_hidden("home");
+        assert!(!pages.is_hidden("home"), "home cannot be hidden");
+        pages.toggle_hidden("nope");
+        assert!(pages.hidden.is_empty());
+        pages.toggle_plain("ship");
+        assert!(pages.is_plain("ship"));
+        pages.toggle_plain("ship");
+        assert!(!pages.is_plain("ship"));
+        pages.toggle_plain("nope");
+        assert!(pages.plain.is_empty());
+
+        let dir = temp_dir("pages");
+        let mut store = SettingsStore::open(&dir).unwrap();
+        let mut settings = store.settings().clone();
+        settings.pages.toggle_hidden("sessions");
+        settings.pages.toggle_plain("calendar");
+        store.save(settings.clone()).unwrap();
+        assert_eq!(SettingsStore::open(&dir).unwrap().settings(), &settings);
+        let _ = fs::remove_dir_all(dir);
+
+        // A file from before the pages field keeps the defaults.
+        let dir = temp_dir("pages-old");
+        fs::write(
+            dir.join(SETTINGS_FILE),
+            br#"{"schema":3,"clock":{},"updates":{}}"#,
+        )
+        .unwrap();
+        let store = SettingsStore::open(&dir).unwrap();
+        assert_eq!(store.settings().pages, PageSettings::default());
+        let _ = fs::remove_dir_all(dir);
     }
 }

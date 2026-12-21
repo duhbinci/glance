@@ -89,25 +89,38 @@ pub fn complete_microsoft_sign_in(
     Ok(())
 }
 
-/// Adds a CalDAV account after verifying that discovery and login work.
-pub fn add_caldav_account(
+/// Signs in to a CalDAV server and returns its calendars without changing settings.
+pub fn check_caldav_account(
+    transport: &dyn HttpTransport,
+    server_url: &str,
+    username: &str,
+    password: &str,
+) -> Result<Vec<CalendarInfo>, CalendarError> {
+    let provider = CalDavProvider::new(server_url, username, password)?;
+    Ok(provider
+        .list_calendars(transport)?
+        .into_iter()
+        .map(|calendar| calendar.info)
+        .collect())
+}
+
+/// Adds a CalDAV account using calendars already fetched with [`check_caldav_account`].
+pub fn add_caldav_account_checked(
     settings: &mut AppSettings,
     vault: &mut dyn CredentialVault,
-    transport: &dyn HttpTransport,
     label: &str,
     server_url: &str,
     username: &str,
     password: &str,
+    calendars: &[CalendarInfo],
 ) -> Result<String, CalendarError> {
-    let provider = CalDavProvider::new(server_url, username, password)?;
-    let calendars = provider.list_calendars(transport)?;
     let mut account = crate::settings::AccountSettings::caldav(label, server_url, username)?;
     account.label = validate_label_text(label)?;
     for calendar in calendars {
         account.set_calendar_prefs(
-            &calendar.info.id,
-            &calendar.info.name,
-            calendar.info.color,
+            &calendar.id,
+            &calendar.name,
+            calendar.color.clone(),
             false,
             true,
         )?;
@@ -121,18 +134,40 @@ pub fn add_caldav_account(
     Ok(id)
 }
 
-/// Adds an ICS link account without requiring the network; sync reports feed errors later.
+/// Adds a CalDAV account after verifying that discovery and login work.
+pub fn add_caldav_account(
+    settings: &mut AppSettings,
+    vault: &mut dyn CredentialVault,
+    transport: &dyn HttpTransport,
+    label: &str,
+    server_url: &str,
+    username: &str,
+    password: &str,
+) -> Result<String, CalendarError> {
+    let calendars = check_caldav_account(transport, server_url, username, password)?;
+    add_caldav_account_checked(
+        settings, vault, label, server_url, username, password, &calendars,
+    )
+}
+
+/// Adds an ICS link account without requiring the network; the URL is stored in the vault and
+/// sync reports feed errors later.
 pub fn add_ics_account(
     settings: &mut AppSettings,
+    vault: &mut dyn CredentialVault,
     label: &str,
     url: &str,
 ) -> Result<String, CalendarError> {
     let provider = IcsLinkProvider::new(url)?;
-    let mut account = crate::settings::AccountSettings::ics(label, provider.url())?;
+    let mut account = crate::settings::AccountSettings::ics(label)?;
     account.label = validate_label_text(label)?;
     account.set_calendar_prefs(ICS_CALENDAR_ID, "ICS feed", None, false, true)?;
     let id = account.id.clone();
     settings.add_account(account)?;
+    if let Err(error) = vault.store(&id, &SecretString::new(provider.url().to_owned())) {
+        settings.remove_account(&id);
+        return Err(error);
+    }
     Ok(id)
 }
 
@@ -317,8 +352,11 @@ fn sync_account_inner(
 ) -> Result<(Vec<Event>, Option<Vec<CalendarInfo>>), CalendarError> {
     match (&account.provider, &account.config) {
         (ProviderKind::Device, ProviderConfig::Device) => Ok((Vec::new(), None)),
-        (ProviderKind::Ics, ProviderConfig::Ics { url }) => {
-            let provider = IcsLinkProvider::new(url.clone())?;
+        (ProviderKind::Ics, ProviderConfig::Ics { .. }) => {
+            let stored = vault
+                .load(&account.id)?
+                .ok_or(CalendarError::MissingSetting("ICS link is missing"))?;
+            let provider = IcsLinkProvider::new(stored.as_str())?;
             let events = provider.fetch_events(transport, &account.id, ICS_CALENDAR_ID, range)?;
             Ok((events, None))
         }
@@ -505,7 +543,7 @@ mod tests {
     use super::*;
     use crate::error::HttpError;
     use crate::http::{HttpRequest, HttpResponse};
-    use crate::settings::{AccountStatus, AppSettings, MemoryVault};
+    use crate::settings::{AccountSettings, AccountStatus, AppSettings, MemoryVault};
     use std::cell::RefCell;
 
     struct Mock {
@@ -603,8 +641,13 @@ mod tests {
         let mut settings = AppSettings::default();
         let mut vault = MemoryVault::new();
         let microsoft = add_microsoft_account(&mut settings, "Work", None).unwrap();
-        let ics =
-            add_ics_account(&mut settings, "Family", "https://example.test/family.ics").unwrap();
+        let ics = add_ics_account(
+            &mut settings,
+            &mut vault,
+            "Family",
+            "https://example.test/family.ics",
+        )
+        .unwrap();
         let now = "2026-12-16T10:00:00Z".parse::<Timestamp>().unwrap();
         let body = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:family\nSUMMARY:Dinner\nDTSTART:20261216T180000Z\nDURATION:PT1H\nEND:VEVENT\nEND:VCALENDAR\n";
         let mock = Mock::new(vec![HttpResponse {
@@ -631,7 +674,13 @@ mod tests {
     fn hidden_and_home_excluded_calendars_are_respected() {
         let mut settings = AppSettings::default();
         let mut vault = MemoryVault::new();
-        let ids = add_ics_account(&mut settings, "Feed", "https://example.test/feed.ics").unwrap();
+        let ids = add_ics_account(
+            &mut settings,
+            &mut vault,
+            "Feed",
+            "https://example.test/feed.ics",
+        )
+        .unwrap();
         set_calendar_prefs(
             &mut settings,
             &ids,
@@ -682,5 +731,393 @@ mod tests {
         assert_eq!(vault.load(&id).unwrap().unwrap().as_str(), "app-password");
         assert!(remove_account(&mut settings, &mut vault, &id));
         assert!(vault.load(&id).unwrap().is_none());
+    }
+
+    fn now() -> Timestamp {
+        "2026-12-16T10:00:00Z".parse().unwrap()
+    }
+
+    #[test]
+    fn sign_in_start_requires_a_known_microsoft_account() {
+        let settings = AppSettings::default();
+        assert!(begin_microsoft_sign_in(&settings, "missing").is_err());
+        let mut settings = AppSettings::default();
+        let mut vault = MemoryVault::new();
+        let id = add_ics_account(
+            &mut settings,
+            &mut vault,
+            "Feed",
+            "https://example.test/f.ics",
+        )
+        .unwrap();
+        assert!(begin_microsoft_sign_in(&settings, &id).is_err());
+    }
+
+    #[test]
+    fn complete_sign_in_rejects_state_mismatch_and_missing_account() {
+        let mut settings = AppSettings::default();
+        settings
+            .set_microsoft_client_id(Some("11111111-2222-3333-4444-555555555555".to_owned()))
+            .unwrap();
+        let id = add_microsoft_account(&mut settings, "Work", None).unwrap();
+        let start = begin_microsoft_sign_in(&settings, &id).unwrap();
+        let mut vault = MemoryVault::new();
+        let mock = Mock::new(Vec::new());
+        let wrong = "glance://oauth/microsoft?code=x&state=wrong";
+        assert!(
+            complete_microsoft_sign_in(&mut settings, &mut vault, &mock, &start, wrong, now())
+                .is_err()
+        );
+        let mut other = AppSettings::default();
+        let redirect = format!(
+            "glance://oauth/microsoft?code=x&state={}",
+            start.pkce.state()
+        );
+        assert!(
+            complete_microsoft_sign_in(&mut other, &mut vault, &mock, &start, &redirect, now())
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn sync_account_reports_a_missing_account() {
+        let mut settings = AppSettings::default();
+        let mut vault = MemoryVault::new();
+        let mock = Mock::new(Vec::new());
+        assert!(matches!(
+            sync_account(&mut settings, &mut vault, &mock, "missing", now(), range()),
+            Err(CalendarError::Storage(_))
+        ));
+    }
+
+    #[test]
+    fn device_account_syncs_to_nothing() {
+        let mut settings = AppSettings::default();
+        let mut vault = MemoryVault::new();
+        let mock = Mock::new(Vec::new());
+        let id = add_device_account(&mut settings, "Phone").unwrap();
+        let events = sync_account(&mut settings, &mut vault, &mock, &id, now(), range()).unwrap();
+        assert!(events.is_empty());
+        assert!(matches!(
+            settings.account(&id).unwrap().status,
+            AccountStatus::Ready { last_sync: Some(_) }
+        ));
+    }
+
+    #[test]
+    fn ics_account_without_a_stored_link_fails() {
+        let mut settings = AppSettings::default();
+        let mut vault = MemoryVault::new();
+        let id = add_ics_account(
+            &mut settings,
+            &mut vault,
+            "Feed",
+            "https://example.test/f.ics",
+        )
+        .unwrap();
+        vault.remove(&id).unwrap();
+        let mock = Mock::new(Vec::new());
+        assert!(matches!(
+            sync_account(&mut settings, &mut vault, &mock, &id, now(), range()),
+            Err(CalendarError::MissingSetting(_))
+        ));
+    }
+
+    #[test]
+    fn mismatched_provider_config_is_rejected() {
+        let mut settings = AppSettings::default();
+        let mut vault = MemoryVault::new();
+        let mut account = AccountSettings::ics("Feed").unwrap();
+        account.provider = ProviderKind::Device;
+        let id = account.id.clone();
+        settings.accounts.push(account);
+        let mock = Mock::new(Vec::new());
+        assert!(matches!(
+            sync_account(&mut settings, &mut vault, &mock, &id, now(), range()),
+            Err(CalendarError::Storage(_))
+        ));
+    }
+
+    #[test]
+    fn microsoft_account_without_tokens_needs_sign_in() {
+        let mut settings = AppSettings::default();
+        let mut vault = MemoryVault::new();
+        let id = add_microsoft_account(&mut settings, "Work", None).unwrap();
+        let mock = Mock::new(Vec::new());
+        assert!(matches!(
+            sync_account(&mut settings, &mut vault, &mock, &id, now(), range()),
+            Err(CalendarError::AuthExpired)
+        ));
+        assert!(matches!(
+            settings.account(&id).unwrap().status,
+            AccountStatus::SignInAgain { .. }
+        ));
+    }
+
+    #[test]
+    fn expired_microsoft_token_is_refreshed() {
+        let mut settings = AppSettings::default();
+        let mut vault = MemoryVault::new();
+        let id = add_microsoft_account(&mut settings, "Work", None).unwrap();
+        vault
+            .store(
+                &id,
+                &SecretString::new(
+                    r#"{"access_token":"old","refresh_token":"refresh","expires_at":"2020-01-01T00:00:00Z"}"#
+                        .to_owned(),
+                ),
+            )
+            .unwrap();
+        let mock = Mock::new(vec![
+            json(200, r#"{"access_token":"new","expires_in":3600}"#),
+            json(200, r#"{"value":[]}"#),
+        ]);
+        let events = sync_account(&mut settings, &mut vault, &mock, &id, now(), range()).unwrap();
+        assert!(events.is_empty());
+        let stored = vault.load(&id).unwrap().unwrap();
+        assert!(stored.as_str().contains("new"));
+        assert!(matches!(
+            settings.account(&id).unwrap().status,
+            AccountStatus::Ready { last_sync: Some(_) }
+        ));
+        assert_eq!(
+            mock.requests.borrow()[0].url,
+            "https://login.microsoftonline.com/common/oauth2/v2.0/token"
+        );
+    }
+
+    #[test]
+    fn expired_microsoft_token_without_refresh_needs_sign_in() {
+        let mut settings = AppSettings::default();
+        let mut vault = MemoryVault::new();
+        let id = add_microsoft_account(&mut settings, "Work", None).unwrap();
+        vault
+            .store(
+                &id,
+                &SecretString::new(
+                    r#"{"access_token":"old","refresh_token":null,"expires_at":"2020-01-01T00:00:00Z"}"#
+                        .to_owned(),
+                ),
+            )
+            .unwrap();
+        let mock = Mock::new(Vec::new());
+        assert!(matches!(
+            sync_account(&mut settings, &mut vault, &mock, &id, now(), range()),
+            Err(CalendarError::AuthExpired)
+        ));
+    }
+
+    #[test]
+    fn caldav_account_without_password_needs_sign_in() {
+        let mut settings = AppSettings::default();
+        let mut vault = MemoryVault::new();
+        let account =
+            AccountSettings::caldav("iCloud", ICLOUD_CALDAV_URL, "user@example.test").unwrap();
+        let id = account.id.clone();
+        settings.add_account(account).unwrap();
+        let mock = Mock::new(Vec::new());
+        assert!(matches!(
+            sync_account(&mut settings, &mut vault, &mock, &id, now(), range()),
+            Err(CalendarError::AuthExpired)
+        ));
+    }
+
+    struct FailingVault;
+
+    impl CredentialVault for FailingVault {
+        fn store(
+            &mut self,
+            _account_id: &str,
+            _secret: &SecretString,
+        ) -> Result<(), CalendarError> {
+            Err(CalendarError::Storage("vault is locked".to_owned()))
+        }
+
+        fn load(&self, _account_id: &str) -> Result<Option<SecretString>, CalendarError> {
+            Ok(None)
+        }
+
+        fn remove(&mut self, _account_id: &str) -> Result<(), CalendarError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn failed_vault_store_rolls_back_the_account() {
+        let mut settings = AppSettings::default();
+        let mut vault = FailingVault;
+        assert!(
+            add_ics_account(
+                &mut settings,
+                &mut vault,
+                "Feed",
+                "https://example.test/f.ics"
+            )
+            .is_err()
+        );
+        assert!(settings.accounts.is_empty());
+    }
+
+    #[test]
+    fn add_ics_account_rejects_invalid_links_and_labels() {
+        let mut settings = AppSettings::default();
+        let mut vault = MemoryVault::new();
+        assert!(add_ics_account(&mut settings, &mut vault, "Feed", "ftp://x").is_err());
+        assert!(
+            add_ics_account(&mut settings, &mut vault, "", "https://example.test/f.ics").is_err()
+        );
+        assert!(settings.accounts.is_empty());
+    }
+
+    #[test]
+    fn set_calendar_prefs_requires_an_account() {
+        let mut settings = AppSettings::default();
+        assert!(
+            set_calendar_prefs(&mut settings, "missing", "cal", "Name", None, false, true).is_err()
+        );
+    }
+
+    #[test]
+    fn provider_failures_are_stored_on_the_account() {
+        let mut settings = AppSettings::default();
+        let mut vault = MemoryVault::new();
+        let id = add_ics_account(
+            &mut settings,
+            &mut vault,
+            "Feed",
+            "https://example.test/f.ics",
+        )
+        .unwrap();
+        let denied = Mock::new(vec![HttpResponse {
+            status: 403,
+            headers: Vec::new(),
+            body: Vec::new(),
+        }]);
+        assert!(matches!(
+            sync_account(&mut settings, &mut vault, &denied, &id, now(), range()),
+            Err(CalendarError::AccessDenied(_))
+        ));
+        assert!(matches!(
+            settings.account(&id).unwrap().status,
+            AccountStatus::Error { .. }
+        ));
+        let broken = Mock::new(vec![HttpResponse {
+            status: 500,
+            headers: Vec::new(),
+            body: Vec::new(),
+        }]);
+        assert!(sync_account(&mut settings, &mut vault, &broken, &id, now(), range()).is_err());
+        assert!(matches!(
+            settings.account(&id).unwrap().status,
+            AccountStatus::Error { .. }
+        ));
+    }
+
+    #[test]
+    fn truncate_message_bounds_and_fills_empty_text() {
+        assert_eq!(truncate_message("ok"), "ok");
+        assert_eq!(
+            truncate_message(&"x".repeat(300)).len(),
+            MAX_STORED_MESSAGE_CHARS
+        );
+        assert_eq!(truncate_message("   "), "Sync failed");
+    }
+
+    #[test]
+    fn sync_all_skips_disabled_accounts() {
+        let mut settings = AppSettings::default();
+        let mut vault = MemoryVault::new();
+        let id = add_device_account(&mut settings, "Phone").unwrap();
+        settings.account_mut(&id).unwrap().enabled = false;
+        let report = sync_all(
+            &mut settings,
+            &mut vault,
+            &Mock::new(Vec::new()),
+            now(),
+            range(),
+        );
+        assert!(report.accounts.is_empty());
+        assert!(report.events.is_empty());
+    }
+
+    #[test]
+    fn events_without_calendar_prefs_reach_home() {
+        let mut settings = AppSettings::default();
+        let mut vault = MemoryVault::new();
+        let account = AccountSettings::ics("Feed").unwrap();
+        let id = account.id.clone();
+        settings.add_account(account).unwrap();
+        vault
+            .store(
+                &id,
+                &SecretString::new("https://example.test/feed.ics".to_owned()),
+            )
+            .unwrap();
+        let body = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:one\nSUMMARY:Visible\nDTSTART:20261216T100000Z\nDURATION:PT1H\nEND:VEVENT\nEND:VCALENDAR\n";
+        let mock = Mock::new(vec![HttpResponse {
+            status: 200,
+            headers: Vec::new(),
+            body: body.as_bytes().to_vec(),
+        }]);
+        let report = sync_all(&mut settings, &mut vault, &mock, now(), range());
+        assert_eq!(report.events.len(), 1);
+        assert_eq!(report.home_events.len(), 1);
+        assert!(report.accounts[0].ok);
+    }
+
+    #[test]
+    fn calendar_sync_updates_names_and_keeps_user_colour() {
+        let mut settings = AppSettings::default();
+        let mut vault = MemoryVault::new();
+        let id = add_microsoft_account(&mut settings, "Work", None).unwrap();
+        settings
+            .account_mut(&id)
+            .unwrap()
+            .set_calendar_prefs("cal-1", "Old", Some("#111111".to_owned()), false, true)
+            .unwrap();
+        vault
+            .store(
+                &id,
+                &SecretString::new(
+                    r#"{"access_token":"token","refresh_token":null,"expires_at":"2030-01-01T00:00:00Z"}"#
+                        .to_owned(),
+                ),
+            )
+            .unwrap();
+        let mock = Mock::new(vec![
+            json(
+                200,
+                r##"{"value":[{"id":"cal-1","name":"New","hexColor":"#222222"},{"id":"cal-2","name":"Second"}]}"##,
+            ),
+            json(200, r#"{"value":[]}"#),
+            json(200, r#"{"value":[]}"#),
+        ]);
+        sync_account(&mut settings, &mut vault, &mock, &id, now(), range()).unwrap();
+        let calendars = &settings.account(&id).unwrap().calendars;
+        assert_eq!(calendars.len(), 2);
+        assert_eq!(calendars[0].name, "New");
+        assert_eq!(calendars[0].color.as_deref(), Some("#111111"));
+        assert_eq!(calendars[1].name, "Second");
+        assert!(calendars[1].include_on_home);
+    }
+
+    #[test]
+    fn caldav_account_checked_validates_the_label() {
+        let mut settings = AppSettings::default();
+        let mut vault = MemoryVault::new();
+        assert!(
+            add_caldav_account_checked(
+                &mut settings,
+                &mut vault,
+                "",
+                "https://example.test",
+                "u",
+                "p",
+                &[]
+            )
+            .is_err()
+        );
+        assert!(settings.accounts.is_empty());
+        assert_eq!(default_icloud_url(), ICLOUD_CALDAV_URL);
     }
 }

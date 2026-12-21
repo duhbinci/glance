@@ -1041,4 +1041,354 @@ mod tests {
                 .unwrap()
         );
     }
+
+    fn range() -> TimeRange {
+        TimeRange::new(
+            "2026-12-16T00:00:00Z".parse().unwrap(),
+            "2026-12-17T00:00:00Z".parse().unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn config_and_pkce_validate_their_fields() {
+        assert!(MicrosoftConfig::new("", "common", "glance://oauth").is_err());
+        assert!(MicrosoftConfig::new("a".repeat(129), "common", "glance://oauth").is_err());
+        assert!(MicrosoftConfig::new("id\nx", "common", "glance://oauth").is_err());
+        assert!(MicrosoftConfig::new("id", "  ", "glance://oauth").is_err());
+        assert!(MicrosoftConfig::new("id", "common", "").is_err());
+        assert!(MicrosoftConfig::new("id", "common", "glance://oauth").is_ok());
+        assert!(Pkce::from_verifier("short", "state").is_err());
+        assert!(Pkce::from_verifier("a".repeat(129), "state").is_err());
+        assert!(Pkce::from_verifier("a".repeat(42) + "!", "state").is_err());
+        assert!(Pkce::from_verifier("a".repeat(43), "").is_err());
+        assert!(Pkce::from_verifier("a".repeat(43), "s\n").is_err());
+        let pkce = Pkce::from_verifier("a".repeat(43), "state").unwrap();
+        assert!(!format!("{pkce:?}").contains(&"a".repeat(43)));
+        let generated = Pkce::generate().unwrap();
+        assert_eq!(generated.challenge().len(), 43);
+        assert_eq!(generated.state().len(), 22);
+    }
+
+    #[test]
+    fn redirect_rejects_malformed_urls() {
+        assert!(parse_redirect("glance://oauth/microsoft", "s").is_err());
+        assert!(parse_redirect("glance://oauth/microsoft?state=s", "s").is_err());
+        assert!(parse_redirect("glance://oauth/microsoft?code=&state=s", "s").is_err());
+        assert!(parse_redirect("glance://oauth/microsoft?code=abc", "s").is_err());
+        assert!(parse_redirect("glance://oauth/microsoft?code=%FF&state=s", "s").is_err());
+        let long_code = format!("glance://oauth/microsoft?code={}&state=s", "a".repeat(4097));
+        assert!(parse_redirect(&long_code, "s").is_err());
+        let huge = format!("glance://oauth/microsoft?{}", "a".repeat(8192));
+        assert!(parse_redirect(&huge, "s").is_err());
+        let error = parse_redirect(
+            "glance://oauth/microsoft?error=access%20denied%3C&state=s",
+            "s",
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("accessdenied"));
+    }
+
+    #[test]
+    fn fetches_profile_with_mail_or_upn_fallback() {
+        let mock = Mock::new(vec![json_response(
+            200,
+            r#"{"displayName":"Ada","mail":"ada@example.test"}"#,
+        )]);
+        let profile = fetch_profile(&mock, "token").unwrap();
+        assert_eq!(profile.display_name.as_deref(), Some("Ada"));
+        assert_eq!(profile.email.as_deref(), Some("ada@example.test"));
+        assert_eq!(
+            mock.requests.borrow()[0].header_value("Authorization"),
+            Some("Bearer token")
+        );
+        let mock = Mock::new(vec![json_response(
+            200,
+            r#"{"userPrincipalName":"ada@example.test"}"#,
+        )]);
+        let profile = fetch_profile(&mock, "token").unwrap();
+        assert_eq!(profile.display_name, None);
+        assert_eq!(profile.email.as_deref(), Some("ada@example.test"));
+        let mock = Mock::new(vec![json_response(401, "{}")]);
+        assert!(matches!(
+            fetch_profile(&mock, "token"),
+            Err(CalendarError::AuthExpired)
+        ));
+        let mock = Mock::new(vec![json_response(200, "not json")]);
+        assert!(matches!(
+            fetch_profile(&mock, "token"),
+            Err(CalendarError::Parse(_))
+        ));
+    }
+
+    #[test]
+    fn lists_calendars_and_skips_invalid_items() {
+        let body = r##"{"value":[
+            {"id":"cal-1","name":"Work","hexColor":"#AABBCC"},
+            {"id":"cal-2","hexColor":"#12345"},
+            {"id":"","name":"Empty"},
+            {"id":"cal-3","name":"Long","hexColor":"#1234567"},
+            {"name":"No id"}
+        ]}"##;
+        let mock = Mock::new(vec![json_response(200, body)]);
+        let calendars = list_calendars(&mock, "token").unwrap();
+        assert_eq!(calendars.len(), 3);
+        assert_eq!(calendars[0].name, "Work");
+        assert_eq!(calendars[0].color.as_deref(), Some("#AABBCC"));
+        assert_eq!(calendars[1].name, "Calendar");
+        assert_eq!(calendars[1].color, None);
+        let mock = Mock::new(vec![json_response(200, r#"{"value":[]}"#)]);
+        assert!(list_calendars(&mock, "token").unwrap().is_empty());
+        let mock = Mock::new(vec![json_response(200, r#"{}"#)]);
+        assert!(matches!(
+            list_calendars(&mock, "token"),
+            Err(CalendarError::Parse(_))
+        ));
+        let items: Vec<String> = (0..513)
+            .map(|index| format!(r#"{{"id":"cal-{index}"}}"#))
+            .collect();
+        let body = format!(r#"{{"value":[{}]}}"#, items.join(","));
+        let mock = Mock::new(vec![json_response(200, &body)]);
+        assert!(matches!(
+            list_calendars(&mock, "token"),
+            Err(CalendarError::TooLarge)
+        ));
+    }
+
+    #[test]
+    fn follows_graph_pagination_and_rejects_foreign_next_links() {
+        let page_one = r#"{"value":[{"id":"e1","start":{"dateTime":"2026-12-16T10:00:00Z"},"end":{"dateTime":"2026-12-16T11:00:00Z"}}],"@odata.nextLink":"https://graph.microsoft.com/v1.0/me/calendars/cal-1/calendarView?$skiptoken=abc"}"#;
+        let page_two = r#"{"value":[{"id":"e2","start":{"dateTime":"2026-12-16T12:00:00Z"},"end":{"dateTime":"2026-12-16T13:00:00Z"}}]}"#;
+        let mock = Mock::new(vec![
+            json_response(200, page_one),
+            json_response(200, page_two),
+        ]);
+        let events = fetch_events(&mock, "token", "a", "cal-1", range()).unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(
+            mock.requests.borrow()[1].url,
+            "https://graph.microsoft.com/v1.0/me/calendars/cal-1/calendarView?$skiptoken=abc"
+        );
+        let mock = Mock::new(vec![json_response(
+            200,
+            r#"{"value":[],"@odata.nextLink":"https://evil.test/x"}"#,
+        )]);
+        assert!(matches!(
+            fetch_events(&mock, "token", "a", "cal-1", range()),
+            Err(CalendarError::Api(_))
+        ));
+        let page = r#"{"value":[],"@odata.nextLink":"https://graph.microsoft.com/v1.0/next"}"#;
+        let mock = Mock::new((0..50).map(|_| json_response(200, page)).collect());
+        assert!(matches!(
+            fetch_events(&mock, "token", "a", "cal-1", range()),
+            Err(CalendarError::TooLarge)
+        ));
+    }
+
+    #[test]
+    fn graph_event_parsing_handles_missing_and_bad_fields() {
+        let event = |json: &str| {
+            let body = format!(r#"{{"value":[{json}]}}"#);
+            let mock = Mock::new(vec![json_response(200, &body)]);
+            fetch_events(&mock, "token", "a", "cal-1", range())
+        };
+        // Items without an id are skipped.
+        assert!(
+            event(r#"{"start":{"dateTime":"2026-12-16T10:00:00Z"},"end":{"dateTime":"2026-12-16T11:00:00Z"}}"#)
+                .unwrap()
+                .is_empty()
+        );
+        // Missing start or end is an error.
+        assert!(matches!(
+            event(r#"{"id":"x"}"#),
+            Err(CalendarError::Parse(_))
+        ));
+        assert!(matches!(
+            event(r#"{"id":"x","start":{"dateTime":"2026-12-16T10:00:00Z"}}"#),
+            Err(CalendarError::Parse(_))
+        ));
+        // An event ending before it starts is an error.
+        assert!(matches!(
+            event(
+                r#"{"id":"x","start":{"dateTime":"2026-12-16T11:00:00Z"},"end":{"dateTime":"2026-12-16T10:00:00Z"}}"#
+            ),
+            Err(CalendarError::Parse(_))
+        ));
+        // Defaults: no subject, cancelled status and all-day flag.
+        let events = event(
+            r#"{"id":"x","isCancelled":true,"isAllDay":true,"start":{"dateTime":"2026-12-16T10:00:00Z"},"end":{"dateTime":"2026-12-16T11:00:00Z"}}"#,
+        )
+        .unwrap();
+        assert_eq!(events[0].title, "(No title)");
+        assert_eq!(events[0].status, EventStatus::Cancelled);
+        assert!(events[0].all_day);
+        assert_eq!(events[0].uid, "x");
+        // Tentative status and blank iCalUId fall back to the id.
+        let events = event(
+            r#"{"id":"x","iCalUId":"  ","responseStatus":{"response":"tentativelyAccepted"},"start":{"dateTime":"2026-12-16T10:00:00Z"},"end":{"dateTime":"2026-12-16T11:00:00Z"}}"#,
+        )
+        .unwrap();
+        assert_eq!(events[0].status, EventStatus::Tentative);
+        assert_eq!(events[0].uid, "x");
+        // A non-http online meeting URL falls back to text extraction.
+        let events = event(
+            r#"{"id":"x","onlineMeetingUrl":"ftp://bad","bodyPreview":"join https://zoom.us/j/1","start":{"dateTime":"2026-12-16T10:00:00Z"},"end":{"dateTime":"2026-12-16T11:00:00Z"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            events[0].meeting_link.as_deref(),
+            Some("https://zoom.us/j/1")
+        );
+        // Events outside the range are dropped, and oversized ids are skipped.
+        assert!(
+            event(r#"{"id":"x","start":{"dateTime":"2026-12-20T10:00:00Z"},"end":{"dateTime":"2026-12-20T11:00:00Z"}}"#)
+                .unwrap()
+                .is_empty()
+        );
+        let long_id = "x".repeat(513);
+        assert!(
+            event(&format!(
+                r#"{{"id":"{long_id}","start":{{"dateTime":"2026-12-16T10:00:00Z"}},"end":{{"dateTime":"2026-12-16T11:00:00Z"}}}}"#
+            ))
+            .unwrap()
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn parses_graph_datetime_formats() {
+        assert_eq!(
+            parse_graph_datetime("2026-12-16T10:00:00Z", "UTC").unwrap(),
+            "2026-12-16T10:00:00Z".parse().unwrap()
+        );
+        assert_eq!(
+            parse_graph_datetime("2026-12-16T10:00:00", "UTC").unwrap(),
+            "2026-12-16T10:00:00Z".parse().unwrap()
+        );
+        assert_eq!(
+            parse_graph_datetime("2026-12-16T10:00:00", "").unwrap(),
+            "2026-12-16T10:00:00Z".parse().unwrap()
+        );
+        assert_eq!(
+            parse_graph_datetime("2026-12-16T10:00:00.1234567890123", "UTC").unwrap(),
+            "2026-12-16T10:00:00.123456789Z".parse().unwrap()
+        );
+        assert_eq!(
+            parse_graph_datetime("2026-12-16T10:00:00.5", "UTC").unwrap(),
+            "2026-12-16T10:00:00.5Z".parse().unwrap()
+        );
+        assert!(parse_graph_datetime("not a date", "UTC").is_err());
+        assert!(parse_graph_datetime("2026-13-16T10:00:00", "UTC").is_err());
+        assert!(parse_graph_datetime("2026-12-16T25:00:00", "UTC").is_err());
+        assert!(parse_graph_datetime("2026-12-16T10:00:00", "Not/AZone").is_err());
+        assert!(parse_graph_datetime(&"1".repeat(65), "UTC").is_err());
+        assert!(parse_graph_datetime("2026-12-16 10:00:00", "UTC").is_err());
+    }
+
+    #[test]
+    fn graph_status_errors_map_to_calendar_errors() {
+        let profile = |status: u16| {
+            let mock = Mock::new(vec![json_response(status, r#"{"error":"boom"}"#)]);
+            fetch_profile(&mock, "token")
+        };
+        assert!(matches!(profile(404), Err(CalendarError::Api(_))));
+        assert!(matches!(profile(410), Err(CalendarError::AuthExpired)));
+        assert!(matches!(profile(429), Err(CalendarError::Api(_))));
+        assert!(matches!(profile(500), Err(CalendarError::Api(_))));
+    }
+
+    #[test]
+    fn token_errors_map_by_status() {
+        let config = MicrosoftConfig::new("id", "common", "glance://oauth").unwrap();
+        let pkce = Pkce::from_verifier("a".repeat(43), "state").unwrap();
+        let now = "2026-12-16T10:00:00Z".parse::<Timestamp>().unwrap();
+        let mock = Mock::new(vec![json_response(403, r#"{"error":"access_denied"}"#)]);
+        assert!(matches!(
+            exchange_code(&mock, &config, &pkce, "code", now),
+            Err(CalendarError::AccessDenied(_))
+        ));
+        let mock = Mock::new(vec![json_response(429, "{}")]);
+        assert!(matches!(
+            exchange_code(&mock, &config, &pkce, "code", now),
+            Err(CalendarError::Api(_))
+        ));
+        let mock = Mock::new(vec![json_response(500, r#"{"error":"server<error>"}"#)]);
+        assert!(matches!(
+            exchange_code(&mock, &config, &pkce, "code", now),
+            Err(CalendarError::Api(_))
+        ));
+        let mock = Mock::new(vec![json_response(200, "not json")]);
+        assert!(matches!(
+            exchange_code(&mock, &config, &pkce, "code", now),
+            Err(CalendarError::Parse(_))
+        ));
+        let mock = Mock::new(vec![json_response(200, r#"{"refresh_token":"r"}"#)]);
+        assert!(matches!(
+            exchange_code(&mock, &config, &pkce, "code", now),
+            Err(CalendarError::Parse(_))
+        ));
+        let mock = Mock::new(vec![json_response(400, r#"{"error":"invalid_grant"}"#)]);
+        assert!(matches!(
+            refresh_tokens(&mock, &config, "refresh", now),
+            Err(CalendarError::AuthExpired)
+        ));
+        assert!(matches!(
+            refresh_tokens(&mock, &config, "", now),
+            Err(CalendarError::AuthExpired)
+        ));
+        assert!(matches!(
+            refresh_tokens(&mock, &config, &"a".repeat(8193), now),
+            Err(CalendarError::AuthExpired)
+        ));
+    }
+
+    #[test]
+    fn token_expiry_is_clamped() {
+        let config = MicrosoftConfig::new("id", "common", "glance://oauth").unwrap();
+        let pkce = Pkce::from_verifier("a".repeat(43), "state").unwrap();
+        let now = "2026-12-16T10:00:00Z".parse::<Timestamp>().unwrap();
+        let mock = Mock::new(vec![json_response(
+            200,
+            r#"{"access_token":"a","expires_in":1}"#,
+        )]);
+        let tokens = exchange_code(&mock, &config, &pkce, "code", now).unwrap();
+        assert_eq!(tokens.expires_at(), now.checked_add(60.seconds()).unwrap());
+        let mock = Mock::new(vec![json_response(
+            200,
+            r#"{"access_token":"a","expires_in":999999999}"#,
+        )]);
+        let tokens = exchange_code(&mock, &config, &pkce, "code", now).unwrap();
+        assert_eq!(
+            tokens.expires_at(),
+            now.checked_add((7 * 86_400).seconds()).unwrap()
+        );
+        let mock = Mock::new(vec![json_response(200, r#"{"access_token":"a"}"#)]);
+        let tokens = exchange_code(&mock, &config, &pkce, "code", now).unwrap();
+        assert_eq!(
+            tokens.expires_at(),
+            now.checked_add(3600.seconds()).unwrap()
+        );
+        assert!(!tokens.is_expired(now));
+        assert!(tokens.is_expired(tokens.expires_at()));
+    }
+
+    #[test]
+    fn vault_json_round_trip_rejects_bad_payloads() {
+        let tokens = OAuthTokens {
+            access_token: SecretString::new("a"),
+            refresh_token: None,
+            expires_at: "2026-12-16T10:00:00Z".parse().unwrap(),
+        };
+        let json = tokens.to_vault_json().unwrap();
+        let restored = OAuthTokens::from_vault_json(&json).unwrap();
+        assert_eq!(restored.refresh_token(), None);
+        assert!(OAuthTokens::from_vault_json("not json").is_err());
+        assert!(OAuthTokens::from_vault_json(&"a".repeat(32 * 1024 + 1)).is_err());
+        assert!(
+            OAuthTokens::from_vault_json(
+                r#"{"access_token":"a","refresh_token":null,"expires_at":"bad"}"#
+            )
+            .is_err()
+        );
+    }
 }

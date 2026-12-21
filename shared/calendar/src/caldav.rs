@@ -654,4 +654,186 @@ mod tests {
         assert!(CalDavProvider::new("ftp://example.test", "u", "p").is_err());
         assert!(CalDavProvider::new(ICLOUD_CALDAV_URL, "u\n", "p").is_err());
     }
+
+    fn range() -> TimeRange {
+        TimeRange::new(
+            "2026-12-16T00:00:00Z".parse().unwrap(),
+            "2026-12-17T00:00:00Z".parse().unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn validates_credentials_and_server_url() {
+        assert!(CalDavProvider::new("not a url", "u", "p").is_err());
+        assert!(CalDavProvider::new("ftp://example.test", "u", "p").is_err());
+        assert!(CalDavProvider::new("https://example.test", "u\nx", "p").is_err());
+        assert!(CalDavProvider::new("https://example.test", "", "p").is_err());
+        assert!(CalDavProvider::new("https://example.test", "u".repeat(255), "p").is_err());
+        assert!(CalDavProvider::new("https://example.test", "u", "").is_err());
+        assert!(CalDavProvider::new("https://example.test", "u", "p\nq").is_err());
+        assert!(CalDavProvider::new("https://example.test", "u", "p".repeat(1025)).is_err());
+        let provider = CalDavProvider::new("  https://example.test  ", "  user  ", "pw").unwrap();
+        assert_eq!(provider.server_url(), "https://example.test");
+    }
+
+    #[test]
+    fn falls_back_to_server_url_for_missing_discovery_hrefs() {
+        let empty = "<d:multistatus xmlns:d=\"DAV:\"><d:response><d:href>/x/</d:href></d:response></d:multistatus>";
+        let calendar_list = "<d:multistatus xmlns:d=\"DAV:\"><d:response><d:href>/home/</d:href>\
+<d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar xmlns:c=\"urn:ietf:params:xml:ns:caldav\"/></d:resourcetype></d:prop>\
+<d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>";
+        let mock = Mock::new(vec![
+            xml(207, empty),
+            xml(207, empty),
+            xml(207, calendar_list),
+        ]);
+        let provider = CalDavProvider::new("https://caldav.example.test/", "user", "pw").unwrap();
+        let calendars = provider.list_calendars(&mock).unwrap();
+        assert_eq!(calendars.len(), 1);
+        assert_eq!(calendars[0].url, "https://caldav.example.test/home/");
+        let requests = mock.requests.borrow();
+        assert_eq!(requests[0].url, "https://caldav.example.test/");
+        assert_eq!(requests[1].url, "https://caldav.example.test/");
+        assert_eq!(requests[2].url, "https://caldav.example.test/");
+    }
+
+    #[test]
+    fn rejects_a_calendar_home_on_another_scheme() {
+        let principal = "<d:multistatus xmlns:d=\"DAV:\"><d:response><d:propstat><d:prop>\
+<d:current-user-principal><d:href>https://caldav.example.test/principal/</d:href></d:current-user-principal>\
+</d:prop></d:propstat></d:response></d:multistatus>";
+        let home = "<d:multistatus xmlns:d=\"DAV:\"><d:response><d:propstat><d:prop>\
+<d:calendar-home-set><d:href>ftp://example.test/</d:href></d:calendar-home-set>\
+</d:prop></d:propstat></d:response></d:multistatus>";
+        let mock = Mock::new(vec![xml(207, principal), xml(207, home)]);
+        let provider = CalDavProvider::new("https://caldav.example.test/", "user", "pw").unwrap();
+        assert!(matches!(
+            provider.list_calendars(&mock),
+            Err(CalendarError::Parse(_))
+        ));
+    }
+
+    #[test]
+    fn calendar_list_parsing_edge_cases() {
+        let base = Url::parse("https://caldav.example.test/").unwrap();
+        let body = r#"<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+  <d:response><d:href>/cal/team%20cal</d:href><d:propstat><d:prop><d:resourcetype><c:calendar/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
+  <d:response><d:href>/cal/team%20cal</d:href><d:propstat><d:prop><d:resourcetype><c:calendar/></d:resourcetype><d:displayname>Duplicate</d:displayname></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
+  <d:response><d:href>/cal/</d:href><d:propstat><d:prop><d:resourcetype><c:calendar/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
+  <d:response><d:href>/cal/short/</d:href><d:propstat><d:prop><d:resourcetype><c:calendar/></d:resourcetype><d:displayname>Short</d:displayname><a:calendar-color xmlns:a="http://apple.com/ns/ical/">#123</a:calendar-color></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
+  <d:response><d:href>/cal/badcolor/</d:href><d:propstat><d:prop><d:resourcetype><c:calendar/></d:resourcetype><d:displayname>Bad</d:displayname><a:calendar-color xmlns:a="http://apple.com/ns/ical/">#GGGGGGGG</a:calendar-color></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
+  <d:response><d:href>/cal/not200/</d:href><d:propstat><d:prop><d:resourcetype><c:calendar/></d:resourcetype><d:displayname>Gone</d:displayname></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response>
+  <d:response><d:href>/cal/tasks/</d:href><d:propstat><d:prop><d:resourcetype><c:calendar/></d:resourcetype><c:supported-calendar-component-set><c:comp name="VTODO"/></c:supported-calendar-component-set></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
+  <d:response><d:propstat><d:prop><d:resourcetype><c:calendar/></d:resourcetype></d:prop></d:propstat></d:response>
+</d:multistatus>"#;
+        let calendars = parse_calendar_list(&xml(207, body), &base).unwrap();
+        let names: Vec<&str> = calendars
+            .iter()
+            .map(|calendar| calendar.info.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["team cal", "Calendar", "Short", "Bad"]);
+        assert_eq!(calendars[1].url, "https://caldav.example.test/cal/");
+    }
+
+    #[test]
+    fn maps_http_statuses_to_calendar_errors() {
+        let provider = CalDavProvider::new("https://caldav.example.test/", "u", "p").unwrap();
+        assert!(matches!(
+            provider.list_calendars(&Mock::new(vec![xml(401, "")])),
+            Err(CalendarError::AuthExpired)
+        ));
+        assert!(matches!(
+            provider.list_calendars(&Mock::new(vec![xml(403, "")])),
+            Err(CalendarError::AccessDenied(_))
+        ));
+        for status in [404, 429, 500] {
+            assert!(matches!(
+                provider.list_calendars(&Mock::new(vec![xml(status, "")])),
+                Err(CalendarError::Api(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn refuses_non_utf8_and_oversized_xml() {
+        let provider = CalDavProvider::new("https://caldav.example.test/", "u", "p").unwrap();
+        let invalid = HttpResponse {
+            status: 207,
+            headers: Vec::new(),
+            body: vec![0xff],
+        };
+        assert!(matches!(
+            provider.list_calendars(&Mock::new(vec![invalid])),
+            Err(CalendarError::Http(_))
+        ));
+        let huge = HttpResponse {
+            status: 207,
+            headers: Vec::new(),
+            body: vec![b'a'; MAX_XML_BYTES + 1],
+        };
+        assert!(matches!(
+            provider.list_calendars(&Mock::new(vec![huge])),
+            Err(CalendarError::TooLarge)
+        ));
+    }
+
+    #[test]
+    fn report_errors_and_dedups_events() {
+        let provider = CalDavProvider::new("https://caldav.example.test/", "u", "p").unwrap();
+        let calendar = CalDavCalendar {
+            info: CalendarInfo {
+                id: "cal".to_owned(),
+                name: "Cal".to_owned(),
+                color: None,
+            },
+            url: "https://caldav.example.test/cal/".to_owned(),
+        };
+        let invalid = xml(207, "<not xml");
+        assert!(matches!(
+            provider.fetch_calendar_events(&Mock::new(vec![invalid]), "a", &calendar, range()),
+            Err(CalendarError::Parse(_))
+        ));
+        let empty = xml(
+            207,
+            "<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\">\
+<d:response><d:propstat><d:prop><c:calendar-data>   </c:calendar-data></d:prop></d:propstat></d:response></d:multistatus>",
+        );
+        assert!(
+            provider
+                .fetch_calendar_events(&Mock::new(vec![empty]), "a", &calendar, range())
+                .unwrap()
+                .is_empty()
+        );
+        let ics = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:dup\nSUMMARY:Once\nDTSTART:20261216T090000Z\nDURATION:PT15M\nEND:VEVENT\nEND:VCALENDAR";
+        let duplicated = format!(
+            "<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\">\
+<d:response><d:propstat><d:prop><c:calendar-data>{ics}</c:calendar-data></d:prop></d:propstat></d:response>\
+<d:response><d:propstat><d:prop><c:calendar-data>{ics}</c:calendar-data></d:prop></d:propstat></d:response></d:multistatus>"
+        );
+        let events = provider
+            .fetch_calendar_events(
+                &Mock::new(vec![xml(207, &duplicated)]),
+                "a",
+                &calendar,
+                range(),
+            )
+            .unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].uid, "dup");
+    }
+
+    #[test]
+    fn formats_range_times_and_exposes_credentials() {
+        assert_eq!(
+            format_range_time("2026-12-16T10:00:00.5Z".parse().unwrap()),
+            "20261216T100000Z"
+        );
+        let provider =
+            CalDavProvider::new("https://caldav.example.test/", "user@example.test", "pw").unwrap();
+        let credentials = provider.credentials();
+        assert_eq!(credentials.username, "user@example.test");
+        assert_eq!(credentials.password.as_str(), "pw");
+        assert!(!format!("{credentials:?}").contains("pw"));
+    }
 }

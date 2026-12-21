@@ -971,5 +971,518 @@ text = "x"
             Widget::sanitize_value_path(" legion/system.cpu! %> "),
             "legion/system.cpu"
         );
+        assert_eq!(
+            Widget::sanitize_value_path(&"a".repeat(MAX_TEXT_CHARS + 10)).len(),
+            MAX_TEXT_CHARS
+        );
+    }
+
+    #[test]
+    fn widget_kinds_name_parse_and_default() {
+        assert_eq!(WidgetKind::Unknown.type_name(), "unknown");
+        for kind in WidgetKind::KNOWN {
+            assert_eq!(WidgetKind::from_type_name(kind.type_name()), Some(kind));
+        }
+        assert_eq!(
+            WidgetKind::from_type_name("  GAUGE "),
+            Some(WidgetKind::Gauge)
+        );
+        assert_eq!(WidgetKind::from_type_name("sparkline"), None);
+
+        let text = Widget::new(WidgetKind::Text, GridRect::new(0, 0, 1, 1));
+        assert_eq!(text.label, "");
+        assert_eq!(text.text.as_deref(), Some("Text"));
+        let value = Widget::new(WidgetKind::Value, GridRect::new(0, 0, 1, 1));
+        assert_eq!(value.label, "Value");
+        assert_eq!(value.value.as_deref(), Some("helper/custom.value"));
+        let clock = Widget::new(WidgetKind::Clock, GridRect::new(0, 0, 1, 1));
+        assert_eq!(clock.label, "Clock");
+        let gauge = Widget::new(WidgetKind::Gauge, GridRect::new(0, 0, 1, 1));
+        assert_eq!(gauge.unit.as_deref(), Some("%"));
+        assert_eq!(
+            (gauge.min, gauge.max, gauge.warn_above),
+            (Some(0.0), Some(100.0), Some(85.0))
+        );
+        let list = Widget::new(WidgetKind::List, GridRect::new(0, 0, 1, 1));
+        assert_eq!(list.value.as_deref(), Some("helper/custom.items"));
+        assert_eq!(list.label, "List");
+        let unknown = Widget::new(WidgetKind::Unknown, GridRect::new(0, 0, 1, 1));
+        assert_eq!(unknown.label, "Widget");
+        assert!(unknown.text.is_none() && unknown.value.is_none());
+    }
+
+    #[test]
+    fn widget_type_name_prefers_raw_type_only_for_unknown() {
+        let mut gauge = Widget::new(WidgetKind::Gauge, GridRect::default());
+        gauge.raw_type = Some("sparkline".to_string());
+        assert_eq!(gauge.type_name(), "gauge");
+        let mut unknown = Widget::new(WidgetKind::Unknown, GridRect::default());
+        unknown.raw_type = Some("sparkline".to_string());
+        assert_eq!(unknown.type_name(), "sparkline");
+    }
+
+    #[test]
+    fn grid_sizes_validate_and_rects_intersect() {
+        assert_eq!(
+            GridSize::new(1, 24).unwrap(),
+            GridSize {
+                columns: 1,
+                rows: 24
+            }
+        );
+        assert!(GridSize::new(0, 6).is_err());
+        assert!(GridSize::new(6, 25).is_err());
+        let rect = GridRect::new(0, 0, 4, 2);
+        assert!(rect.intersects(GridRect::new(3, 1, 2, 2)));
+        assert!(rect.intersects(GridRect::new(1, 1, 1, 1)));
+        assert!(!rect.intersects(GridRect::new(4, 0, 2, 2)));
+        assert!(!rect.intersects(GridRect::new(0, 2, 2, 2)));
+        assert!(!rect.intersects(GridRect::new(10, 10, 1, 1)));
+    }
+
+    #[test]
+    fn widget_validation_rejects_bad_fields() {
+        let grid = GridSize::default();
+        let mut widget = Widget::new(WidgetKind::Text, GridRect::new(0, 0, 4, 2));
+        assert!(widget.validate(0, grid).is_ok());
+
+        widget.at = GridRect::new(0, 0, 0, 2);
+        assert_eq!(
+            widget.validate(0, grid).unwrap_err(),
+            PageError("widget 1: at needs a non-zero size".to_string())
+        );
+        widget.at = GridRect::new(10, 0, 4, 2);
+        assert_eq!(
+            widget.validate(0, grid).unwrap_err(),
+            PageError("widget 1: at is outside the page grid".to_string())
+        );
+        widget.at = GridRect::new(0, 0, 4, 2);
+
+        let long = "x".repeat(MAX_TEXT_CHARS + 1);
+        widget.label = long.clone();
+        assert_eq!(
+            widget.validate(2, grid).unwrap_err(),
+            PageError("widget 3: label is too long".to_string())
+        );
+        widget.label.clear();
+
+        widget.text = Some(long.clone());
+        assert_eq!(
+            widget.validate(0, grid).unwrap_err(),
+            PageError("widget 1: text is too long".to_string())
+        );
+        widget.text = None;
+        widget.value = Some(long.clone());
+        assert_eq!(
+            widget.validate(0, grid).unwrap_err(),
+            PageError("widget 1: value is too long".to_string())
+        );
+        widget.value = None;
+        widget.unit = Some(long.clone());
+        assert_eq!(
+            widget.validate(0, grid).unwrap_err(),
+            PageError("widget 1: unit is too long".to_string())
+        );
+        widget.unit = None;
+        widget.timezone = Some(long);
+        assert_eq!(
+            widget.validate(0, grid).unwrap_err(),
+            PageError("widget 1: timezone is too long".to_string())
+        );
+        widget.timezone = None;
+
+        for field in ["min", "max", "warn_above", "danger_above"] {
+            for bad in [f64::NAN, f64::INFINITY] {
+                let mut widget = Widget::new(WidgetKind::Gauge, GridRect::new(0, 0, 4, 2));
+                match field {
+                    "min" => widget.min = Some(bad),
+                    "max" => widget.max = Some(bad),
+                    "warn_above" => widget.warn_above = Some(bad),
+                    _ => widget.danger_above = Some(bad),
+                }
+                assert_eq!(
+                    widget.validate(0, grid).unwrap_err(),
+                    PageError(format!("widget 1: {field} must be a finite number"))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn page_validation_rejects_names_grids_and_too_many_widgets() {
+        assert_eq!(
+            CustomPage::new("").validate().unwrap_err(),
+            PageError("page name must not be empty".to_string())
+        );
+        assert_eq!(
+            CustomPage::new("   ").validate().unwrap_err(),
+            PageError("page name must not be empty".to_string())
+        );
+        assert_eq!(
+            CustomPage::new("x".repeat(MAX_NAME_CHARS + 1))
+                .validate()
+                .unwrap_err(),
+            PageError(format!(
+                "page name must be at most {MAX_NAME_CHARS} characters"
+            ))
+        );
+        assert!(
+            CustomPage::new("bad\nname")
+                .validate()
+                .unwrap_err()
+                .0
+                .contains("control characters")
+        );
+        assert!(
+            CustomPage::new("x".repeat(MAX_NAME_CHARS))
+                .validate()
+                .is_ok()
+        );
+
+        let mut page = CustomPage::new("Grid");
+        page.grid = GridSize {
+            columns: 0,
+            rows: 6,
+        };
+        assert_eq!(
+            page.validate().unwrap_err(),
+            PageError("grid columns and rows must be between 1 and 24".to_string())
+        );
+        page.grid = GridSize {
+            columns: 6,
+            rows: 25,
+        };
+        assert!(page.validate().is_err());
+
+        let mut full = CustomPage::new("Full");
+        for index in 0..=MAX_WIDGETS {
+            full.widgets.push(Widget::new(
+                WidgetKind::Text,
+                GridRect::new((index % 24) as u8, (index / 24) as u8, 1, 1),
+            ));
+        }
+        assert_eq!(
+            full.validate().unwrap_err(),
+            PageError(format!("a page may have at most {MAX_WIDGETS} widgets"))
+        );
+    }
+
+    #[test]
+    fn collection_validation_wraps_page_errors_and_limits() {
+        assert!(CustomPages::new().validate().is_ok());
+        let mut pages = CustomPages::new();
+        pages.pages.push(CustomPage::new(""));
+        assert_eq!(
+            pages.validate().unwrap_err(),
+            PageError("page 1: page name must not be empty".to_string())
+        );
+        let mut many = CustomPages::new();
+        for _ in 0..=MAX_PAGES {
+            many.pages.push(CustomPage::new("Page"));
+        }
+        assert_eq!(
+            many.validate().unwrap_err(),
+            PageError(format!("at most {MAX_PAGES} custom pages are supported"))
+        );
+    }
+
+    #[test]
+    fn next_free_rect_skips_used_cells_and_clamps_to_grid() {
+        let mut page = CustomPage::new("Free");
+        assert_eq!(page.next_free_rect(4, 2), GridRect::new(0, 0, 4, 2));
+        assert_eq!(page.next_free_rect(0, 0), GridRect::new(0, 0, 1, 1));
+        page.widgets
+            .push(Widget::new(WidgetKind::Text, GridRect::new(0, 0, 4, 2)));
+        assert_eq!(page.next_free_rect(4, 2), GridRect::new(4, 0, 4, 2));
+        // Wider or taller than the grid is clamped to the grid size.
+        assert_eq!(page.next_free_rect(99, 99), GridRect::new(0, 0, 12, 6));
+        // A full grid falls back to the top-left corner.
+        let mut full = CustomPage::new("Full");
+        full.widgets
+            .push(Widget::new(WidgetKind::Text, GridRect::new(0, 0, 12, 6)));
+        assert_eq!(full.next_free_rect(1, 1), GridRect::new(0, 0, 1, 1));
+    }
+
+    #[test]
+    fn editor_limits_and_invalid_indices_are_handled() {
+        let mut pages = CustomPages::new();
+        assert!(pages.remove_page(0).is_none());
+        assert!(!pages.move_page(0, 1));
+        assert!(!pages.move_page(0, 0));
+        assert!(pages.add_widget(0, WidgetKind::Text).is_none());
+        assert!(pages.remove_widget(0, 0).is_none());
+        assert!(!pages.move_widget(0, 0, 1));
+        assert!(pages.export_toml(0).is_none());
+        assert!(pages.add_page("").is_err());
+
+        for index in 0..MAX_PAGES {
+            assert_eq!(pages.add_page(format!("Page {index}")).unwrap(), index);
+        }
+        assert_eq!(
+            pages.add_page("Overflow").unwrap_err(),
+            PageError(format!("at most {MAX_PAGES} custom pages are supported"))
+        );
+        assert!(!pages.move_page(0, -1));
+        assert!(pages.move_page(0, 1));
+        assert_eq!(pages.pages[0].name, "Page 1");
+        assert!(!pages.move_page(MAX_PAGES - 1, 1));
+        assert!(!pages.move_page(0, 0));
+
+        pages.pages[0].widgets.clear();
+        for _ in 0..MAX_WIDGETS {
+            pages.pages[0]
+                .widgets
+                .push(Widget::new(WidgetKind::Text, GridRect::new(0, 0, 1, 1)));
+        }
+        assert!(pages.add_widget(0, WidgetKind::Text).is_none());
+    }
+
+    #[test]
+    fn widgets_move_and_remove_with_bounds() {
+        let mut pages = CustomPages::new();
+        pages.add_page("Main").unwrap();
+        pages.add_widget(0, WidgetKind::Text).unwrap();
+        pages.add_widget(0, WidgetKind::Value).unwrap();
+        assert!(!pages.move_widget(0, 0, -1));
+        assert!(!pages.move_widget(0, 1, 1));
+        assert!(!pages.move_widget(0, 0, 0));
+        assert!(!pages.move_widget(9, 0, 1));
+        assert!(pages.move_widget(0, 1, -1));
+        assert_eq!(pages.pages[0].widgets[0].kind, WidgetKind::Value);
+        assert!(pages.remove_widget(0, 5).is_none());
+        assert_eq!(pages.remove_widget(0, 0).unwrap().kind, WidgetKind::Value);
+        assert!(pages.remove_page(0).is_some());
+        assert!(pages.remove_page(0).is_none());
+    }
+
+    #[test]
+    fn added_widgets_get_numbered_labels() {
+        let mut pages = CustomPages::new();
+        pages.add_page("Main").unwrap();
+        pages.add_widget(0, WidgetKind::Text).unwrap();
+        let second = pages.add_widget(0, WidgetKind::Text).unwrap();
+        assert_eq!(
+            pages.pages[0].widgets[second].text.as_deref(),
+            Some("Text 2")
+        );
+        pages.add_widget(0, WidgetKind::Gauge).unwrap();
+        let gauge = pages.add_widget(0, WidgetKind::Gauge).unwrap();
+        assert_eq!(pages.pages[0].widgets[gauge].label, "Gauge 2");
+        let unknown = pages.add_widget(0, WidgetKind::Unknown).unwrap();
+        assert_eq!(pages.pages[0].widgets[unknown].kind, WidgetKind::Unknown);
+    }
+
+    #[test]
+    fn import_replaces_by_name_and_respects_the_page_limit() {
+        let mut pages = CustomPages::new();
+        assert_eq!(pages.import_page(CustomPage::new("Same")).unwrap(), 0);
+        let mut replacement = CustomPage::new(" Same ");
+        replacement.grid = GridSize::new(6, 6).unwrap();
+        assert_eq!(pages.import_page(replacement).unwrap(), 0);
+        assert_eq!(pages.len(), 1);
+        assert_eq!(pages.pages[0].name, "Same");
+        assert_eq!(
+            pages.pages[0].grid,
+            GridSize {
+                columns: 6,
+                rows: 6
+            }
+        );
+        assert!(pages.import_page(CustomPage::new("")).is_err());
+
+        let mut full = CustomPages::new();
+        for index in 0..MAX_PAGES {
+            full.pages.push(CustomPage::new(format!("P{index}")));
+        }
+        assert_eq!(
+            full.import_page(CustomPage::new("New")).unwrap_err(),
+            PageError(format!("at most {MAX_PAGES} custom pages are supported"))
+        );
+    }
+
+    #[test]
+    fn widget_summaries_show_the_relevant_detail() {
+        let mut text = Widget::new(WidgetKind::Text, GridRect::default());
+        assert_eq!(widget_summary(&text), "text · Text");
+        text.text = None;
+        text.value = Some("helper/x".to_string());
+        assert_eq!(widget_summary(&text), "text · helper/x");
+        text.value = None;
+        assert_eq!(widget_summary(&text), "text");
+
+        let mut value = Widget::new(WidgetKind::Value, GridRect::default());
+        assert_eq!(widget_summary(&value), "value · helper/custom.value");
+        value.value = None;
+        value.text = Some("plain".to_string());
+        assert_eq!(widget_summary(&value), "value · plain");
+
+        let mut clock = Widget::new(WidgetKind::Clock, GridRect::default());
+        assert_eq!(widget_summary(&clock), "clock");
+        clock.timezone = Some("Asia/Kathmandu".to_string());
+        assert_eq!(widget_summary(&clock), "clock · Asia/Kathmandu");
+
+        let unknown = Widget::new(WidgetKind::Unknown, GridRect::default());
+        assert_eq!(widget_summary(&unknown), "unknown");
+
+        // An empty detail is omitted.
+        let mut empty = Widget::new(WidgetKind::List, GridRect::default());
+        empty.value = Some(String::new());
+        assert_eq!(widget_summary(&empty), "list");
+    }
+
+    #[test]
+    fn page_parsing_reports_malformed_toml_and_json() {
+        assert!(parse_page_text("{not json").is_err());
+        assert!(parse_page_toml("name = ").is_err());
+        assert_eq!(
+            parse_page_toml("grid = { columns = 6, rows = 6 }").unwrap_err(),
+            PageError("page is missing name".to_string())
+        );
+        assert!(
+            parse_page_toml("name = 5")
+                .unwrap_err()
+                .0
+                .contains("missing name")
+        );
+        assert_eq!(
+            parse_page_toml("name = \"X\"\ngrid = 5").unwrap_err(),
+            PageError("grid must be an inline table".to_string())
+        );
+        assert_eq!(
+            parse_page_toml("name = \"X\"\ngrid = { columns = \"wide\" }").unwrap_err(),
+            PageError("grid columns must be an integer from 1 to 24".to_string())
+        );
+        assert_eq!(
+            parse_page_toml("name = \"X\"\ngrid = { rows = \"many\" }").unwrap_err(),
+            PageError("grid rows must be an integer from 1 to 24".to_string())
+        );
+        assert_eq!(
+            parse_page_toml("name = \"X\"\ngrid = { columns = 0 }").unwrap_err(),
+            PageError("grid columns and rows must be between 1 and 24".to_string())
+        );
+        assert_eq!(
+            parse_page_toml("name = \"X\"\nwidget = 5").unwrap_err(),
+            PageError("widget must be an array of tables".to_string())
+        );
+        assert_eq!(
+            parse_page_toml("name = \"X\"\nwidget = [5]").unwrap_err(),
+            PageError("widget 1: type must be a table".to_string())
+        );
+    }
+
+    #[test]
+    fn widget_parsing_reports_field_errors() {
+        let base = "name = \"X\"\n[[widget]]\n";
+        assert_eq!(
+            parse_page_toml(&format!("{base}at = [0,0,1,1]")).unwrap_err(),
+            PageError("widget 1: type is missing".to_string())
+        );
+        assert_eq!(
+            parse_page_toml(&format!("{base}type = \"text\"\nat = 5")).unwrap_err(),
+            PageError("widget 1: at must be [x, y, width, height]".to_string())
+        );
+        assert_eq!(
+            parse_page_toml(&format!("{base}type = \"text\"\nat = [0,0,1]")).unwrap_err(),
+            PageError("widget 1: at must be [x, y, width, height]".to_string())
+        );
+        assert_eq!(
+            parse_page_toml(&format!("{base}type = \"text\"\nat = [0,0,1.5,1]")).unwrap_err(),
+            PageError("widget 1: at values must be non-negative integers".to_string())
+        );
+        assert_eq!(
+            parse_page_toml(&format!("{base}type = \"text\"\nat = [0,0,-1,1]")).unwrap_err(),
+            PageError("widget 1: at values must be non-negative integers".to_string())
+        );
+        assert_eq!(
+            parse_page_toml(&format!("{base}type = \"text\"\nat = [0,0,1,300]")).unwrap_err(),
+            PageError("widget 1: at values must be non-negative integers".to_string())
+        );
+        assert_eq!(
+            parse_page_toml(&format!("{base}type = \"text\"\nat = [0,0,1,1]\nlabel = 5"))
+                .unwrap_err(),
+            PageError("widget 1: label must be a string".to_string())
+        );
+        assert_eq!(
+            parse_page_toml(&format!("{base}type = \"text\"\nat = [0,0,1,1]\ntext = 5"))
+                .unwrap_err(),
+            PageError("widget 1: text must be a string".to_string())
+        );
+        assert_eq!(
+            parse_page_toml(&format!(
+                "{base}type = \"text\"\nat = [0,0,1,1]\nmin = \"x\""
+            ))
+            .unwrap_err(),
+            PageError("widget 1: min must be a number".to_string())
+        );
+        assert_eq!(
+            parse_page_toml(&format!("{base}type = \"text\"\nat = [0,0,1,1]\nmax = inf"))
+                .unwrap_err(),
+            PageError("widget 1: max must be a finite number".to_string())
+        );
+    }
+
+    #[test]
+    fn widgets_without_at_get_a_default_rectangle() {
+        let page = parse_page_toml(
+            "name = \"X\"\ngrid = { columns = 2, rows = 2 }\n[[widget]]\ntype = \"text\"\ntext = \"hi\"",
+        )
+        .unwrap();
+        assert_eq!(page.widgets[0].at, GridRect::new(0, 0, 2, 2));
+    }
+
+    #[test]
+    fn unknown_widget_without_label_keeps_its_type() {
+        let page =
+            parse_page_toml("name = \"X\"\n[[widget]]\ntype = \" Heat Map \"\nat = [0,0,1,1]")
+                .unwrap();
+        assert_eq!(page.widgets[0].kind, WidgetKind::Unknown);
+        assert_eq!(page.widgets[0].raw_type.as_deref(), Some("heat map"));
+        assert_eq!(page.widgets[0].label, "heat map");
+        assert_eq!(page.widgets[0].type_name(), "heat map");
+    }
+
+    #[test]
+    fn too_many_widgets_are_refused_before_parsing() {
+        let widget = "{ type = \"text\", at = [0, 0, 1, 1] }";
+        let array = vec![widget; MAX_WIDGETS + 1].join(", ");
+        let text = format!("name = \"X\"\nwidget = [{array}]");
+        assert_eq!(
+            parse_page_toml(&text).unwrap_err(),
+            PageError(format!("a page may have at most {MAX_WIDGETS} widgets"))
+        );
+    }
+
+    #[test]
+    fn json_pages_parse_with_defaults_and_report_errors() {
+        let page = parse_page_text("  \n {\"name\": \"Json\"}").unwrap();
+        assert_eq!(page.name, "Json");
+        assert_eq!(page.grid, GridSize::default());
+        assert!(page.widgets.is_empty());
+        assert!(parse_page_text("{\"name\": \"\"}").is_err());
+        assert!(parse_page_text("{\"name\": \"Bad\", \"grid\": {\"columns\": 0}}").is_err());
+        assert!(parse_page_text("not json").is_err());
+    }
+
+    #[test]
+    fn export_writes_timezone_numbers_and_escapes() {
+        let mut page = CustomPage::new("A \"B\" \\ C");
+        let mut widget = Widget::new(WidgetKind::Clock, GridRect::new(0, 0, 2, 2));
+        widget.timezone = Some("Asia/Kathmandu".to_string());
+        widget.min = Some(1.5);
+        widget.max = Some(85.0);
+        widget.text = Some("line\n\"quoted\"\t\\ \r\u{7}".to_string());
+        page.widgets.push(widget);
+        let text = export_page_toml(&page);
+        assert!(text.contains("name = \"A \\\"B\\\" \\\\ C\""), "{text}");
+        assert!(text.contains("timezone = \"Asia/Kathmandu\""));
+        assert!(text.contains("min = 1.5"));
+        assert!(text.contains("max = 85"));
+        assert!(
+            text.contains("text = \"line\\n\\\"quoted\\\"\\t\\\\ \\r\\u0007\""),
+            "{text}"
+        );
+        // Text escapes survive a round trip.
+        let again = parse_page_toml(&text).unwrap();
+        assert_eq!(again, page);
     }
 }

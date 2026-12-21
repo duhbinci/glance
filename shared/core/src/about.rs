@@ -36,8 +36,7 @@ SOFTWARE.";
 pub const SLINT_NOTICE: &str = "Glance uses Slint (https://slint.dev) under the Slint Royalty-free Desktop, Mobile, and Web Applications Licence.";
 
 /// Notice for the bundled text fonts.
-pub const FONT_NOTICE: &str =
-    "Fonts: Noto Sans, Noto Sans Mono and Mukta (SIL Open Font Licence 1.1).";
+pub const FONT_NOTICE: &str = "Fonts: Inter, Noto Sans Mono and Mukta (SIL Open Font Licence 1.1).";
 
 /// Attribution for OS crates used by the Rust backend.
 pub const THIRD_PARTY_NOTICE: &str =

@@ -348,4 +348,66 @@ mod tests {
         );
         assert_eq!(kept.len(), 1);
     }
+
+    #[test]
+    fn provider_labels_and_status_visibility() {
+        assert_eq!(ProviderKind::Device.label(), "System calendar");
+        assert_eq!(ProviderKind::Microsoft.label(), "Microsoft");
+        assert_eq!(ProviderKind::CalDav.label(), "CalDAV");
+        assert_eq!(ProviderKind::Ics.label(), "ICS link");
+        assert_eq!(EventStatus::default(), EventStatus::Accepted);
+        assert!(!EventStatus::Accepted.is_hidden());
+        assert!(!EventStatus::Tentative.is_hidden());
+        assert!(EventStatus::Declined.is_hidden());
+        assert!(EventStatus::Cancelled.is_hidden());
+    }
+
+    #[test]
+    fn event_overlap_is_half_open() {
+        let event = event("a", "one", "2026-12-16T10:00:00Z", EventStatus::Accepted);
+        assert!(event.overlaps(at("2026-12-16T10:30:00Z"), at("2026-12-16T12:00:00Z")));
+        assert!(!event.overlaps(at("2026-12-16T11:00:00Z"), at("2026-12-16T12:00:00Z")));
+        assert!(!event.overlaps(at("2026-12-16T09:00:00Z"), at("2026-12-16T10:00:00Z")));
+        assert!(event.is_visible());
+        let mut declined = event;
+        declined.status = EventStatus::Declined;
+        assert!(!declined.is_visible());
+    }
+
+    #[test]
+    fn range_overlap_uses_half_open_bounds() {
+        let range = TimeRange::new(at("2026-12-16T10:00:00Z"), at("2026-12-16T11:00:00Z")).unwrap();
+        assert!(!range.overlaps(at("2026-12-16T11:00:00Z"), at("2026-12-16T12:00:00Z")));
+        assert!(!range.overlaps(at("2026-12-16T09:00:00Z"), at("2026-12-16T10:00:00Z")));
+        assert!(range.overlaps(at("2026-12-16T09:00:00Z"), at("2026-12-16T10:00:01Z")));
+    }
+
+    #[test]
+    fn merge_prefers_the_richer_duplicate_when_status_matches() {
+        let plain = event("uid", "one", "2026-12-16T10:00:00Z", EventStatus::Accepted);
+        let mut rich = event("uid", "two", "2026-12-16T10:00:00Z", EventStatus::Accepted);
+        rich.meeting_link = Some("https://example.test/meet".to_owned());
+        let merged = merge_events(&[plain.clone(), rich.clone()], &[]);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].account_id, "two");
+        // A less complete duplicate does not replace the richer one.
+        let merged = merge_events(&[rich, plain], &[]);
+        assert_eq!(merged[0].account_id, "two");
+        let plain = event("uid", "one", "2026-12-16T10:00:00Z", EventStatus::Accepted);
+        let mut located = event("uid", "two", "2026-12-16T10:00:00Z", EventStatus::Accepted);
+        located.location = Some("Room 1".to_owned());
+        let merged = merge_events(&[plain, located], &[]);
+        assert_eq!(merged[0].account_id, "two");
+        assert_eq!(merged[0].location.as_deref(), Some("Room 1"));
+    }
+
+    #[test]
+    fn merge_keeps_distinct_starts_and_orders_ties() {
+        let first = event("same", "a", "2026-12-16T10:00:00Z", EventStatus::Accepted);
+        let second = event("same", "b", "2026-12-16T11:00:00Z", EventStatus::Accepted);
+        let merged = merge_events(&[second, first], &[]);
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].account_id, "a");
+        assert_eq!(merged[1].account_id, "b");
+    }
 }

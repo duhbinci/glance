@@ -310,6 +310,38 @@ fn calendar_meta<'a>(calendars: &'a [Calendar], calendar_id: &str) -> (&'a str, 
         })
 }
 
+/// Friendly place text for a meeting: a raw meeting URL becomes `Google Meet`
+/// or `Online`, so no page ever shows a long link as the place.
+pub fn place_text(location: &str, meeting_link: &str) -> Option<String> {
+    let location = location.trim();
+    if !location.is_empty() {
+        return Some(friendly_place(location));
+    }
+    let link = meeting_link.trim();
+    (!link.is_empty()).then(|| friendly_place(link))
+}
+
+fn friendly_place(text: &str) -> String {
+    if !looks_like_link(text) {
+        return text.to_owned();
+    }
+    if text.to_ascii_lowercase().contains("meet.google.") {
+        "Google Meet".to_owned()
+    } else {
+        "Online".to_owned()
+    }
+}
+
+fn looks_like_link(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("www.")
+        || lower.starts_with("meet.google.")
+        || lower.starts_with("zoom.")
+        || lower.starts_with("teams.")
+}
+
 fn clock12(local: &jiff::ZonedDateTime) -> String {
     let (time, am_pm) = format_time(
         local.datetime(),
@@ -446,7 +478,7 @@ pub fn next_meeting(
         live: is_live,
         start_clock,
         end_clock,
-        location: event.location.clone(),
+        location: place_text(&event.location, &event.meeting_link).unwrap_or_default(),
         meeting_link: event.meeting_link.clone(),
         calendar_name: calendar_name.to_owned(),
         color,
@@ -490,7 +522,7 @@ pub struct AgendaRow {
     pub time: String,
     /// Event title.
     pub title: String,
-    /// Location, or the calendar name when there is no location.
+    /// Place text, or the calendar name when there is no place.
     pub subtitle: String,
     /// True while the event is running.
     pub live: bool,
@@ -544,7 +576,7 @@ impl CalendarModel {
                 end_time,
                 title: event.title.clone(),
                 detail,
-                location: event.location.clone(),
+                location: place_text(&event.location, &event.meeting_link).unwrap_or_default(),
                 meeting_link: event.meeting_link.clone(),
                 calendar_name: calendar_name.to_owned(),
                 color,
@@ -592,10 +624,9 @@ impl CalendarModel {
                         format!("{} – {}", clock12(&start_local), clock12(&end_local))
                     };
                     let (calendar_name, color) = calendar_meta(calendars, &event.calendar_id);
-                    let subtitle = if event.location.trim().is_empty() {
-                        calendar_name.to_owned()
-                    } else {
-                        event.location.clone()
+                    let subtitle = match place_text(&event.location, &event.meeting_link) {
+                        Some(place) => place,
+                        None => calendar_name.to_owned(),
                     };
                     day_rows.push((
                         event.clone(),
@@ -1060,5 +1091,69 @@ mod tests {
         assert_eq!(home.title, "Work meeting");
         assert_eq!(home.calendar_name, "Work");
         assert_eq!(home.color, 0x11_22_33);
+    }
+
+    #[test]
+    fn meeting_links_become_friendly_place_names() {
+        assert_eq!(place_text("Room 2", "").as_deref(), Some("Room 2"));
+        assert_eq!(place_text("  Room 2  ", "").as_deref(), Some("Room 2"));
+        assert_eq!(
+            place_text("https://meet.google.com/abc-defg-hij", "").as_deref(),
+            Some("Google Meet")
+        );
+        assert_eq!(
+            place_text("", "https://meet.google.com/abc-defg-hij").as_deref(),
+            Some("Google Meet")
+        );
+        assert_eq!(
+            place_text("www.meet.google.com/abc", "").as_deref(),
+            Some("Google Meet")
+        );
+        assert_eq!(
+            place_text("https://zoom.us/j/1", "").as_deref(),
+            Some("Online")
+        );
+        assert_eq!(
+            place_text("www.example.com/x", "").as_deref(),
+            Some("Online")
+        );
+        assert_eq!(
+            place_text(" ", "https://teams.microsoft.com/x").as_deref(),
+            Some("Online")
+        );
+        assert_eq!(place_text("  ", ""), None);
+    }
+
+    #[test]
+    fn raw_place_links_never_reach_the_ui() {
+        let calendars = [calendar("cal-a", "account-a", 0x11_22_33)];
+        let mut meet = event(
+            "uid-meet",
+            "cal-a",
+            "Meet",
+            "2026-12-16T10:00:00Z",
+            "2026-12-16T11:00:00Z",
+        );
+        meet.meeting_link = "https://meet.google.com/abc-defg-hij".to_owned();
+        let mut room = event(
+            "uid-room",
+            "cal-a",
+            "Room",
+            "2026-12-16T12:00:00Z",
+            "2026-12-16T13:00:00Z",
+        );
+        room.location = "https://zoom.us/j/123".to_owned();
+        let events = vec![meet, room];
+        let now = instant("2026-12-16T09:00:00Z");
+        let model = CalendarModel::build(now, "UTC", &calendars, &events).unwrap();
+        let hero = model.hero.unwrap();
+        assert_eq!(hero.title, "Meet");
+        assert_eq!(hero.location, "Google Meet");
+        assert_eq!(model.agenda[0].subtitle, "Google Meet");
+        assert_eq!(model.agenda[1].subtitle, "Online");
+        let home = next_meeting(now, "UTC", &calendars, &events)
+            .unwrap()
+            .unwrap();
+        assert_eq!(home.location, "Google Meet");
     }
 }

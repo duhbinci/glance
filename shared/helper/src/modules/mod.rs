@@ -1,9 +1,45 @@
-//! Linux helper modules: system figures, Docker container summary and custom values.
+//! Helper modules. Common: Claude usage and GitHub. Linux: system figures, Docker
+//! container summary, downloads, media library and custom values. Windows: system
+//! figures and the media session (now playing, transport and volume).
 
+#[cfg(feature = "modules-common")]
+pub mod claude_usage;
+#[cfg(feature = "modules-common")]
+pub mod github;
+
+#[cfg(feature = "modules-linux")]
 pub mod custom;
+#[cfg(feature = "modules-linux")]
 pub mod docker;
+#[cfg(feature = "modules-linux")]
+pub mod downloads;
+#[cfg(feature = "modules-linux")]
+pub mod media_library;
+#[cfg(all(unix, feature = "modules-linux"))]
 pub mod system;
 
+#[cfg(all(windows, feature = "modules-windows"))]
+pub mod media_windows;
+#[cfg(all(windows, feature = "modules-windows"))]
+pub mod system_windows;
+
+#[cfg(feature = "modules-common")]
+pub use claude_usage::{ClaudeUsageConfig, ClaudeUsageModule};
+#[cfg(feature = "modules-common")]
+pub use github::{GithubConfig, GithubModule};
+
+#[cfg(feature = "modules-linux")]
 pub use custom::{CustomConfig, CustomModule};
+#[cfg(feature = "modules-linux")]
 pub use docker::{DockerConfig, DockerModule};
+#[cfg(feature = "modules-linux")]
+pub use downloads::{DownloadsConfig, DownloadsModule};
+#[cfg(feature = "modules-linux")]
+pub use media_library::{MediaLibraryConfig, MediaLibraryModule};
+#[cfg(all(unix, feature = "modules-linux"))]
 pub use system::{DiskConfig, SystemConfig, SystemModule};
+
+#[cfg(all(windows, feature = "modules-windows"))]
+pub use media_windows::MediaModule;
+#[cfg(all(windows, feature = "modules-windows"))]
+pub use system_windows::WindowsSystemModule;

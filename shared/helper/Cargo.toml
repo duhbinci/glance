@@ -6,7 +6,13 @@ license.workspace = true
 
 [features]
 default = []
-modules-linux = ["dep:rustix", "dep:hyper", "dep:hyper-util", "dep:http-body-util"]
+# HTTP client for OS-neutral modules (hyper over rustls; no native-tls).
+# rustls and tokio-rustls are already unconditional dependencies below.
+modules-common = ["dep:hyper", "dep:hyper-util", "dep:http-body-util"]
+# Linux modules: system figures, Docker, downloads and the media library.
+modules-linux = ["modules-common", "dep:rustix"]
+# Windows media session, Core Audio volume and system figures (see modules/media_windows.rs, modules/system_windows.rs).
+modules-windows = ["modules-common", "dep:windows", "dep:image", "dep:base64"]
 
 [dependencies]
 glance-protocol.workspace = true
@@ -28,6 +34,29 @@ rustix = { workspace = true, optional = true }
 hyper = { workspace = true, optional = true }
 hyper-util = { workspace = true, optional = true }
 http-body-util = { workspace = true, optional = true }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"], optional = true }
+base64 = { workspace = true, optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", optional = true, features = [
+    "Foundation",
+    "Media_Control",
+    "Storage_Streams",
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Performance",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_System_WindowsProgramming",
+] }
 
 [lints]
 workspace = true

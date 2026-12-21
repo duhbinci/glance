@@ -1,6 +1,8 @@
 //! Persistent helper identity, certificate and paired phones.
 
-use std::fs::{self, DirBuilder, OpenOptions, Permissions as FsPermissions};
+#[cfg(unix)]
+use std::fs::Permissions as FsPermissions;
+use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
@@ -92,6 +94,9 @@ pub struct StoredPhone {
     pub credential_hash: String,
     /// Permissions granted when the phone paired.
     pub permissions: Permissions,
+    /// May receive provisioned secrets (API keys, calendar URLs). Missing means false.
+    #[serde(default)]
+    pub provision: bool,
     /// Unix seconds when the phone paired.
     pub paired_at: u64,
     /// Unix seconds when the phone was last seen.
@@ -292,6 +297,18 @@ impl Store {
         permissions: Permissions,
         now: u64,
     ) -> Result<StoredPhone, StateError> {
+        self.add_phone_with(name, credential_hash, permissions, false, now)
+    }
+
+    /// Saves a new phone with an explicit provision grant.
+    pub fn add_phone_with(
+        &self,
+        name: &str,
+        credential_hash: [u8; 32],
+        permissions: Permissions,
+        provision: bool,
+        now: u64,
+    ) -> Result<StoredPhone, StateError> {
         if !is_valid_phone_name(name) {
             return Err(StateError::InvalidName);
         }
@@ -306,6 +323,7 @@ impl Store {
             name: name.to_string(),
             credential_hash: encode_hex_32(&credential_hash),
             permissions,
+            provision,
             paired_at: now,
             last_seen: now,
         };
@@ -542,6 +560,7 @@ mod tests {
         let cert_path = dir.join("cert.der");
         let key_path = dir.join("key.der");
         let state_path = dir.join("helper.json");
+        assert!(state_path.is_file());
         assert_eq!(fs::read(&cert_path).unwrap(), identity.cert_der);
         assert_eq!(fs::read(&key_path).unwrap(), identity.key_der);
         #[cfg(unix)]
@@ -581,6 +600,24 @@ mod tests {
         assert_eq!(identity2.cert_der, identity.cert_der);
         assert_eq!(identity2.key_der, identity.key_der);
         assert_eq!(store2.phones().unwrap().len(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn old_helper_json_without_provision_still_loads() {
+        let dir = temp_dir();
+        let (store, identity) = Store::open(&dir).unwrap();
+        drop(store);
+        let hash = "01".repeat(32);
+        let json = format!(
+            r#"{{"format":1,"id":"{}","phones":[{{"id":"h0123456789abcdef","name":"Old phone","credentialHash":"{hash}","permissions":{{"view":true,"media":true,"actions":false}},"pairedAt":1000,"lastSeen":2000}}]}}"#,
+            identity.id
+        );
+        fs::write(dir.join("helper.json"), json).unwrap();
+        let (store, _) = Store::open(&dir).unwrap();
+        let phones = store.phones().unwrap();
+        assert_eq!(phones.len(), 1);
+        assert!(!phones[0].provision);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -719,5 +756,149 @@ mod tests {
             );
         }
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn stored_phone() -> StoredPhone {
+        StoredPhone {
+            id: Ident::parse("p0123456789abcdef").unwrap(),
+            name: "Phone".to_string(),
+            credential_hash: "01".repeat(32),
+            permissions: Permissions::default(),
+            provision: false,
+            paired_at: 1,
+            last_seen: 1,
+        }
+    }
+
+    #[test]
+    fn key_without_certificate_is_named_error() {
+        let dir = temp_dir();
+        let (store, _) = Store::open(&dir).unwrap();
+        drop(store);
+        fs::remove_file(dir.join("cert.der")).unwrap();
+        match Store::open(&dir) {
+            Err(StateError::MissingCertificate { cert, key }) => {
+                assert!(cert.ends_with("cert.der"));
+                assert!(key.ends_with("key.der"));
+            }
+            other => panic!("expected missing certificate, got {other:?}"),
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn empty_certificate_or_key_file_is_damaged() {
+        let dir = temp_dir();
+        let (store, _) = Store::open(&dir).unwrap();
+        drop(store);
+        for file in ["cert.der", "key.der"] {
+            let path = dir.join(file);
+            let original = fs::read(&path).unwrap();
+            fs::write(&path, b"").unwrap();
+            match Store::open(&dir) {
+                Err(StateError::Damaged { path }) => assert!(path.ends_with(file)),
+                other => panic!("expected damaged for {file}, got {other:?}"),
+            }
+            fs::write(&path, original).unwrap();
+        }
+        assert!(Store::open(&dir).is_ok());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn damaged_phone_entries_are_rejected() {
+        let dir = temp_dir();
+        let (store, _) = Store::open(&dir).unwrap();
+        let base = store.read_state_locked().unwrap();
+        let good = stored_phone();
+        let cases: Vec<Vec<StoredPhone>> = vec![
+            vec![StoredPhone {
+                name: "bad\nname".to_string(),
+                ..good.clone()
+            }],
+            vec![StoredPhone {
+                credential_hash: "not-a-hash".to_string(),
+                ..good.clone()
+            }],
+            vec![good.clone(); MAX_PHONES + 1],
+        ];
+        for phones in cases {
+            let state = StateFile {
+                format: STATE_FORMAT,
+                id: base.id.clone(),
+                phones,
+            };
+            store.write_state_locked(&state).unwrap();
+            assert!(matches!(Store::open(&dir), Err(StateError::Damaged { .. })));
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn invalid_phone_names_are_rejected_on_add() {
+        let dir = temp_dir();
+        let (store, _) = Store::open(&dir).unwrap();
+        let long = "n".repeat(65);
+        for name in ["", "   ", "bad\nname", long.as_str()] {
+            assert!(matches!(
+                store.add_phone(name, [1u8; 32], Permissions::default(), 1),
+                Err(StateError::InvalidName)
+            ));
+        }
+        assert!(store.phones().unwrap().is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn provision_grant_is_saved_and_found_by_hash() {
+        let dir = temp_dir();
+        let (store, _) = Store::open(&dir).unwrap();
+        let phone = store
+            .add_phone_with(
+                "Test phone",
+                phone_hash(9),
+                Permissions {
+                    view: true,
+                    media: false,
+                    actions: true,
+                },
+                true,
+                42,
+            )
+            .unwrap();
+        let found = store.find_by_hash(&phone_hash(9)).unwrap().unwrap();
+        assert_eq!(found.id, phone.id);
+        assert!(found.provision);
+        assert!(found.permissions.actions);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn data_folder_that_is_a_file_is_an_io_error() {
+        let dir = temp_dir();
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("plain-file");
+        fs::write(&path, b"x").unwrap();
+        assert!(matches!(Store::open(&path), Err(StateError::Io { .. })));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hex_and_name_helpers() {
+        assert_eq!(encode_hex(&[0x00, 0xab, 0xff]), "00abff");
+        let round_trip = decode_hex_32(&encode_hex_32(&phone_hash(7))).unwrap();
+        assert_eq!(round_trip, phone_hash(7));
+        assert!(decode_hex_32("short").is_none());
+        assert!(decode_hex_32(&"zz".repeat(32)).is_none());
+        assert!(decode_hex_32(&"AB".repeat(32)).is_none());
+        assert_eq!(hex_digit(b'f'), Some(15));
+        assert_eq!(hex_digit(b'F'), None);
+
+        assert!(is_valid_phone_name("Phone"));
+        assert!(is_valid_phone_name(&"n".repeat(64)));
+        assert!(!is_valid_phone_name(""));
+        assert!(!is_valid_phone_name("   "));
+        assert!(!is_valid_phone_name(&"n".repeat(65)));
+        assert!(!is_valid_phone_name("bad\tname"));
     }
 }

@@ -132,4 +132,82 @@ mod tests {
             Err(CalendarError::AccessDenied(_))
         ));
     }
+
+    fn range() -> TimeRange {
+        TimeRange::new(
+            "2026-12-01T00:00:00Z".parse().unwrap(),
+            "2027-01-01T00:00:00Z".parse().unwrap(),
+        )
+        .unwrap()
+    }
+
+    fn response(status: u16) -> Mock {
+        Mock(HttpResponse {
+            status,
+            headers: Vec::new(),
+            body: Vec::new(),
+        })
+    }
+
+    #[test]
+    fn validates_and_trims_the_feed_url() {
+        assert!(IcsLinkProvider::new("").is_err());
+        assert!(IcsLinkProvider::new("not a url").is_err());
+        assert!(IcsLinkProvider::new("https://").is_err());
+        let long = format!("https://example.test/{}", "a".repeat(2048));
+        assert!(IcsLinkProvider::new(long).is_err());
+        let provider = IcsLinkProvider::new("  https://example.test/feed.ics  ").unwrap();
+        assert_eq!(provider.url(), "https://example.test/feed.ics");
+    }
+
+    #[test]
+    fn maps_http_statuses_to_calendar_errors() {
+        let provider = IcsLinkProvider::new("https://example.test/feed.ics").unwrap();
+        for status in [401, 410] {
+            assert!(matches!(
+                provider.fetch_events(&response(status), "a", "c", range()),
+                Err(CalendarError::AuthExpired)
+            ));
+        }
+        for status in [404, 429, 500] {
+            assert!(matches!(
+                provider.fetch_events(&response(status), "a", "c", range()),
+                Err(CalendarError::Api(_))
+            ));
+        }
+        let ok = Mock(HttpResponse {
+            status: 204,
+            headers: Vec::new(),
+            body: Vec::new(),
+        });
+        assert!(
+            provider
+                .fetch_events(&ok, "a", "c", range())
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn refuses_oversized_and_non_utf8_bodies() {
+        let provider = IcsLinkProvider::new("https://example.test/feed.ics").unwrap();
+        let huge = Mock(HttpResponse {
+            status: 200,
+            headers: Vec::new(),
+            body: vec![b'a'; MAX_ICS_BYTES + 1],
+        });
+        assert!(matches!(
+            provider.fetch_events(&huge, "a", "c", range()),
+            Err(CalendarError::TooLarge)
+        ));
+        let invalid = Mock(HttpResponse {
+            status: 200,
+            headers: Vec::new(),
+            body: vec![0xff, 0xfe],
+        });
+        assert!(matches!(
+            provider.fetch_events(&invalid, "a", "c", range()),
+            Err(CalendarError::Http(_))
+        ));
+    }
 }

@@ -2,6 +2,7 @@
 
 pub mod message;
 pub mod pairing;
+pub mod provision;
 pub mod secret;
 
 use base64::Engine;
@@ -15,6 +16,10 @@ pub use message::{
     encode_client, encode_clock, encode_server, negotiate,
 };
 pub use pairing::{PairingCode, PairingError, PairingOffer, Proof};
+pub use provision::{
+    MAX_PROVISION_VALUE_BYTES, PROVISION_SCHEMA, ProvisionKind, SecretText,
+    is_valid_provision_value,
+};
 pub use secret::{Secret, SecretError};
 
 /// Decodes base64url text into exactly 32 bytes.

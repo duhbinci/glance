@@ -810,4 +810,290 @@ mod tests {
             RecurrenceError::InvalidUntil
         );
     }
+
+    #[test]
+    fn parses_all_rule_parts_and_ignores_unknown_keys() {
+        let rule = parse_rrule(
+            "freq=yearly;interval=2;count=5;until=20261231T235959Z;byday=-1FR,2MO;bymonthday=1,-1;bymonth=3,6;bysetpos=1,-1;wkst=SU;x-custom=1",
+        )
+        .unwrap();
+        assert_eq!(rule.freq, Freq::Yearly);
+        assert_eq!(rule.interval, 2);
+        assert_eq!(rule.count, Some(5));
+        assert_eq!(
+            rule.until,
+            Some(Until::Utc("2026-12-31T23:59:59Z".parse().unwrap()))
+        );
+        assert_eq!(rule.by_weekday.len(), 2);
+        assert_eq!(rule.by_weekday[0].weekday, Weekday::Friday);
+        assert_eq!(rule.by_weekday[0].ordinal, Some(-1));
+        assert_eq!(rule.by_weekday[1].ordinal, Some(2));
+        assert_eq!(rule.by_month_day, vec![1, -1]);
+        assert_eq!(rule.by_month, vec![3, 6]);
+        assert_eq!(rule.by_set_pos, vec![1, -1]);
+        assert_eq!(rule.week_start, Weekday::Sunday);
+    }
+
+    #[test]
+    fn parses_until_variants() {
+        let rule = parse_rrule("FREQ=DAILY;UNTIL=20261231").unwrap();
+        assert_eq!(rule.until, Some(Until::Date(date(2026, 12, 31))));
+        let rule = parse_rrule("FREQ=DAILY;UNTIL=20261231T101500").unwrap();
+        assert_eq!(
+            rule.until,
+            Some(Until::Local(
+                date(2026, 12, 31),
+                Time::new(10, 15, 0, 0).unwrap()
+            ))
+        );
+        let rule = parse_rrule("FREQ=DAILY;UNTIL=20261231T101500Z").unwrap();
+        assert_eq!(
+            rule.until,
+            Some(Until::Utc("2026-12-31T10:15:00Z".parse().unwrap()))
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_rule_parts() {
+        let long = format!("FREQ=DAILY;X={}", "a".repeat(1024));
+        assert_eq!(parse_rrule(&long).unwrap_err(), RecurrenceError::TooLong);
+        assert_eq!(
+            parse_rrule("FREQ=DAILY;INTERVAL").unwrap_err(),
+            RecurrenceError::InvalidValue("missing =")
+        );
+        assert_eq!(
+            parse_rrule("FREQ=DAILY;INTERVAL=x").unwrap_err(),
+            RecurrenceError::InvalidValue("INTERVAL")
+        );
+        assert_eq!(
+            parse_rrule("FREQ=DAILY;INTERVAL=1001").unwrap_err(),
+            RecurrenceError::InvalidValue("INTERVAL")
+        );
+        assert_eq!(
+            parse_rrule("FREQ=DAILY;COUNT=0").unwrap_err(),
+            RecurrenceError::InvalidValue("COUNT")
+        );
+        assert_eq!(
+            parse_rrule("FREQ=DAILY;COUNT=100001").unwrap_err(),
+            RecurrenceError::InvalidValue("COUNT")
+        );
+        assert_eq!(
+            parse_rrule("FREQ=DAILY;COUNT=x").unwrap_err(),
+            RecurrenceError::InvalidValue("COUNT")
+        );
+        assert_eq!(
+            parse_rrule("FREQ=DAILY;BYDAY=").unwrap_err(),
+            RecurrenceError::InvalidWeekday
+        );
+        assert_eq!(
+            parse_rrule("FREQ=DAILY;BYDAY=MO,").unwrap_err(),
+            RecurrenceError::InvalidWeekday
+        );
+        assert_eq!(
+            parse_rrule("FREQ=DAILY;BYDAY=0MO").unwrap_err(),
+            RecurrenceError::InvalidWeekday
+        );
+        assert_eq!(
+            parse_rrule("FREQ=DAILY;BYDAY=54MO").unwrap_err(),
+            RecurrenceError::InvalidWeekday
+        );
+        assert_eq!(
+            parse_rrule("FREQ=DAILY;BYDAY=XMO").unwrap_err(),
+            RecurrenceError::InvalidWeekday
+        );
+        assert_eq!(
+            parse_rrule("FREQ=DAILY;BYMONTHDAY=0").unwrap_err(),
+            RecurrenceError::InvalidValue("BYMONTHDAY")
+        );
+        assert_eq!(
+            parse_rrule("FREQ=DAILY;BYMONTHDAY=32").unwrap_err(),
+            RecurrenceError::InvalidValue("BYMONTHDAY")
+        );
+        assert_eq!(
+            parse_rrule("FREQ=DAILY;BYMONTHDAY=x").unwrap_err(),
+            RecurrenceError::InvalidValue("BYMONTHDAY")
+        );
+        assert_eq!(
+            parse_rrule("FREQ=DAILY;BYMONTH=0").unwrap_err(),
+            RecurrenceError::InvalidValue("BYMONTH")
+        );
+        assert_eq!(
+            parse_rrule("FREQ=DAILY;BYMONTH=13").unwrap_err(),
+            RecurrenceError::InvalidValue("BYMONTH")
+        );
+        assert_eq!(
+            parse_rrule("FREQ=DAILY;BYSETPOS=0").unwrap_err(),
+            RecurrenceError::InvalidValue("BYSETPOS")
+        );
+        assert_eq!(
+            parse_rrule("FREQ=DAILY;BYSETPOS=x").unwrap_err(),
+            RecurrenceError::InvalidValue("BYSETPOS")
+        );
+        assert_eq!(
+            parse_rrule("FREQ=DAILY;WKST=XX").unwrap_err(),
+            RecurrenceError::InvalidWeekday
+        );
+        assert_eq!(
+            parse_rrule("FREQ=DAILY;UNTIL=2026").unwrap_err(),
+            RecurrenceError::InvalidUntil
+        );
+        assert_eq!(
+            parse_rrule("FREQ=DAILY;UNTIL=20261231T1015").unwrap_err(),
+            RecurrenceError::InvalidUntil
+        );
+        assert_eq!(
+            parse_rrule("FREQ=DAILY;UNTIL=20261231T250000").unwrap_err(),
+            RecurrenceError::InvalidUntil
+        );
+    }
+
+    #[test]
+    fn rejects_selector_lists_over_the_limit() {
+        let many = |item: &str, count: usize| vec![item; count].join(",");
+        assert_eq!(
+            parse_rrule(&format!("FREQ=DAILY;BYDAY={}", many("MO", 33))).unwrap_err(),
+            RecurrenceError::InvalidValue("BYDAY")
+        );
+        assert_eq!(
+            parse_rrule(&format!("FREQ=DAILY;BYMONTHDAY={}", many("1", 65))).unwrap_err(),
+            RecurrenceError::InvalidValue("BYMONTHDAY")
+        );
+        assert_eq!(
+            parse_rrule(&format!("FREQ=DAILY;BYMONTH={}", many("1", 13))).unwrap_err(),
+            RecurrenceError::InvalidValue("BYMONTH")
+        );
+        assert_eq!(
+            parse_rrule(&format!("FREQ=DAILY;BYSETPOS={}", many("1", 65))).unwrap_err(),
+            RecurrenceError::InvalidValue("BYSETPOS")
+        );
+    }
+
+    #[test]
+    fn expand_respects_anchor_and_limit() {
+        let rule = parse_rrule("FREQ=DAILY;COUNT=5").unwrap();
+        assert!(
+            expand_dates(&rule, date(2026, 1, 2), None, date(2026, 1, 1))
+                .unwrap()
+                .is_empty()
+        );
+        let dates = expand_dates(&rule, date(2026, 1, 1), None, date(2026, 1, 2)).unwrap();
+        assert_eq!(dates, vec![date(2026, 1, 1), date(2026, 1, 2)]);
+        let rule = parse_rrule("FREQ=DAILY").unwrap();
+        let dates = expand_dates(
+            &rule,
+            date(2026, 1, 1),
+            Some(date(2026, 1, 3)),
+            date(2026, 2, 1),
+        )
+        .unwrap();
+        assert_eq!(
+            dates,
+            vec![date(2026, 1, 1), date(2026, 1, 2), date(2026, 1, 3)]
+        );
+    }
+
+    #[test]
+    fn expand_stops_at_local_until_date() {
+        let rule = parse_rrule("FREQ=DAILY;UNTIL=20260103T090000").unwrap();
+        let dates = expand_dates(&rule, date(2026, 1, 1), None, date(2026, 2, 1)).unwrap();
+        assert_eq!(
+            dates,
+            vec![date(2026, 1, 1), date(2026, 1, 2), date(2026, 1, 3)]
+        );
+    }
+
+    #[test]
+    fn weekly_rule_respects_week_start() {
+        // 2026-01-01 is a Thursday.
+        let sunday_start = expand(
+            "FREQ=WEEKLY;INTERVAL=2;BYDAY=SU;WKST=SU;COUNT=3",
+            date(2026, 1, 1),
+            date(2026, 3, 1),
+        );
+        assert_eq!(
+            sunday_start,
+            vec![date(2026, 1, 11), date(2026, 1, 25), date(2026, 2, 8)]
+        );
+        let monday_start = expand(
+            "FREQ=WEEKLY;INTERVAL=2;BYDAY=SU;WKST=MO;COUNT=2",
+            date(2026, 1, 1),
+            date(2026, 3, 1),
+        );
+        assert_eq!(monday_start, vec![date(2026, 1, 4), date(2026, 1, 18)]);
+    }
+
+    #[test]
+    fn monthly_rule_filters_by_month() {
+        let dates = expand(
+            "FREQ=MONTHLY;BYMONTH=3;COUNT=2",
+            date(2026, 1, 15),
+            date(2028, 12, 31),
+        );
+        assert_eq!(dates, vec![date(2026, 3, 15), date(2027, 3, 15)]);
+    }
+
+    #[test]
+    fn monthly_by_month_day_intersects_by_day() {
+        let dates = expand(
+            "FREQ=MONTHLY;BYMONTHDAY=13;BYDAY=FR;COUNT=3",
+            date(2026, 1, 1),
+            date(2026, 12, 31),
+        );
+        assert_eq!(
+            dates,
+            vec![date(2026, 2, 13), date(2026, 3, 13), date(2026, 11, 13)]
+        );
+    }
+
+    #[test]
+    fn yearly_by_month_day_and_by_day() {
+        // Second Sunday in May: Mother's Day.
+        let dates = expand(
+            "FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=8,9,10,11,12,13,14;BYDAY=SU;COUNT=2",
+            date(2026, 1, 1),
+            date(2030, 12, 31),
+        );
+        assert_eq!(dates, vec![date(2026, 5, 10), date(2027, 5, 9)]);
+    }
+
+    #[test]
+    fn yearly_by_day_ordinal_counts_across_the_year() {
+        let dates = expand(
+            "FREQ=YEARLY;BYDAY=1MO;COUNT=2",
+            date(2026, 1, 1),
+            date(2030, 12, 31),
+        );
+        assert_eq!(dates, vec![date(2026, 1, 5), date(2027, 1, 4)]);
+    }
+
+    #[test]
+    fn yearly_by_month_lists_every_matching_weekday() {
+        let dates = expand(
+            "FREQ=YEARLY;BYMONTH=1;BYDAY=MO;COUNT=5",
+            date(2026, 1, 1),
+            date(2030, 12, 31),
+        );
+        assert_eq!(
+            dates,
+            vec![
+                date(2026, 1, 5),
+                date(2026, 1, 12),
+                date(2026, 1, 19),
+                date(2026, 1, 26),
+                date(2027, 1, 4),
+            ]
+        );
+    }
+
+    #[test]
+    fn apply_set_pos_skips_positions_outside_the_period() {
+        let rule = parse_rrule("FREQ=MONTHLY;BYDAY=MO;BYSETPOS=10").unwrap();
+        let mut candidates = vec![date(2026, 1, 5), date(2026, 1, 12)];
+        apply_set_pos(&rule, &mut candidates);
+        assert!(candidates.is_empty());
+        let rule = parse_rrule("FREQ=MONTHLY;BYSETPOS=-1,1").unwrap();
+        let mut candidates = vec![date(2026, 1, 12), date(2026, 1, 5)];
+        apply_set_pos(&rule, &mut candidates);
+        assert_eq!(candidates, vec![date(2026, 1, 5), date(2026, 1, 12)]);
+    }
 }

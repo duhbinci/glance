@@ -24,6 +24,56 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::{WebSocketStream, client_async_with_config};
 
+pub use glance_protocol::{ProvisionKind, SecretText};
+
+/// A secret or setting pushed by the helper (`provision` message). The value is zeroized when
+/// dropped and redacted in debug output. The phone must show `item`/`name` and ask the user
+/// before storing when `requires_confirmation` is true, then answer with
+/// [`Connection::provision_result`].
+#[derive(Clone, Debug)]
+pub struct ProvisionEvent {
+    /// Id to echo in the answer.
+    pub id: u64,
+    /// Item schema version.
+    pub schema: u16,
+    /// What the value is. `ProvisionKind::Unknown` should be refused.
+    pub item: ProvisionKind,
+    /// Optional label, e.g. an account name.
+    pub name: Option<String>,
+    /// The secret value. Never log it.
+    pub value: SecretText,
+    /// Replace an existing value of the same kind and name.
+    pub replace: bool,
+    /// Ask the user on screen before storing.
+    pub requires_confirmation: bool,
+}
+
+impl ProvisionEvent {
+    /// Extracts a provision event from a server message, or gives the (boxed) message back.
+    pub fn from_message(message: ServerMessage) -> Result<Self, Box<ServerMessage>> {
+        match message {
+            ServerMessage::Provision {
+                id,
+                schema,
+                item,
+                name,
+                value,
+                replace,
+                requires_confirmation,
+            } => Ok(Self {
+                id,
+                schema,
+                item,
+                name,
+                value,
+                replace,
+                requires_confirmation,
+            }),
+            other => Err(Box::new(other)),
+        }
+    }
+}
+
 const PER_ADDRESS_LIMIT: Duration = Duration::from_secs(3);
 const PAIRING_TOTAL_LIMIT: Duration = Duration::from_secs(20);
 const SEND_LIMIT: Duration = Duration::from_secs(10);
@@ -540,6 +590,33 @@ impl Connection {
             .map_err(|_| ClientError::Unreachable)
     }
 
+    /// Answers a `provision` message: `Ok(())` when stored, `Err(reason)` when the user
+    /// declined or storing failed. The reason must not contain the value; it is cut to 256
+    /// characters.
+    pub async fn provision_result(
+        &mut self,
+        id: u64,
+        result: Result<(), &str>,
+    ) -> Result<(), ClientError> {
+        let message = match result {
+            Ok(()) => ClientMessage::ProvisionResult {
+                id,
+                ok: true,
+                error: None,
+            },
+            Err(reason) => ClientMessage::ProvisionResult {
+                id,
+                ok: false,
+                error: Some(reason.chars().take(256).collect()),
+            },
+        };
+        let text = encode_client(&message).map_err(|_| ClientError::Protocol)?;
+        timeout(SEND_LIMIT, self.ws.send(Message::Text(text.into())))
+            .await
+            .map_err(|_| ClientError::Unreachable)?
+            .map_err(|_| ClientError::Unreachable)
+    }
+
     /// Sends a command with a deadline computed from the estimated helper clock.
     pub async fn command(&mut self, module: &Ident, action: &Ident) -> Result<u64, ClientError> {
         let now = self
@@ -578,7 +655,7 @@ mod tests {
     };
     use glance_protocol::{
         Action, ClientMessage, MAX_CLIENT_BYTES, Module as ProtocolModule, Permissions,
-        RefusedReason, Topic, encode_client, encode_server,
+        RefusedReason, Topic, decode_client, encode_client, encode_clock, encode_server,
     };
     use serde_json::{Value, json};
     use tokio::io::AsyncReadExt;
@@ -759,6 +836,7 @@ mod tests {
             max_signed_in,
             max_pending,
             max_pending_per_peer,
+            announce: false,
         };
         let handle = Helper::start(config, modules).await.unwrap();
         let addr = handle.local_addrs()[0].to_string();
@@ -851,6 +929,133 @@ mod tests {
                 None => panic!("connection closed while waiting for result"),
             }
         }
+    }
+
+    async fn next_provision(connection: &mut Connection) -> ProvisionEvent {
+        loop {
+            let message = tokio::time::timeout(Duration::from_secs(3), connection.next())
+                .await
+                .expect("provision timed out")
+                .unwrap()
+                .expect("connection closed");
+            if let Ok(event) = ProvisionEvent::from_message(message) {
+                return event;
+            }
+        }
+    }
+
+    fn github_request(value: &str) -> glance_helper_core::ProvisionRequest {
+        glance_helper_core::ProvisionRequest {
+            item: ProvisionKind::GithubToken,
+            name: Some("Work".to_string()),
+            value: SecretText::new(value.to_string()),
+            replace: true,
+        }
+    }
+
+    #[tokio::test]
+    async fn provision_delivered_and_acked() {
+        use glance_helper_core::ProvisionStatus;
+        let (server, _controls) = start_server().await;
+        let handle = server
+            .handle
+            .open_pairing_with(view_only(), true, vec![server.addr.clone()])
+            .unwrap();
+        let code = handle.offer().code.display();
+        let paired = pair_typed(&server.addr, &code, "Phone").await.unwrap();
+        let mut connection = connect(&paired).await.unwrap();
+        let phone_id = server.handle.devices().unwrap()[0].id.clone();
+        assert!(server.handle.devices().unwrap()[0].provision);
+        wait_until(|| server.handle.is_connected(&phone_id)).await;
+
+        // Accept the first push.
+        let helper = &server.handle;
+        let sending = helper.provision(github_request("ghp_one"), Some(&phone_id));
+        let answering = async {
+            let event = next_provision(&mut connection).await;
+            assert_eq!(event.item, ProvisionKind::GithubToken);
+            assert_eq!(event.value.expose(), "ghp_one");
+            assert!(event.requires_confirmation && event.replace);
+            connection.provision_result(event.id, Ok(())).await.unwrap();
+        };
+        let (outcomes, ()) = tokio::join!(sending, answering);
+        let outcomes = outcomes.unwrap();
+        assert_eq!(outcomes.len(), 1);
+        assert_eq!(outcomes[0].status, ProvisionStatus::Stored);
+
+        // Decline the second.
+        let sending = helper.provision(github_request("ghp_two"), None);
+        let answering = async {
+            let event = next_provision(&mut connection).await;
+            connection
+                .provision_result(event.id, Err("declined by user"))
+                .await
+                .unwrap();
+        };
+        let (outcomes, ()) = tokio::join!(sending, answering);
+        assert_eq!(
+            outcomes.unwrap()[0].status,
+            ProvisionStatus::Rejected("declined by user".to_string())
+        );
+
+        // Oversized values are refused before sending.
+        let big = "a".repeat(glance_protocol::MAX_PROVISION_VALUE_BYTES + 1);
+        assert!(matches!(
+            helper.provision(github_request(&big), None).await,
+            Err(glance_helper_core::ProvisionError::Invalid)
+        ));
+        server.into_dir().await;
+    }
+
+    #[tokio::test]
+    async fn provision_not_sent_without_permission() {
+        use glance_helper_core::ProvisionStatus;
+        let (server, _controls) = start_server().await;
+        let (paired, _handle) = pair_with_code(&server, view_actions(), "Phone").await;
+        let mut connection = connect(&paired).await.unwrap();
+        let phone_id = server.handle.devices().unwrap()[0].id.clone();
+        wait_until(|| server.handle.is_connected(&phone_id)).await;
+        let outcomes = server
+            .handle
+            .provision(github_request("ghp_nope"), None)
+            .await
+            .unwrap();
+        assert_eq!(outcomes[0].status, ProvisionStatus::NotPermitted);
+        // Nothing arrives on the phone.
+        let got = tokio::time::timeout(Duration::from_millis(300), async {
+            loop {
+                match connection.next().await {
+                    Ok(Some(ServerMessage::Provision { .. })) => return true,
+                    Ok(Some(_)) => continue,
+                    _ => return false,
+                }
+            }
+        })
+        .await;
+        assert!(!matches!(got, Ok(true)));
+        // Unknown device id is an error.
+        let missing = Ident::parse("nope").unwrap();
+        assert!(matches!(
+            server
+                .handle
+                .provision(github_request("x"), Some(&missing))
+                .await,
+            Err(glance_helper_core::ProvisionError::UnknownDevice)
+        ));
+        server.into_dir().await;
+    }
+
+    #[test]
+    fn provision_event_parses_from_wire() {
+        let text = r#"{"type":"provision","id":9,"schema":1,"item":{"kind":"caldav","server":"https://d/","username":"u"},"value":"pw"}"#;
+        let message = glance_protocol::decode_server(text).unwrap();
+        let event = ProvisionEvent::from_message(message).unwrap();
+        assert_eq!(event.id, 9);
+        assert!(event.requires_confirmation);
+        assert!(matches!(event.item, ProvisionKind::Caldav { .. }));
+        assert!(!format!("{event:?}").contains("pw\""));
+        let other = ServerMessage::Unknown;
+        assert!(ProvisionEvent::from_message(other).is_err());
     }
 
     #[tokio::test]
@@ -1453,6 +1658,225 @@ mod tests {
     }
 
     // ---- Test helpers ----
+
+    fn signed_struct() -> rustls::DigitallySignedStruct {
+        use rustls::internal::msgs::codec::{Codec, Reader};
+        // SignatureScheme::RSA_PKCS1_SHA256 followed by a length-prefixed signature.
+        let bytes = [0x04, 0x01, 0x00, 0x01, 0xAA];
+        let mut reader = Reader::init(&bytes);
+        rustls::DigitallySignedStruct::read(&mut reader).unwrap()
+    }
+
+    fn expected_fingerprint(cert: &[u8]) -> [u8; 32] {
+        let digest = Sha256::digest(cert);
+        let mut fingerprint = [0u8; 32];
+        fingerprint.copy_from_slice(&digest);
+        fingerprint
+    }
+
+    #[test]
+    fn fingerprint_verifier_pins_accepts_and_rejects_certificates() {
+        let cert = CertificateDer::from(vec![1u8, 2, 3, 4]);
+        let name = ServerName::try_from("helper.example").unwrap();
+        let now = UnixTime::now();
+
+        // Without a pin any certificate is accepted but remembered.
+        let (_, verifier, rejected) = build_client_config(None).unwrap();
+        assert!(verifier.seen_fingerprint().is_none());
+        assert!(
+            verifier
+                .verify_server_cert(&cert, &[], &name, &[], now)
+                .is_ok()
+        );
+        assert_eq!(
+            verifier.seen_fingerprint(),
+            Some(expected_fingerprint(&cert))
+        );
+        assert!(!rejected.load(Ordering::SeqCst));
+        assert!(format!("{verifier:?}").contains("FingerprintVerifier"));
+        assert!(!verifier.supported_verify_schemes().is_empty());
+
+        // A matching pin is accepted.
+        let expected = expected_fingerprint(&cert);
+        let (_, verifier, rejected) = build_client_config(Some(expected)).unwrap();
+        assert!(
+            verifier
+                .verify_server_cert(&cert, &[], &name, &[], now)
+                .is_ok()
+        );
+        assert_eq!(verifier.seen_fingerprint(), Some(expected));
+        assert!(!rejected.load(Ordering::SeqCst));
+
+        // A different pin is rejected and flagged for error mapping.
+        let (_, verifier, rejected) = build_client_config(Some([0u8; 32])).unwrap();
+        assert!(
+            verifier
+                .verify_server_cert(&cert, &[], &name, &[], now)
+                .is_err()
+        );
+        assert!(rejected.load(Ordering::SeqCst));
+        assert_eq!(map_tls_error(&rejected), ClientError::WrongCertificate);
+        assert_eq!(
+            map_tls_error(&AtomicBool::new(false)),
+            ClientError::Unreachable
+        );
+    }
+
+    #[test]
+    fn fingerprint_verifier_refuses_tls12_and_bad_tls13_signatures() {
+        let cert = CertificateDer::from(vec![0u8; 4]);
+        let dss = signed_struct();
+
+        let (_, verifier, rejected) = build_client_config(Some([0u8; 32])).unwrap();
+        assert!(verifier.verify_tls12_signature(&[], &cert, &dss).is_err());
+        assert!(rejected.load(Ordering::SeqCst));
+
+        let (_, verifier, rejected) = build_client_config(Some([0u8; 32])).unwrap();
+        assert!(verifier.verify_tls13_signature(&[], &cert, &dss).is_err());
+        assert!(rejected.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn pair_with_no_addresses_is_unreachable() {
+        let offer = PairingOffer {
+            helper_id: Ident::parse("h0123456789abcdef").unwrap(),
+            name: "Test helper".to_string(),
+            addresses: Vec::new(),
+            fingerprint: [0u8; 32],
+            code: PairingCode::from_random(1),
+        };
+        assert_eq!(
+            pair(&offer, "Test phone").await.unwrap_err(),
+            ClientError::Unreachable
+        );
+    }
+
+    #[tokio::test]
+    async fn typed_pair_rejects_an_invalid_code_without_connecting() {
+        let error = pair_typed("127.0.0.1:1", "not-a-code", "Test phone")
+            .await
+            .unwrap_err();
+        assert_eq!(error, ClientError::InvalidCode);
+    }
+
+    fn test_connection(ws: WebSocketStream<TlsStream<TcpStream>>) -> Connection {
+        Connection {
+            ws,
+            welcome: Welcome {
+                protocol: PROTOCOL_VERSION,
+                clock_ms: 1_000,
+                helper: HelperInfo {
+                    id: Ident::parse("htest").unwrap(),
+                    name: "Test helper".to_string(),
+                    version: "0.1.0".to_string(),
+                },
+                modules: Vec::new(),
+                permissions: view_only(),
+            },
+            clock: ClockEstimate::default(),
+            local_origin: tokio::time::Instant::now(),
+            next_command_id: 7,
+        }
+    }
+
+    #[tokio::test]
+    async fn connection_next_subscribe_provision_and_command_paths() {
+        let cert = make_cert();
+        let acceptor = server_acceptor(&cert);
+        let (addr, task) = spawn_fake_server(acceptor, |mut ws| async move {
+            // 1. The client replaces its subscriptions.
+            match ws.next().await {
+                Some(Ok(Message::Text(text))) => {
+                    assert!(matches!(
+                        decode_client(&text).unwrap(),
+                        ClientMessage::Subscribe { ref topics }
+                            if topics.len() == 1 && topics[0] == topic()
+                    ));
+                }
+                other => panic!("expected subscribe, got {other:?}"),
+            }
+            // 2. One text server message.
+            ws.send(Message::Text(
+                encode_server(&ServerMessage::Unknown).unwrap().into(),
+            ))
+            .await
+            .unwrap();
+            // 3. A clock ping, answered with the same payload.
+            ws.send(Message::Ping(encode_clock(5_000).to_vec().into()))
+                .await
+                .unwrap();
+            match ws.next().await {
+                Some(Ok(Message::Pong(payload))) => {
+                    assert_eq!(payload.as_ref(), encode_clock(5_000))
+                }
+                other => panic!("expected pong, got {other:?}"),
+            }
+            // 4. A pong is ignored, and binary frames are a protocol error on the client.
+            ws.send(Message::Pong(Vec::new().into())).await.unwrap();
+            ws.send(Message::Binary(vec![1, 2, 3].into()))
+                .await
+                .unwrap();
+            // 5. Provision answers cut the reason to 256 characters.
+            match ws.next().await {
+                Some(Ok(Message::Text(text))) => match decode_client(&text).unwrap() {
+                    ClientMessage::ProvisionResult { id, ok, error } => {
+                        assert_eq!(id, 9);
+                        assert!(!ok);
+                        assert_eq!(error.unwrap().chars().count(), 256);
+                    }
+                    other => panic!("expected provision result, got {other:?}"),
+                },
+                other => panic!("expected provision result, got {other:?}"),
+            }
+            // 6. Commands use a deadline from the sampled helper clock.
+            match ws.next().await {
+                Some(Ok(Message::Text(text))) => match decode_client(&text).unwrap() {
+                    ClientMessage::Command {
+                        id, deadline_ms, ..
+                    } => {
+                        assert_eq!(id, 7);
+                        assert!(deadline_ms >= 5_000 + glance_protocol::COMMAND_LIFETIME_MS);
+                        assert!(deadline_ms < 5_000 + glance_protocol::COMMAND_LIFETIME_MS + 3_000);
+                    }
+                    other => panic!("expected command, got {other:?}"),
+                },
+                other => panic!("expected command, got {other:?}"),
+            }
+            // 7. Garbage text is another protocol error, then the stream ends.
+            ws.send(Message::Text("not a server message".into()))
+                .await
+                .unwrap();
+            ws.close(None).await.unwrap();
+        })
+        .await;
+
+        let ws = raw_ws(&addr, cert.fingerprint).await;
+        let mut connection = test_connection(ws);
+        let module = Ident::parse("test").unwrap();
+        let action = Ident::parse("ping").unwrap();
+        // Without a clock sample no command deadline can be computed.
+        assert_eq!(
+            connection.command(&module, &action).await.unwrap_err(),
+            ClientError::Protocol
+        );
+        connection.subscribe(&[topic()]).await.unwrap();
+        assert!(matches!(
+            connection.next().await.unwrap(),
+            Some(ServerMessage::Unknown)
+        ));
+        // The ping is answered and sampled, then the binary frame is refused.
+        assert_eq!(connection.next().await.unwrap_err(), ClientError::Protocol);
+        assert!(connection.clock.now(0).is_some());
+        connection
+            .provision_result(9, Err(&"x".repeat(300)))
+            .await
+            .unwrap();
+        assert_eq!(connection.command(&module, &action).await.unwrap(), 7);
+        assert_eq!(connection.next_command_id, 8);
+        assert_eq!(connection.next().await.unwrap_err(), ClientError::Protocol);
+        assert!(connection.next().await.unwrap().is_none());
+        task.abort();
+    }
 
     type ServerWs = WebSocketStream<tokio_rustls::server::TlsStream<TcpStream>>;
 

@@ -64,9 +64,7 @@ impl When {
                 );
                 match zone {
                     Some(name) => {
-                        let tz = TimeZone::get(name).map_err(|_| {
-                            CalendarError::Parse(format!("unknown time zone: {name}"))
-                        })?;
+                        let tz = resolve_time_zone(name)?;
                         Ok(tz
                             .to_zoned_datetime(datetime)
                             .map_err(|_| CalendarError::Parse("invalid local time".to_owned()))?
@@ -80,6 +78,93 @@ impl When {
             }
         }
     }
+}
+
+/// Resolves an ICS `TZID` to a time zone. Feeds often use Windows display names
+/// ("China Standard Time") or a vendor-prefixed path instead of a bare IANA zone id;
+/// those are mapped before giving up.
+fn resolve_time_zone(name: &str) -> Result<TimeZone, CalendarError> {
+    let trimmed = name.trim();
+    if let Ok(zone) = TimeZone::get(trimmed) {
+        return Ok(zone);
+    }
+    if let Some(iana) = time_zone_alias(trimmed)
+        && let Ok(zone) = TimeZone::get(iana)
+    {
+        return Ok(zone);
+    }
+    // Outlook and other exporters prefix zones with a vendor path such as
+    // "/mozilla.org/20050126_1/Asia/Kolkata"; try each trailing slice.
+    for (index, _) in trimmed.match_indices('/').rev() {
+        let candidate = &trimmed[index + 1..];
+        if let Ok(zone) = TimeZone::get(candidate) {
+            return Ok(zone);
+        }
+        if let Some(iana) = time_zone_alias(candidate)
+            && let Ok(zone) = TimeZone::get(iana)
+        {
+            return Ok(zone);
+        }
+    }
+    Err(CalendarError::Parse(format!("unknown time zone: {name}")))
+}
+
+/// Windows time zone display names (and common aliases) to IANA zone ids.
+fn time_zone_alias(name: &str) -> Option<&'static str> {
+    let lower = name.trim().to_ascii_lowercase();
+    Some(match lower.as_str() {
+        "china standard time" | "prc standard time" => "Asia/Shanghai",
+        "taipei standard time" => "Asia/Taipei",
+        "singapore standard time" => "Asia/Singapore",
+        "korea standard time" => "Asia/Seoul",
+        "tokyo standard time" => "Asia/Tokyo",
+        "india standard time" => "Asia/Kolkata",
+        "nepal standard time" => "Asia/Kathmandu",
+        "bangladesh standard time" => "Asia/Dhaka",
+        "pakistan standard time" => "Asia/Karachi",
+        "sri lanka standard time" => "Asia/Colombo",
+        "se asia standard time" => "Asia/Bangkok",
+        "myanmar standard time" => "Asia/Yangon",
+        "malay peninsula standard time" => "Asia/Kuala_Lumpur",
+        "w. australia standard time" => "Australia/Perth",
+        "cen. australia standard time" => "Australia/Adelaide",
+        "aus eastern standard time" => "Australia/Sydney",
+        "e. australia standard time" => "Australia/Brisbane",
+        "tasmania standard time" => "Australia/Hobart",
+        "new zealand standard time" => "Pacific/Auckland",
+        "gmt standard time" => "Europe/London",
+        "greenwich standard time" => "Atlantic/Reykjavik",
+        "w. europe standard time" => "Europe/Berlin",
+        "central europe standard time" => "Europe/Budapest",
+        "central european standard time" => "Europe/Warsaw",
+        "romance standard time" => "Europe/Paris",
+        "e. europe standard time" => "Europe/Chisinau",
+        "fle standard time" => "Europe/Kyiv",
+        "russian standard time" => "Europe/Moscow",
+        "gtb standard time" => "Europe/Bucharest",
+        "turkey standard time" => "Europe/Istanbul",
+        "israel standard time" => "Asia/Jerusalem",
+        "arabian standard time" => "Asia/Dubai",
+        "iran standard time" => "Asia/Tehran",
+        "eastern standard time" => "America/New_York",
+        "central standard time" => "America/Chicago",
+        "mountain standard time" => "America/Denver",
+        "pacific standard time" => "America/Los_Angeles",
+        "alaskan standard time" => "America/Anchorage",
+        "hawaiian standard time" => "Pacific/Honolulu",
+        "atlantic standard time" => "America/Halifax",
+        "newfoundland standard time" => "America/St_Johns",
+        "sa pacific standard time" => "America/Bogota",
+        "central standard time (mexico)" => "America/Mexico_City",
+        "e. south america standard time" => "America/Sao_Paulo",
+        "argentina standard time" => "America/Argentina/Buenos_Aires",
+        "south africa standard time" => "Africa/Johannesburg",
+        "w. central africa standard time" => "Africa/Lagos",
+        "e. africa standard time" => "Africa/Nairobi",
+        "egypt standard time" => "Africa/Cairo",
+        "morocco standard time" => "Africa/Casablanca",
+        _ => return None,
+    })
 }
 
 #[derive(Clone, Debug)]
@@ -490,7 +575,9 @@ fn parse_when(property: &Property) -> Result<When, CalendarError> {
     )
     .map_err(|_| CalendarError::Parse("invalid calendar time".to_owned()))?;
     let zone = if utc {
-        None
+        // Keep explicit UTC values distinguishable from floating local times so
+        // exclusions can be matched against zoned occurrences.
+        Some("UTC".to_owned())
     } else {
         property.param("TZID").map(str::to_owned)
     };
@@ -843,8 +930,7 @@ fn occurrence_start(
     );
     match zone {
         Some(name) => {
-            let tz = TimeZone::get(name)
-                .map_err(|_| CalendarError::Parse(format!("unknown time zone: {name}")))?;
+            let tz = resolve_time_zone(name)?;
             Ok(tz
                 .to_zoned_datetime(datetime)
                 .map_err(|_| CalendarError::Parse("invalid local time".to_owned()))?
@@ -902,11 +988,7 @@ fn timestamp_to_local(
     zone: Option<&str>,
 ) -> Result<jiff::ZonedDateTime, CalendarError> {
     match zone {
-        Some(name) => {
-            let tz = TimeZone::get(name)
-                .map_err(|_| CalendarError::Parse(format!("unknown time zone: {name}")))?;
-            Ok(timestamp.to_zoned_datetime(tz))
-        }
+        Some(name) => Ok(timestamp.to_zoned_datetime(resolve_time_zone(name)?)),
         None => Ok(timestamp.to_zoned_datetime(TimeZone::UTC)),
     }
 }
@@ -1152,6 +1234,363 @@ END:VCALENDAR\r\n"
                 range("2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z")
             ),
             Err(CalendarError::Parse(_))
+        ));
+    }
+
+    fn parse_with(body: &str, window: TimeRange) -> Result<Vec<Event>, CalendarError> {
+        let ics = format!(
+            "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:test\nSUMMARY:Test\n{body}END:VEVENT\nEND:VCALENDAR\n"
+        );
+        parse_ics(&ics, "a", "c", None, window)
+    }
+
+    #[test]
+    fn duration_sources_fall_back_in_order() {
+        let window = range("2026-12-16T00:00:00Z", "2026-12-20T00:00:00Z");
+        // DTEND wins over DURATION for timed events.
+        let events = parse_with(
+            "DTSTART:20261216T100000Z\nDTEND:20261216T123000Z\nDURATION:PT5M\n",
+            window,
+        )
+        .unwrap();
+        assert_eq!(events[0].end, at("2026-12-16T12:30:00Z"));
+        // DURATION is used when DTEND is absent.
+        let events = parse_with("DTSTART:20261216T100000Z\nDURATION:PT90M\n", window).unwrap();
+        assert_eq!(events[0].end, at("2026-12-16T11:30:00Z"));
+        // Timed events default to one hour.
+        let events = parse_with("DTSTART:20261216T100000Z\n", window).unwrap();
+        assert_eq!(events[0].end, at("2026-12-16T11:00:00Z"));
+        // All-day events default to one day, even with a same-day DTEND.
+        let events = parse_with("DTSTART;VALUE=DATE:20261216\n", window).unwrap();
+        assert_eq!(events[0].end, at("2026-12-17T00:00:00Z"));
+        let events = parse_with(
+            "DTSTART;VALUE=DATE:20261216\nDTEND;VALUE=DATE:20261216\n",
+            window,
+        )
+        .unwrap();
+        assert_eq!(events[0].end, at("2026-12-17T00:00:00Z"));
+        // A time-based DURATION on an all-day event rounds up to a day.
+        let events = parse_with("DTSTART;VALUE=DATE:20261216\nDURATION:PT1H\n", window).unwrap();
+        assert_eq!(events[0].end, at("2026-12-17T00:00:00Z"));
+        // A day-based DURATION on an all-day event is kept.
+        let events = parse_with("DTSTART;VALUE=DATE:20261216\nDURATION:P2D\n", window).unwrap();
+        assert_eq!(events[0].end, at("2026-12-18T00:00:00Z"));
+        // Zero-length durations keep the start instant.
+        let events = parse_with("DTSTART:20261216T100000Z\nDURATION:PT0S\n", window).unwrap();
+        assert_eq!(events[0].start, events[0].end);
+        // An event ending before it starts is rejected.
+        assert!(matches!(
+            parse_with("DTSTART:20261216T100000Z\nDTEND:20261216T090000Z\n", window),
+            Err(CalendarError::Parse(_))
+        ));
+    }
+
+    #[test]
+    fn all_day_recurrence_applies_exdate_and_rdate() {
+        let ics = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:days\nSUMMARY:Focus\nDTSTART;VALUE=DATE:20261201\nRRULE:FREQ=DAILY;COUNT=3\nEXDATE;VALUE=DATE:20261202\nRDATE;VALUE=DATE:20261210\nEND:VEVENT\nEND:VCALENDAR\n";
+        let events = parse_ics(
+            ics,
+            "a",
+            "c",
+            None,
+            range("2026-12-01T00:00:00Z", "2026-12-20T00:00:00Z"),
+        )
+        .unwrap();
+        let starts: Vec<Timestamp> = events.iter().map(|event| event.start).collect();
+        assert_eq!(
+            starts,
+            vec![
+                at("2026-12-01T00:00:00Z"),
+                at("2026-12-03T00:00:00Z"),
+                at("2026-12-10T00:00:00Z"),
+            ]
+        );
+    }
+
+    #[test]
+    fn floating_exdate_excludes_zoned_occurrence() {
+        let ics = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:zoned\nSUMMARY:Call\nDTSTART;TZID=Asia/Kathmandu:20261201T090000\nDURATION:PT30M\nRRULE:FREQ=DAILY;COUNT=2\nEXDATE:20261201T090000\nEND:VEVENT\nEND:VCALENDAR\n";
+        let events = parse_ics(
+            ics,
+            "a",
+            "c",
+            None,
+            range("2026-12-01T00:00:00Z", "2026-12-05T00:00:00Z"),
+        )
+        .unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].start, at("2026-12-02T03:15:00Z"));
+    }
+
+    #[test]
+    fn utc_exdate_excludes_zoned_occurrence() {
+        let ics = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:zoned\nSUMMARY:Call\nDTSTART;TZID=Asia/Kathmandu:20261201T090000\nDURATION:PT30M\nRRULE:FREQ=DAILY;COUNT=2\nEXDATE:20261201T031500Z\nEND:VEVENT\nEND:VCALENDAR\n";
+        let events = parse_ics(
+            ics,
+            "a",
+            "c",
+            None,
+            range("2026-12-01T00:00:00Z", "2026-12-05T00:00:00Z"),
+        )
+        .unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].start, at("2026-12-02T03:15:00Z"));
+    }
+
+    #[test]
+    fn until_date_local_and_utc_values_cut_occurrences() {
+        let parse = |rrule: &str| {
+            let body = format!("DTSTART:20261201T090000Z\nDURATION:PT1H\nRRULE:{rrule}\n");
+            parse_with(&body, range("2026-12-01T00:00:00Z", "2026-12-10T00:00:00Z"))
+                .unwrap()
+                .len()
+        };
+        assert_eq!(parse("FREQ=DAILY;UNTIL=20261203T090000Z"), 3);
+        assert_eq!(parse("FREQ=DAILY;UNTIL=20261203T085959Z"), 2);
+        assert_eq!(parse("FREQ=DAILY;UNTIL=20261203T090000"), 3);
+        assert_eq!(parse("FREQ=DAILY;UNTIL=20261202"), 2);
+    }
+
+    #[test]
+    fn rdate_with_invalid_value_is_skipped() {
+        let events = parse_with(
+            "DTSTART;VALUE=DATE:20261201\nRRULE:FREQ=DAILY;COUNT=1\nRDATE;VALUE=DATE:bad,20261205\n",
+            range("2026-12-01T00:00:00Z", "2026-12-20T00:00:00Z"),
+        )
+        .unwrap();
+        let starts: Vec<Timestamp> = events.iter().map(|event| event.start).collect();
+        assert_eq!(
+            starts,
+            vec![at("2026-12-01T00:00:00Z"), at("2026-12-05T00:00:00Z")]
+        );
+    }
+
+    #[test]
+    fn unknown_timezone_is_reported() {
+        let result = parse_with(
+            "DTSTART;TZID=Not/AZone:20261201T090000\n",
+            range("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"),
+        );
+        assert!(
+            matches!(result, Err(CalendarError::Parse(message)) if message.contains("unknown time zone"))
+        );
+    }
+
+    #[test]
+    fn windows_and_prefixed_timezone_names_resolve() {
+        // Outlook and other exporters write Windows display names for TZID.
+        let events = parse_with(
+            "DTSTART;TZID=\"China Standard Time\":20261201T090000\nDURATION:PT1H\n",
+            range("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"),
+        )
+        .unwrap();
+        assert_eq!(events[0].start, at("2026-12-01T01:00:00Z"));
+        // Vendor-prefixed IANA zones still resolve from their trailing path.
+        let events = parse_with(
+            "DTSTART;TZID=/mozilla.org/20050126_1/Asia/Kolkata:20261201T090000\nDURATION:PT1H\n",
+            range("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"),
+        )
+        .unwrap();
+        assert_eq!(events[0].start, at("2026-12-01T03:30:00Z"));
+    }
+
+    #[test]
+    fn rejects_nested_and_unterminated_events() {
+        let window = range("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z");
+        let nested =
+            "BEGIN:VCALENDAR\nBEGIN:VEVENT\nBEGIN:VEVENT\nEND:VEVENT\nEND:VEVENT\nEND:VCALENDAR\n";
+        assert!(matches!(
+            parse_ics(nested, "a", "c", None, window),
+            Err(CalendarError::Parse(_))
+        ));
+        let unterminated =
+            "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:x\nDTSTART:20261201T090000Z\nEND:VCALENDAR\n";
+        assert!(matches!(
+            parse_ics(unterminated, "a", "c", None, window),
+            Err(CalendarError::Parse(_))
+        ));
+    }
+
+    #[test]
+    fn ignores_valarm_properties() {
+        let events = parse_with(
+            "DTSTART:20261201T090000Z\nBEGIN:VALARM\nDURATION:PT5M\nSUMMARY:Alarm only\nEND:VALARM\n",
+            range("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"),
+        )
+        .unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].title, "Test");
+        assert_eq!(events[0].end, at("2026-12-01T10:00:00Z"));
+    }
+
+    #[test]
+    fn rejects_overlong_lines_and_unfolds_continuations() {
+        let window = range("2026-12-16T00:00:00Z", "2026-12-17T00:00:00Z");
+        let long = format!("X-LONG:{}\n", "a".repeat(MAX_LINE_CHARS + 1));
+        assert!(matches!(
+            parse_ics(&long, "a", "c", None, window),
+            Err(CalendarError::TooLarge)
+        ));
+        let folded = format!(" folded without a previous line\n{}", sample_ics());
+        let events = parse_ics(&folded, "a", "c", None, window).unwrap();
+        assert_eq!(events.len(), 1);
+    }
+
+    #[test]
+    fn parses_duration_units_and_rejects_invalid_values() {
+        let parsed = parse_duration("P1W2DT3H4M5S").unwrap();
+        assert_eq!(parsed.days, 9);
+        assert_eq!(parsed.seconds, 3 * 3600 + 4 * 60 + 5);
+        assert_eq!(parse_duration("PT15M").unwrap().seconds, 900);
+        assert!(parse_duration("1D").is_err());
+        assert!(parse_duration("P-1D").is_err());
+        assert!(parse_duration("P").is_err());
+        assert!(parse_duration("PT").is_err());
+        assert!(parse_duration("P1X").is_err());
+        assert!(parse_duration("P1H").is_err());
+        assert!(parse_duration("PT1D").is_err());
+        assert!(parse_duration("P12345678901D").is_err());
+        assert!(parse_duration("P10001D").is_err());
+        assert!(parse_duration("PT864000001S").is_err());
+    }
+
+    #[test]
+    fn unescapes_text_and_truncates_by_chars() {
+        assert_eq!(unescape_text(r"a\nb\,c\;d\\e\qf\\"), "a\nb,c;d\\e\\qf\\");
+        assert_eq!(unescape_text(r"x\Ny"), "x\ny");
+        let long = "é".repeat(10);
+        assert_eq!(truncate_chars(long.clone(), 4), "éééé");
+        assert_eq!(truncate_chars(long, 20), "é".repeat(10));
+    }
+
+    #[test]
+    fn extracts_meeting_links_from_url_location_and_description() {
+        assert_eq!(
+            extract_meeting_link(
+                "",
+                "",
+                "join https://example.test/page then https://zoom.us/j/42"
+            ),
+            Some("https://zoom.us/j/42".to_owned())
+        );
+        assert_eq!(
+            extract_meeting_link("", "https://teams.microsoft.com/l/meetup-join/1", ""),
+            Some("https://teams.microsoft.com/l/meetup-join/1".to_owned())
+        );
+        assert_eq!(
+            extract_meeting_link("", "see https://example.test/page", ""),
+            Some("https://example.test/page".to_owned())
+        );
+        assert_eq!(
+            extract_meeting_link("https://example.test/room", "", ""),
+            Some("https://example.test/room".to_owned())
+        );
+        assert_eq!(extract_meeting_link("", "", "no link here"), None);
+        assert_eq!(extract_meeting_link("", "", "http://"), None);
+    }
+
+    #[test]
+    fn maps_status_and_only_keeps_http_urls() {
+        let events = parse_with(
+            "DTSTART:20261201T090000Z\nSTATUS:TENTATIVE\nURL:https://example.test/event\n",
+            range("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"),
+        )
+        .unwrap();
+        assert_eq!(events[0].status, EventStatus::Tentative);
+        assert_eq!(
+            events[0].meeting_link.as_deref(),
+            Some("https://example.test/event")
+        );
+        let events = parse_with(
+            "DTSTART:20261201T090000Z\nURL:ftp://example.test/event\nLOCATION:   \n",
+            range("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"),
+        )
+        .unwrap();
+        assert_eq!(events[0].meeting_link, None);
+        assert_eq!(events[0].location, None);
+    }
+
+    #[test]
+    fn truncates_long_text_fields() {
+        let body = format!(
+            "UID:{}\nSUMMARY:{}\nLOCATION:   \nDTSTART:20261201T090000Z\n",
+            "u".repeat(600),
+            "s".repeat(1100)
+        );
+        let events =
+            parse_with(&body, range("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z")).unwrap();
+        assert_eq!(events[0].uid.chars().count(), 512);
+        assert_eq!(events[0].title.chars().count(), 1024);
+        assert_eq!(events[0].location, None);
+    }
+
+    #[test]
+    fn generates_stable_uid_when_missing_or_blank() {
+        let window = range("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z");
+        for uid_line in ["", "UID:   \n"] {
+            let ics = format!(
+                "BEGIN:VCALENDAR\nBEGIN:VEVENT\n{uid_line}SUMMARY:No id\nDTSTART:20261201T090000Z\nEND:VEVENT\nEND:VCALENDAR\n"
+            );
+            let events = parse_ics(&ics, "a", "c", None, window).unwrap();
+            assert_eq!(events.len(), 1);
+            assert!(events[0].uid.starts_with("ics-"));
+            assert_eq!(events[0].uid.len(), 4 + 24);
+        }
+    }
+
+    #[test]
+    fn recurrence_override_without_master_is_kept() {
+        let ics = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:orphan\nRECURRENCE-ID:20261205T090000Z\nSUMMARY:Orphan\nDTSTART:20261205T100000Z\nDURATION:PT30M\nEND:VEVENT\nEND:VCALENDAR\n";
+        let events = parse_ics(
+            ics,
+            "a",
+            "c",
+            None,
+            range("2026-12-01T00:00:00Z", "2026-12-10T00:00:00Z"),
+        )
+        .unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].title, "Orphan");
+        assert_eq!(events[0].start, at("2026-12-05T10:00:00Z"));
+    }
+
+    #[test]
+    fn refuses_more_than_the_vevent_limit() {
+        let mut ics = String::from("BEGIN:VCALENDAR\n");
+        for _ in 0..=MAX_VEVENTS {
+            ics.push_str("BEGIN:VEVENT\nDTSTART:20261201T090000Z\nEND:VEVENT\n");
+        }
+        ics.push_str("END:VCALENDAR\n");
+        assert!(matches!(
+            parse_ics(
+                &ics,
+                "a",
+                "c",
+                None,
+                range("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z")
+            ),
+            Err(CalendarError::TooLarge)
+        ));
+    }
+
+    #[test]
+    fn refuses_more_than_the_total_event_limit() {
+        let mut ics = String::from("BEGIN:VCALENDAR\n");
+        for index in 0..14 {
+            ics.push_str(&format!(
+                "BEGIN:VEVENT\nUID:daily-{index}\nSUMMARY:Daily\nDTSTART:20260101T090000Z\nDURATION:PT1H\nRRULE:FREQ=DAILY\nEND:VEVENT\n"
+            ));
+        }
+        ics.push_str("END:VCALENDAR\n");
+        assert!(matches!(
+            parse_ics(
+                &ics,
+                "a",
+                "c",
+                None,
+                range("2026-01-01T00:00:00Z", "2036-01-01T00:00:00Z")
+            ),
+            Err(CalendarError::TooLarge)
         ));
     }
 }

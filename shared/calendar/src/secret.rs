@@ -43,5 +43,7 @@ mod tests {
         assert_eq!(format!("{secret:?}"), "SecretString(..)");
         assert!(!format!("{secret:?}").contains("not-a-real-token"));
         assert_eq!(secret.as_str(), "not-a-real-token");
+        assert!(!secret.is_empty());
+        assert!(SecretString::new("").is_empty());
     }
 }

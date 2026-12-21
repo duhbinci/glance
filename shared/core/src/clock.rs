@@ -6,12 +6,13 @@ use jiff::{Timestamp, ZonedDateTime};
 use nepdate::{Lang, NepaliDate};
 use thiserror::Error;
 
-/// Clock display choices: 12 or 24 hour, Latin or Nepali digits.
+/// Clock display choices: 12 or 24 hour, Latin or Nepali time digits.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ClockOptions {
     /// Show hours on a 12-hour clock with AM/PM.
     pub twelve_hour: bool,
-    /// Use Devanagari digits for numbers.
+    /// Use Devanagari digits for the time. Dates keep their own fixed digits:
+    /// Gregorian dates are Latin with an `AD` year, Bikram Sambat dates are Devanagari.
     pub nepali_digits: bool,
 }
 
@@ -22,15 +23,15 @@ pub struct ClockModel {
     pub time: String,
     /// `am` or `pm` on a 12-hour clock, empty on a 24-hour clock.
     pub am_pm: String,
-    /// Weekday and date such as `Thursday, 15 January`.
+    /// Weekday and Gregorian date such as `Thursday, 15 January 2026 AD`.
     pub date: String,
     /// Weekday name such as `Thursday`.
     pub weekday: String,
-    /// Day of the month in the selected digits.
+    /// Day of the month in Latin digits.
     pub day: String,
     /// Month name such as `January`.
     pub month: String,
-    /// Year in the selected digits.
+    /// Gregorian year in Latin digits with the `AD` era suffix.
     pub year: String,
     /// Bikram Sambat day in Devanagari digits.
     pub np_day: String,
@@ -69,8 +70,9 @@ impl ClockModel {
         let date = local.date();
         let weekday = weekday_name(date.weekday()).to_owned();
         let month = month_name(date.month()).to_owned();
-        let day = localize_digits(&date.day().to_string(), options.nepali_digits);
-        let year = localize_digits(&date.year().to_string(), options.nepali_digits);
+        // Gregorian dates keep Latin digits and the AD era whatever the time setting.
+        let day = date.day().to_string();
+        let year = format!("{} AD", date.year());
         let phase = match local.hour() {
             5..=6 => "dawn",
             7..=16 => "day",
@@ -88,7 +90,7 @@ impl ClockModel {
         Self {
             time,
             am_pm,
-            date: format!("{weekday}, {day} {month}"),
+            date: format!("{weekday}, {day} {month} {year}"),
             weekday,
             day,
             month,
@@ -226,24 +228,70 @@ mod tests {
         assert_eq!(evening.time, "23:05");
     }
 
-    #[test]
-    fn nepali_digits_apply_to_numbers_only() {
-        let options = ClockOptions {
-            twelve_hour: true,
-            nepali_digits: true,
-        };
-        let model =
-            ClockModel::from_instant(instant("2026-01-15T15:05:00Z"), "UTC", options).unwrap();
-        assert_eq!(model.time, "०३:०५");
-        assert_eq!(model.am_pm, "pm");
-        assert_eq!(model.date, "Thursday, १५ January");
+    const NEPALI: ClockOptions = ClockOptions {
+        twelve_hour: true,
+        nepali_digits: true,
+    };
+
+    fn devanagari_digits(text: &str) -> bool {
+        !text.is_empty() && text.chars().all(|c| ('०'..='९').contains(&c))
     }
 
     #[test]
-    fn date_text_uses_weekday_and_month_name() {
+    fn time_digits_follow_the_nepali_setting() {
+        let nepali =
+            ClockModel::from_instant(instant("2026-01-15T15:05:00Z"), "UTC", NEPALI).unwrap();
+        assert_eq!(nepali.time, "०३:०५");
+
+        let latin =
+            ClockModel::from_instant(instant("2026-01-15T15:05:00Z"), "UTC", TWELVE).unwrap();
+        assert_eq!(latin.time, "03:05");
+
+        let nepali_24 = ClockModel::from_instant(
+            instant("2026-01-15T23:05:00Z"),
+            "UTC",
+            ClockOptions {
+                twelve_hour: false,
+                nepali_digits: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(nepali_24.time, "२३:०५");
+    }
+
+    #[test]
+    fn gregorian_date_is_latin_with_ad_even_when_nepali_digits_are_on() {
+        let model =
+            ClockModel::from_instant(instant("2026-01-15T15:05:00Z"), "UTC", NEPALI).unwrap();
+        assert_eq!(model.weekday, "Thursday");
+        assert_eq!(model.month, "January");
+        assert_eq!(model.day, "15");
+        assert_eq!(model.year, "2026 AD");
+        assert_eq!(model.date, "Thursday, 15 January 2026 AD");
+    }
+
+    #[test]
+    fn bikram_sambat_date_is_devanagari_even_when_nepali_digits_are_off() {
+        let model = ClockModel::from_instant(
+            instant("2026-12-16T12:09:00Z"),
+            "Asia/Kathmandu",
+            TWENTY_FOUR,
+        )
+        .unwrap();
+        assert_eq!(model.np_month, "पुष");
+        assert_eq!(model.np_year, "२०८३");
+        assert!(
+            devanagari_digits(&model.np_day),
+            "np_day was {}",
+            model.np_day
+        );
+    }
+
+    #[test]
+    fn date_text_uses_weekday_month_and_ad_year() {
         let model =
             ClockModel::from_instant(instant("2026-01-15T08:30:00Z"), "UTC", TWENTY_FOUR).unwrap();
-        assert_eq!(model.date, "Thursday, 15 January");
+        assert_eq!(model.date, "Thursday, 15 January 2026 AD");
         assert_eq!(model.time, "08:30");
     }
 

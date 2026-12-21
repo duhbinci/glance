@@ -62,3 +62,67 @@ pub enum HttpError {
     #[error("too many redirects")]
     TooManyRedirects,
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn errors_render_readable_messages() {
+        let http = HttpError::InvalidUrl("bad");
+        assert_eq!(http.to_string(), "invalid URL: bad");
+        assert_eq!(CalendarError::from(http).to_string(), "invalid URL: bad");
+        assert_eq!(
+            CalendarError::Parse("x".to_owned()).to_string(),
+            "invalid calendar data: x"
+        );
+        assert_eq!(
+            CalendarError::Api("x".to_owned()).to_string(),
+            "calendar provider rejected the request: x"
+        );
+        assert_eq!(
+            CalendarError::AuthExpired.to_string(),
+            "sign-in expired; sign in again"
+        );
+        assert_eq!(
+            CalendarError::AccessDenied("x".to_owned()).to_string(),
+            "access denied: x"
+        );
+        assert_eq!(
+            CalendarError::SignInFailed("x".to_owned()).to_string(),
+            "sign-in failed: x"
+        );
+        assert_eq!(
+            CalendarError::MissingSetting("x is missing").to_string(),
+            "x is missing"
+        );
+        assert_eq!(CalendarError::TooLarge.to_string(), "input is too large");
+        assert_eq!(
+            CalendarError::Storage("x".to_owned()).to_string(),
+            "calendar storage error: x"
+        );
+        assert_eq!(
+            HttpError::Connect("x".to_owned()).to_string(),
+            "connection failed: x"
+        );
+        assert_eq!(
+            HttpError::Tls("x".to_owned()).to_string(),
+            "secure connection failed: x"
+        );
+        assert_eq!(
+            HttpError::Protocol("x").to_string(),
+            "invalid HTTP response: x"
+        );
+        assert_eq!(HttpError::TooLarge.to_string(), "response is too large");
+        assert_eq!(HttpError::Timeout.to_string(), "request timed out");
+        assert_eq!(
+            HttpError::InvalidRequest("x").to_string(),
+            "invalid HTTP request: x"
+        );
+        assert_eq!(
+            HttpError::TooManyRedirects.to_string(),
+            "too many redirects"
+        );
+    }
+}

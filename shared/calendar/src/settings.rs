@@ -48,10 +48,12 @@ pub enum ProviderConfig {
         /// Login name, usually the Apple ID or email address.
         username: String,
     },
-    /// Read-only ICS URL.
+    /// Read-only ICS URL. The URL lives in the credential vault; `url` only carries a
+    /// legacy plaintext URL from older settings until [`migrate_ics_urls`] moves it.
     Ics {
-        /// Absolute HTTP(S) URL of the feed.
-        url: String,
+        /// Legacy plaintext feed URL, migrated to the vault on load.
+        #[serde(rename = "url", default, skip_serializing_if = "Option::is_none")]
+        url: Option<String>,
     },
     /// Calendar accounts already on the phone.
     Device,
@@ -179,16 +181,14 @@ impl AccountSettings {
         })
     }
 
-    /// Creates an ICS link account entry.
-    pub fn ics(label: impl Into<String>, url: impl Into<String>) -> Result<Self, CalendarError> {
-        let url = url.into();
-        validate_url(&url, "ICS link")?;
+    /// Creates an ICS link account entry. The feed URL goes in the vault.
+    pub fn ics(label: impl Into<String>) -> Result<Self, CalendarError> {
         Ok(Self {
             id: new_account_id()?,
             label: validate_label(label.into())?,
             provider: ProviderKind::Ics,
             enabled: true,
-            config: ProviderConfig::Ics { url },
+            config: ProviderConfig::Ics { url: None },
             calendars: Vec::new(),
             status: AccountStatus::default(),
         })
@@ -360,7 +360,9 @@ impl AppSettings {
                     validate_text(username, 254, "CalDAV username")?;
                 }
                 (ProviderKind::Ics, ProviderConfig::Ics { url }) => {
-                    validate_url(url, "ICS link")?;
+                    if let Some(url) = url {
+                        validate_url(url, "ICS link")?;
+                    }
                 }
                 (ProviderKind::Device, ProviderConfig::Device) => {}
                 _ => {
@@ -444,6 +446,28 @@ impl AppSettings {
         }
         Ok(())
     }
+}
+
+/// Moves legacy plaintext ICS feed URLs from settings into the encrypted vault.
+/// Returns how many accounts were migrated; the caller saves the settings afterwards.
+pub fn migrate_ics_urls(
+    settings: &mut AppSettings,
+    vault: &mut dyn CredentialVault,
+) -> Result<usize, CalendarError> {
+    let mut migrated = 0;
+    for account in &mut settings.accounts {
+        let url = match &account.config {
+            ProviderConfig::Ics { url: Some(url) } => url.clone(),
+            _ => continue,
+        };
+        let provider = crate::ics_link::IcsLinkProvider::new(url)?;
+        vault.store(&account.id, &SecretString::new(provider.url().to_owned()))?;
+        if let ProviderConfig::Ics { url } = &mut account.config {
+            *url = None;
+        }
+        migrated += 1;
+    }
+    Ok(migrated)
 }
 
 /// Generates an opaque account id without using personal data.
@@ -713,11 +737,10 @@ mod tests {
         assert!(settings.accounts.is_empty());
         assert_eq!(settings.microsoft_client_id(), DEFAULT_MICROSOFT_CLIENT_ID);
 
-        assert!(AccountSettings::ics("Feed", "ftp://example.test/feed.ics").is_err());
-        assert!(AccountSettings::ics("Feed", "https://example.test/feed.ics").is_ok());
-        assert!(AccountSettings::ics("", "https://example.test/feed.ics").is_err());
+        assert!(AccountSettings::ics("Feed").is_ok());
+        assert!(AccountSettings::ics("").is_err());
         assert!(AccountSettings::caldav("Bad", "https://example.test", "a\nb").is_err());
-        let mut account = AccountSettings::ics("Feed", "https://example.test/feed.ics").unwrap();
+        let mut account = AccountSettings::ics("Feed").unwrap();
         assert!(
             account
                 .set_calendar_prefs("id", "Name", Some("red".to_owned()), false, true)
@@ -737,7 +760,7 @@ mod tests {
         first.status = AccountStatus::SignInAgain {
             reason: Some("expired".to_owned()),
         };
-        let second = AccountSettings::ics("Family", "https://example.test/family.ics").unwrap();
+        let second = AccountSettings::ics("Family").unwrap();
         settings.add_account(first).unwrap();
         settings.add_account(second).unwrap();
         let view = SettingsView::from_settings(&settings);
@@ -745,6 +768,48 @@ mod tests {
         assert!(view.accounts[0].needs_sign_in);
         assert_eq!(view.accounts[0].status, "Sign in again");
         assert!(!view.accounts[1].needs_sign_in);
+    }
+
+    #[test]
+    fn legacy_ics_url_migrates_into_the_vault() {
+        let dir = std::env::temp_dir().join(format!(
+            "glance-calendar-migrate-{}-{}",
+            std::process::id(),
+            Timestamp::now().as_second()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("settings.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        let legacy = r#"{
+            "schema_version": 1,
+            "accounts": [{
+                "id": "a0123456789abcdef",
+                "label": "Holidays",
+                "provider": "ics",
+                "enabled": true,
+                "config": {"type": "ics", "url": "https://example.test/private-token.ics"},
+                "calendars": [],
+                "status": {"state": "ready", "last_sync": null}
+            }],
+            "microsoft_client_id": null
+        }"#;
+        std::fs::write(&path, legacy).unwrap();
+        let mut loaded = AppSettings::load(&path).unwrap();
+        let mut vault = MemoryVault::new();
+        assert_eq!(migrate_ics_urls(&mut loaded, &mut vault).unwrap(), 1);
+        loaded.save(&path).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(!saved.contains("private-token"));
+        assert!(matches!(
+            &loaded.accounts[0].config,
+            ProviderConfig::Ics { url: None }
+        ));
+        assert_eq!(
+            vault.load("a0123456789abcdef").unwrap().unwrap().as_str(),
+            "https://example.test/private-token.ics"
+        );
+        assert_eq!(migrate_ics_urls(&mut loaded, &mut vault).unwrap(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -759,5 +824,314 @@ mod tests {
         assert_eq!(format!("{vault:?}"), "MemoryVault { accounts: 1 }");
         vault.remove("account").unwrap();
         assert!(vault.load("account").unwrap().is_none());
+    }
+
+    fn temp_dir(label: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "glance-calendar-settings-{label}-{}-{}",
+            std::process::id(),
+            Timestamp::now().as_second()
+        ))
+    }
+
+    #[test]
+    fn account_status_summaries_and_flags() {
+        assert_eq!(AccountStatus::default().summary(), "Not synced yet");
+        assert!(!AccountStatus::default().needs_sign_in());
+        let synced = AccountStatus::Ready {
+            last_sync: Some("2026-12-16T10:00:00Z".parse().unwrap()),
+        };
+        assert_eq!(synced.summary(), "Synced 2026-12-16");
+        let again = AccountStatus::SignInAgain { reason: None };
+        assert_eq!(again.summary(), "Sign in again");
+        assert!(again.needs_sign_in());
+        assert_eq!(
+            AccountStatus::Error {
+                message: "   ".to_owned()
+            }
+            .summary(),
+            "Sync failed"
+        );
+        assert_eq!(
+            AccountStatus::Error {
+                message: "x".repeat(200)
+            }
+            .summary()
+            .len(),
+            120
+        );
+    }
+
+    #[test]
+    fn account_constructors_validate_fields() {
+        assert!(AccountSettings::microsoft("Work", Some("  ".to_owned())).is_err());
+        assert!(AccountSettings::microsoft("Work", None).is_ok());
+        assert!(AccountSettings::microsoft("", None).is_err());
+        assert!(AccountSettings::caldav("iCloud", "ftp://x", "u").is_err());
+        assert!(AccountSettings::caldav("iCloud", "https://x", "u").is_ok());
+        let device = AccountSettings::device("Phone").unwrap();
+        assert_eq!(device.provider, ProviderKind::Device);
+        assert_eq!(device.calendar_prefs(), &[]);
+        assert_eq!(device.status, AccountStatus::Ready { last_sync: None });
+    }
+
+    #[test]
+    fn calendar_prefs_update_existing_and_cap_the_list() {
+        let mut account = AccountSettings::ics("Feed").unwrap();
+        account
+            .set_calendar_prefs("id", "Name", Some("#112233".to_owned()), false, true)
+            .unwrap();
+        account
+            .set_calendar_prefs("id", "New name", None, true, false)
+            .unwrap();
+        assert_eq!(account.calendars.len(), 1);
+        assert_eq!(account.calendars[0].name, "New name");
+        assert_eq!(account.calendars[0].color.as_deref(), Some("#112233"));
+        assert!(account.calendars[0].hidden);
+        for index in 0..255 {
+            account
+                .set_calendar_prefs(&format!("extra-{index}"), "Extra", None, false, true)
+                .unwrap();
+        }
+        assert_eq!(account.calendars.len(), 256);
+        assert!(
+            account
+                .set_calendar_prefs("overflow", "Overflow", None, false, true)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn load_rejects_oversized_invalid_and_unsupported_files() {
+        let dir = temp_dir("load-errors");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        std::fs::write(&path, vec![b'a'; MAX_SETTINGS_BYTES + 1]).unwrap();
+        assert!(matches!(
+            AppSettings::load(&path),
+            Err(CalendarError::TooLarge)
+        ));
+        std::fs::write(&path, [0xff, 0xfe]).unwrap();
+        assert!(matches!(
+            AppSettings::load(&path),
+            Err(CalendarError::Storage(_))
+        ));
+        std::fs::write(&path, "{not json").unwrap();
+        assert!(matches!(
+            AppSettings::load(&path),
+            Err(CalendarError::Storage(_))
+        ));
+        std::fs::write(
+            &path,
+            r#"{"schema_version":2,"accounts":[],"microsoft_client_id":null}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            AppSettings::load(&path),
+            Err(CalendarError::Storage(_))
+        ));
+        std::fs::write(
+            &path,
+            r#"{"schema_version":1,"accounts":[{"id":"a","label":"A","provider":"ics","enabled":true,"config":{"type":"device"},"calendars":[],"status":{"state":"ready","last_sync":null}}],"microsoft_client_id":null}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            AppSettings::load(&path),
+            Err(CalendarError::Storage(_))
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn validate_checks_account_shape_and_fields() {
+        let mut settings = AppSettings::default();
+        let mut account = AccountSettings::ics("Feed").unwrap();
+        account.provider = ProviderKind::Microsoft;
+        settings.accounts.push(account);
+        assert!(settings.validate().is_err());
+
+        let account = AccountSettings::ics("Feed").unwrap();
+        let mut settings = AppSettings::default();
+        settings.accounts.push(account.clone());
+        settings.accounts.push(account);
+        assert!(settings.validate().is_err());
+
+        let mut account = AccountSettings::ics("Feed").unwrap();
+        account.label = String::new();
+        let mut settings = AppSettings::default();
+        settings.accounts.push(account);
+        assert!(settings.validate().is_err());
+
+        let mut account = AccountSettings::microsoft("Work", None).unwrap();
+        account.config = ProviderConfig::Microsoft {
+            tenant: String::new(),
+            redirect_uri: "glance://oauth".to_owned(),
+            client_id: None,
+        };
+        let mut settings = AppSettings::default();
+        settings.accounts.push(account);
+        assert!(settings.validate().is_err());
+
+        let mut settings = AppSettings::default();
+        let mut account = AccountSettings::microsoft("Work", None).unwrap();
+        account.config = ProviderConfig::Microsoft {
+            tenant: "common".to_owned(),
+            redirect_uri: "no-scheme".to_owned(),
+            client_id: None,
+        };
+        settings.accounts.push(account);
+        assert!(settings.validate().is_err());
+
+        let mut settings = AppSettings::default();
+        let mut account = AccountSettings::ics("Feed").unwrap();
+        account.config = ProviderConfig::Ics {
+            url: Some("ftp://example.test/feed.ics".to_owned()),
+        };
+        settings.accounts.push(account);
+        assert!(settings.validate().is_err());
+
+        let mut settings = AppSettings::default();
+        let mut account = AccountSettings::device("Phone").unwrap();
+        account.calendars = (0..257)
+            .map(|index| CalendarPref {
+                calendar_id: format!("c{index}"),
+                name: "n".to_owned(),
+                color: None,
+                hidden: false,
+                include_on_home: true,
+            })
+            .collect();
+        settings.accounts.push(account);
+        assert!(settings.validate().is_err());
+
+        let settings = AppSettings {
+            microsoft_client_id: Some("bad\nid".to_owned()),
+            ..Default::default()
+        };
+        assert!(settings.validate().is_err());
+    }
+
+    #[test]
+    fn add_account_enforces_limits_and_uniqueness() {
+        let mut settings = AppSettings::default();
+        for index in 0..MAX_ACCOUNTS {
+            settings
+                .add_account(AccountSettings::device(format!("Phone {index}")).unwrap())
+                .unwrap();
+        }
+        assert!(
+            settings
+                .add_account(AccountSettings::device("Extra").unwrap())
+                .is_err()
+        );
+        let mut settings = AppSettings::default();
+        let account = AccountSettings::ics("Feed").unwrap();
+        settings.add_account(account.clone()).unwrap();
+        assert!(settings.add_account(account).is_err());
+        assert!(!settings.remove_account("missing"));
+        assert!(settings.account("missing").is_none());
+        assert!(settings.account_mut("missing").is_none());
+    }
+
+    #[test]
+    fn microsoft_client_id_override_trims_and_clears() {
+        let mut settings = AppSettings::default();
+        assert_eq!(settings.microsoft_client_id(), DEFAULT_MICROSOFT_CLIENT_ID);
+        settings
+            .set_microsoft_client_id(Some("   ".to_owned()))
+            .unwrap();
+        assert_eq!(settings.microsoft_client_id(), DEFAULT_MICROSOFT_CLIENT_ID);
+        settings
+            .set_microsoft_client_id(Some("  client  ".to_owned()))
+            .unwrap();
+        assert_eq!(settings.microsoft_client_id(), "client");
+        assert_eq!(settings.microsoft_client_id, Some("client".to_owned()));
+        settings.set_microsoft_client_id(None).unwrap();
+        assert_eq!(settings.microsoft_client_id(), DEFAULT_MICROSOFT_CLIENT_ID);
+        assert!(
+            settings
+                .set_microsoft_client_id(Some("bad\nvalue".to_owned()))
+                .is_err()
+        );
+        settings.microsoft_client_id = Some("   ".to_owned());
+        assert_eq!(settings.microsoft_client_id(), DEFAULT_MICROSOFT_CLIENT_ID);
+    }
+
+    #[test]
+    fn view_maps_calendar_rows() {
+        let mut settings = AppSettings::default();
+        let mut account = AccountSettings::ics("Feed").unwrap();
+        account
+            .set_calendar_prefs("cal-1", "Work", Some("#112233".to_owned()), true, false)
+            .unwrap();
+        account
+            .set_calendar_prefs("cal-2", "Home", None, false, true)
+            .unwrap();
+        settings.add_account(account).unwrap();
+        let view = SettingsView::from_settings(&settings);
+        let row = &view.accounts[0];
+        assert_eq!(row.provider, "ICS link");
+        assert_eq!(row.status, "Not synced yet");
+        assert!(!row.needs_sign_in);
+        assert!(row.enabled);
+        assert_eq!(row.calendars.len(), 2);
+        assert_eq!(row.calendars[0].account_id, row.id);
+        assert_eq!(row.calendars[0].color, "#112233");
+        assert_eq!(row.calendars[1].color, "");
+        assert!(row.calendars[0].hidden);
+        assert!(!row.calendars[0].include_on_home);
+        assert_eq!(
+            view.empty_hint,
+            "Add Microsoft, iCloud/CalDAV or an ICS link"
+        );
+    }
+
+    #[test]
+    fn migrate_ics_urls_reports_invalid_links() {
+        let mut settings = AppSettings::default();
+        let mut account = AccountSettings::ics("Feed").unwrap();
+        account.config = ProviderConfig::Ics {
+            url: Some("not a url".to_owned()),
+        };
+        settings.accounts.push(account);
+        let mut vault = MemoryVault::new();
+        assert!(migrate_ics_urls(&mut settings, &mut vault).is_err());
+    }
+
+    #[test]
+    fn save_reports_io_errors() {
+        let dir = temp_dir("save-errors");
+        std::fs::create_dir_all(&dir).unwrap();
+        let blocker = dir.join("blocker");
+        std::fs::write(&blocker, b"file").unwrap();
+        // The parent path is a regular file, so creating the folder fails.
+        let path = blocker.join("settings.json");
+        let settings = AppSettings::default();
+        assert!(matches!(
+            settings.save(&path),
+            Err(CalendarError::Storage(_))
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn account_ids_are_short_hex() {
+        let id = new_account_id().unwrap();
+        assert_eq!(id.len(), 16);
+        assert!(id.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        assert_ne!(id, new_account_id().unwrap());
+    }
+
+    #[test]
+    fn url_and_redirect_validation() {
+        assert!(validate_url("https://example.test/path", "URL").is_ok());
+        assert!(validate_url("ftp://example.test", "URL").is_err());
+        assert!(validate_url("https://", "URL").is_err());
+        assert!(validate_url("https://bad host/", "URL").is_err());
+        assert!(validate_redirect_uri("glance://oauth/microsoft").is_ok());
+        assert!(validate_redirect_uri("glance-oauth").is_err());
+        assert!(validate_redirect_uri("://x").is_err());
+        assert!(validate_redirect_uri("glance://").is_err());
+        assert!(validate_redirect_uri("gla nce://x").is_err());
     }
 }

@@ -30,11 +30,11 @@ pub use secret::SecretString;
 pub use settings::{
     AccountRow, AccountSettings, AccountStatus, AppSettings, CalendarRow, CredentialVault,
     DEFAULT_MICROSOFT_CLIENT_ID, DEFAULT_MICROSOFT_REDIRECT_URI, DEFAULT_MICROSOFT_TENANT,
-    MemoryVault, ProviderConfig, SettingsView,
+    MemoryVault, ProviderConfig, SettingsView, migrate_ics_urls,
 };
 pub use sync::{
     AccountSyncResult, ICS_CALENDAR_ID, MicrosoftSignInStart, SyncReport, add_caldav_account,
-    add_device_account, add_ics_account, add_microsoft_account, begin_microsoft_sign_in,
-    complete_microsoft_sign_in, default_icloud_url, remove_account, set_calendar_prefs,
-    sync_account, sync_all,
+    add_caldav_account_checked, add_device_account, add_ics_account, add_microsoft_account,
+    begin_microsoft_sign_in, check_caldav_account, complete_microsoft_sign_in, default_icloud_url,
+    remove_account, set_calendar_prefs, sync_account, sync_all,
 };
