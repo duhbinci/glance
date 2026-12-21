@@ -11,7 +11,10 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use glance_helper_core::modules::{CustomModule, DockerModule, SystemModule};
+use glance_helper_core::modules::{
+    ClaudeUsageModule, CustomModule, DockerModule, DownloadsModule, GithubModule,
+    MediaLibraryModule, SystemModule,
+};
 use glance_helper_core::{Helper, HelperConfig};
 use glance_protocol::{Ident, PairingOffer, Permissions};
 use qrcode::QrCode;
@@ -349,6 +352,31 @@ fn build_modules(config: &Config) -> Result<Vec<Box<dyn glance_helper_core::Modu
     if let Some(custom) = config.custom.clone() {
         let module = CustomModule::new(custom).map_err(str::to_string)?;
         modules.push(Box::new(module));
+    }
+    if let Some(downloads) = config.downloads.clone() {
+        let module = DownloadsModule::new(downloads).map_err(str::to_string)?;
+        modules.push(Box::new(module));
+    }
+    if let Some(media_library) = config.media_library.clone() {
+        let module = MediaLibraryModule::new(media_library).map_err(str::to_string)?;
+        modules.push(Box::new(module));
+    }
+    if let Some(claude_usage) = config.claude_usage.clone() {
+        let module = ClaudeUsageModule::with_config(claude_usage).map_err(str::to_string)?;
+        modules.push(Box::new(module));
+    }
+    if let Some(github) = config.github.clone() {
+        match GithubModule::new(github) {
+            Ok(module) => modules.push(Box::new(module)),
+            Err(error) => {
+                let key = if error.contains("token") {
+                    "token_file"
+                } else {
+                    "repos"
+                };
+                tracing::warn!(module = "github", key, "module disabled: {error}");
+            }
+        }
     }
     Ok(modules)
 }
@@ -814,6 +842,167 @@ mod tests {
             "view,media"
         );
         assert_eq!(format_permissions(&Permissions::default()), "none");
+    }
+
+    fn module_fixture(suffix: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "glance-linux-modules-{}-{suffix}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn build_modules_registers_all_configured_modules() {
+        let root = module_fixture("all");
+        let token = root.join("github-token");
+        let sonarr_key = root.join("sonarr-key");
+        let radarr_key = root.join("radarr-key");
+        let qbit_password = root.join("qbit-password");
+        fs::write(&token, "ghp_test_token\n").unwrap();
+        fs::write(&sonarr_key, "sonarr-secret\n").unwrap();
+        fs::write(&radarr_key, "radarr-secret\n").unwrap();
+        fs::write(&qbit_password, "qbit-secret\n").unwrap();
+        let text = format!(
+            r#"name = "Test helper"
+[modules.system]
+proc = "{root}"
+[modules.docker]
+url = "http://127.0.0.1:2375"
+[modules.custom]
+path = "{root}/custom.json"
+[modules.downloads]
+url = "http://127.0.0.1:8080"
+username = "admin"
+password_file = "{qbit}"
+[modules.media_library]
+sonarr_url = "http://127.0.0.1:8989"
+sonarr_api_key_file = "{sonarr}"
+radarr_url = "http://127.0.0.1:7878"
+radarr_api_key_file = "{radarr}"
+[modules.claude_usage]
+tap_file = "{root}/claude-usage.json"
+[modules.github]
+token_file = "{token}"
+repos = ["owner/name"]
+"#,
+            root = root.display(),
+            qbit = qbit_password.display(),
+            sonarr = sonarr_key.display(),
+            radarr = radarr_key.display(),
+            token = token.display(),
+        );
+        let config = crate::config::parse_config(&text).unwrap();
+        let modules = build_modules(&config).unwrap();
+        let ids: Vec<String> = modules
+            .iter()
+            .map(|module| module.info().id.as_str().to_owned())
+            .collect();
+        assert_eq!(
+            ids,
+            vec![
+                "system",
+                "docker",
+                "custom",
+                "downloads",
+                "media_library",
+                "claude_usage",
+                "github",
+            ]
+        );
+        let media = modules
+            .iter()
+            .find(|module| module.info().id.as_str() == "media_library")
+            .unwrap()
+            .info();
+        assert_eq!(
+            media
+                .topics
+                .iter()
+                .map(|topic| topic.as_str())
+                .collect::<Vec<_>>(),
+            vec!["activity", "upcoming"]
+        );
+        let github = modules
+            .iter()
+            .find(|module| module.info().id.as_str() == "github")
+            .unwrap()
+            .info();
+        assert_eq!(
+            github
+                .topics
+                .iter()
+                .map(|topic| topic.as_str())
+                .collect::<Vec<_>>(),
+            vec!["ship", "work"]
+        );
+        let claude = modules
+            .iter()
+            .find(|module| module.info().id.as_str() == "claude_usage")
+            .unwrap()
+            .info();
+        assert_eq!(
+            claude
+                .topics
+                .iter()
+                .map(|topic| topic.as_str())
+                .collect::<Vec<_>>(),
+            vec!["ai.claude"]
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn missing_github_secret_disables_only_github() {
+        let root = module_fixture("missing-github");
+        let text = format!(
+            r#"name = "Test helper"
+[modules.downloads]
+url = "http://127.0.0.1:8080"
+password_file = "{root}/missing"
+[modules.github]
+token_file = "{root}/missing-token"
+"#,
+            root = root.display()
+        );
+        let config = crate::config::parse_config(&text).unwrap();
+        let modules = build_modules(&config).unwrap();
+        let ids: Vec<String> = modules
+            .iter()
+            .map(|module| module.info().id.as_str().to_owned())
+            .collect();
+        assert_eq!(ids, vec!["downloads"]);
+
+        let empty_token = root.join("empty-token");
+        fs::write(&empty_token, "  \n").unwrap();
+        let text = format!(
+            "name = \"Test helper\"\n[modules.github]\ntoken_file = \"{}\"\n",
+            empty_token.display()
+        );
+        let config = crate::config::parse_config(&text).unwrap();
+        assert!(build_modules(&config).unwrap().is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn invalid_github_repos_is_skipped_without_stopping_other_modules() {
+        let root = module_fixture("bad-repos");
+        let token = root.join("token");
+        fs::write(&token, "ghp_test_token").unwrap();
+        let text = format!(
+            "name = \"Test helper\"\n[modules.claude_usage]\n[modules.github]\ntoken_file = \"{}\"\nrepos = [\"no-slash\"]\n",
+            token.display()
+        );
+        let config = crate::config::parse_config(&text).unwrap();
+        let modules = build_modules(&config).unwrap();
+        let ids: Vec<String> = modules
+            .iter()
+            .map(|module| module.info().id.as_str().to_owned())
+            .collect();
+        assert_eq!(ids, vec!["claude_usage"]);
+        let _ = fs::remove_dir_all(&root);
     }
 }
 

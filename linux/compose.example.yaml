@@ -36,6 +36,12 @@ services:
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
       - /:/host/root:ro
+      - ${HOME}/.local/state/glance:/tap:ro
+    secrets:
+      - qbittorrent-password
+      - sonarr-api-key
+      - radarr-api-key
+      - github-token
 
   docker-proxy:
     image: tecnativa/docker-socket-proxy:0.3.0
@@ -69,3 +75,13 @@ services:
 
 volumes:
   glance-data:
+
+secrets:
+  qbittorrent-password:
+    file: ./secrets/qbittorrent-password
+  sonarr-api-key:
+    file: ./secrets/sonarr-api-key
+  radarr-api-key:
+    file: ./secrets/radarr-api-key
+  github-token:
+    file: ./secrets/github-token

@@ -15,3 +15,20 @@ disks = [
 
 [modules.docker]
 url = "http://127.0.0.1:2375"
+
+[modules.downloads]
+url = "http://127.0.0.1:8080"
+username = "admin"
+password_file = "/run/secrets/qbittorrent-password"
+
+[modules.media_library]
+sonarr_url = "http://127.0.0.1:8989"
+sonarr_api_key_file = "/run/secrets/sonarr-api-key"
+radarr_url = "http://127.0.0.1:7878"
+radarr_api_key_file = "/run/secrets/radarr-api-key"
+
+[modules.claude_usage]
+tap_file = "/tap/claude-usage.json"
+
+[modules.github]
+token_file = "/run/secrets/github-token"

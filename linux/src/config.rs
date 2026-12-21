@@ -4,7 +4,10 @@ use std::collections::BTreeSet;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
-use glance_helper_core::modules::{CustomConfig, DiskConfig, DockerConfig, SystemConfig};
+use glance_helper_core::modules::{
+    ClaudeUsageConfig, CustomConfig, DiskConfig, DockerConfig, DownloadsConfig, GithubConfig,
+    MediaLibraryConfig, SystemConfig,
+};
 use glance_protocol::{Ident, PairingCode, PairingOffer};
 use serde::Deserialize;
 
@@ -29,6 +32,14 @@ pub struct Config {
     pub docker: Option<DockerConfig>,
     /// Custom values module config when its section exists.
     pub custom: Option<CustomConfig>,
+    /// Downloads module config when its section exists.
+    pub downloads: Option<DownloadsConfig>,
+    /// Media library module config when its section exists.
+    pub media_library: Option<MediaLibraryConfig>,
+    /// Claude usage module config when its section exists.
+    pub claude_usage: Option<ClaudeUsageConfig>,
+    /// GitHub module config when its section exists.
+    pub github: Option<GithubConfig>,
 }
 
 impl Config {
@@ -61,6 +72,14 @@ struct RawModules {
     docker: Option<RawDocker>,
     #[serde(default)]
     custom: Option<RawCustom>,
+    #[serde(default)]
+    downloads: Option<RawDownloads>,
+    #[serde(default)]
+    media_library: Option<RawMediaLibrary>,
+    #[serde(default)]
+    claude_usage: Option<RawClaudeUsage>,
+    #[serde(default)]
+    github: Option<RawGithub>,
 }
 
 #[derive(Deserialize)]
@@ -95,6 +114,44 @@ struct RawCustom {
     path: String,
     #[serde(default)]
     topic: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawDownloads {
+    url: String,
+    #[serde(default)]
+    username: Option<String>,
+    #[serde(default)]
+    password_file: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawMediaLibrary {
+    #[serde(default)]
+    sonarr_url: Option<String>,
+    #[serde(default)]
+    sonarr_api_key_file: Option<String>,
+    #[serde(default)]
+    radarr_url: Option<String>,
+    #[serde(default)]
+    radarr_api_key_file: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawClaudeUsage {
+    #[serde(default)]
+    tap_file: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawGithub {
+    token_file: String,
+    #[serde(default)]
+    repos: Vec<String>,
 }
 
 /// Loads and validates a TOML config file.
@@ -142,6 +199,18 @@ pub fn parse_config(text: &str) -> Result<Config, String> {
     let system = raw.modules.system.map(parse_system).transpose()?;
     let docker = raw.modules.docker.map(parse_docker).transpose()?;
     let custom = raw.modules.custom.map(parse_custom).transpose()?;
+    let downloads = raw.modules.downloads.map(parse_downloads).transpose()?;
+    let media_library = raw
+        .modules
+        .media_library
+        .map(parse_media_library)
+        .transpose()?;
+    let claude_usage = raw
+        .modules
+        .claude_usage
+        .map(parse_claude_usage)
+        .transpose()?;
+    let github = raw.modules.github.map(parse_github).transpose()?;
 
     Ok(Config {
         name: raw.name,
@@ -151,6 +220,10 @@ pub fn parse_config(text: &str) -> Result<Config, String> {
         system,
         docker,
         custom,
+        downloads,
+        media_library,
+        claude_usage,
+        github,
     })
 }
 
@@ -197,7 +270,7 @@ fn parse_system(raw: RawSystem) -> Result<SystemConfig, String> {
 }
 
 fn parse_docker(raw: RawDocker) -> Result<DockerConfig, String> {
-    validate_http_url(&raw.url)?;
+    validate_http_url(&raw.url, "docker")?;
     Ok(DockerConfig { url: raw.url })
 }
 
@@ -230,45 +303,102 @@ fn validate_advertise(addresses: &[String], name: &str) -> Result<(), String> {
         .map_err(|_| "advertise contains an invalid address".to_string())
 }
 
-fn validate_http_url(url: &str) -> Result<(), String> {
-    let rest = url
-        .strip_prefix("http://")
-        .ok_or_else(|| "module docker url must start with http://".to_string())?;
-    if rest.is_empty() || rest.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return Err("module docker url is invalid".to_string());
+fn parse_downloads(raw: RawDownloads) -> Result<DownloadsConfig, String> {
+    validate_http_url(&raw.url, "downloads")?;
+    if let Some(password_file) = &raw.password_file {
+        validate_path(password_file, "downloads", "password_file")?;
     }
-    let authority = rest.split('/').next().unwrap_or("");
-    if authority.is_empty() {
-        return Err("module docker url has no host".to_string());
+    Ok(DownloadsConfig {
+        url: raw.url,
+        username: raw.username,
+        password_file: raw.password_file.map(PathBuf::from),
+    })
+}
+
+fn parse_media_library(raw: RawMediaLibrary) -> Result<MediaLibraryConfig, String> {
+    for url in [&raw.sonarr_url, &raw.radarr_url].into_iter().flatten() {
+        validate_http_url(url, "media_library")?;
     }
-    if let Some(rest) = authority.strip_prefix('[') {
-        let Some((host, tail)) = rest.split_once(']') else {
-            return Err("module docker url has an invalid IPv6 host".to_string());
-        };
-        if host.is_empty() {
-            return Err("module docker url has no host".to_string());
-        }
-        if let Some(port) = tail.strip_prefix(':') {
-            validate_port(port)?;
-        } else if !tail.is_empty() {
-            return Err("module docker url is invalid".to_string());
-        }
-    } else if let Some((host, port)) = authority.rsplit_once(':') {
-        if host.is_empty() {
-            return Err("module docker url has no host".to_string());
-        }
-        validate_port(port)?;
+    if let Some(file) = &raw.sonarr_api_key_file {
+        validate_path(file, "media_library", "sonarr_api_key_file")?;
+    }
+    if let Some(file) = &raw.radarr_api_key_file {
+        validate_path(file, "media_library", "radarr_api_key_file")?;
+    }
+    Ok(MediaLibraryConfig {
+        sonarr_url: raw.sonarr_url,
+        sonarr_key_file: raw.sonarr_api_key_file.map(PathBuf::from),
+        radarr_url: raw.radarr_url,
+        radarr_key_file: raw.radarr_api_key_file.map(PathBuf::from),
+    })
+}
+
+fn parse_claude_usage(raw: RawClaudeUsage) -> Result<ClaudeUsageConfig, String> {
+    if let Some(tap_file) = &raw.tap_file {
+        validate_path(tap_file, "claude_usage", "tap_file")?;
+    }
+    Ok(ClaudeUsageConfig {
+        tap_file: raw.tap_file.map(PathBuf::from),
+        label: "Claude".to_string(),
+    })
+}
+
+fn parse_github(raw: RawGithub) -> Result<GithubConfig, String> {
+    validate_path(&raw.token_file, "github", "token_file")?;
+    Ok(GithubConfig {
+        token_file: PathBuf::from(raw.token_file),
+        repos: raw.repos,
+    })
+}
+
+fn validate_path(path: &str, module: &str, key: &str) -> Result<(), String> {
+    if path.trim().is_empty() || path.chars().any(char::is_control) {
+        return Err(format!(
+            "module {module} {key} must not be empty or contain control characters"
+        ));
     }
     Ok(())
 }
 
-fn validate_port(port: &str) -> Result<(), String> {
+fn validate_http_url(url: &str, module: &str) -> Result<(), String> {
+    let rest = url
+        .strip_prefix("http://")
+        .ok_or_else(|| format!("module {module} url must start with http://"))?;
+    if rest.is_empty() || rest.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(format!("module {module} url is invalid"));
+    }
+    let authority = rest.split('/').next().unwrap_or("");
+    if authority.is_empty() {
+        return Err(format!("module {module} url has no host"));
+    }
+    if let Some(rest) = authority.strip_prefix('[') {
+        let Some((host, tail)) = rest.split_once(']') else {
+            return Err(format!("module {module} url has an invalid IPv6 host"));
+        };
+        if host.is_empty() {
+            return Err(format!("module {module} url has no host"));
+        }
+        if let Some(port) = tail.strip_prefix(':') {
+            validate_port(port, module)?;
+        } else if !tail.is_empty() {
+            return Err(format!("module {module} url is invalid"));
+        }
+    } else if let Some((host, port)) = authority.rsplit_once(':') {
+        if host.is_empty() {
+            return Err(format!("module {module} url has no host"));
+        }
+        validate_port(port, module)?;
+    }
+    Ok(())
+}
+
+fn validate_port(port: &str, module: &str) -> Result<(), String> {
     if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
-        return Err("module docker url has an invalid port".to_string());
+        return Err(format!("module {module} url has an invalid port"));
     }
     match port.parse::<u16>() {
         Ok(1..=65535) => Ok(()),
-        _ => Err("module docker url has an invalid port".to_string()),
+        _ => Err(format!("module {module} url has an invalid port")),
     }
 }
 
@@ -313,6 +443,128 @@ mod tests {
         assert_eq!(system.disks[0].label, "root");
         let docker = config.docker.unwrap();
         assert_eq!(docker.url, "http://127.0.0.1:2375");
+        let downloads = config.downloads.unwrap();
+        assert_eq!(downloads.url, "http://127.0.0.1:8080");
+        assert_eq!(downloads.username.as_deref(), Some("admin"));
+        assert_eq!(
+            downloads.password_file,
+            Some(PathBuf::from("/run/secrets/qbittorrent-password"))
+        );
+        let media = config.media_library.unwrap();
+        assert_eq!(media.sonarr_url.as_deref(), Some("http://127.0.0.1:8989"));
+        assert_eq!(
+            media.sonarr_key_file,
+            Some(PathBuf::from("/run/secrets/sonarr-api-key"))
+        );
+        assert_eq!(media.radarr_url.as_deref(), Some("http://127.0.0.1:7878"));
+        assert_eq!(
+            media.radarr_key_file,
+            Some(PathBuf::from("/run/secrets/radarr-api-key"))
+        );
+        let claude = config.claude_usage.unwrap();
+        assert_eq!(
+            claude.tap_file,
+            Some(PathBuf::from("/tap/claude-usage.json"))
+        );
+        assert_eq!(claude.label, "Claude");
+        let github = config.github.unwrap();
+        assert_eq!(
+            github.token_file,
+            PathBuf::from("/run/secrets/github-token")
+        );
+        assert!(github.repos.is_empty());
+        assert!(config.custom.is_none());
+    }
+
+    #[test]
+    fn new_module_sections_validate_and_default() {
+        let downloads_only_url = parse_config(
+            "name = \"Test helper\"\n[modules.downloads]\nurl = \"http://[::1]:8080/\"\n",
+        )
+        .unwrap();
+        let downloads = downloads_only_url.downloads.unwrap();
+        assert_eq!(downloads.url, "http://[::1]:8080/");
+        assert!(downloads.username.is_none());
+        assert!(downloads.password_file.is_none());
+
+        let custom_ports = parse_config(
+            "name = \"Test helper\"\n[modules.media_library]\nsonarr_url = \"http://[2001:db8::1]:8989\"\nradarr_url = \"http://127.0.0.1:7878/radarr\"\n",
+        )
+        .unwrap();
+        let media = custom_ports.media_library.unwrap();
+        assert_eq!(
+            media.sonarr_url.as_deref(),
+            Some("http://[2001:db8::1]:8989")
+        );
+        assert_eq!(
+            media.radarr_url.as_deref(),
+            Some("http://127.0.0.1:7878/radarr")
+        );
+
+        let github = parse_config(
+            "name = \"Test helper\"\n[modules.github]\ntoken_file = \"/run/secrets/gh\"\nrepos = [\"o/r\"]\n",
+        )
+        .unwrap()
+        .github
+        .unwrap();
+        assert_eq!(github.token_file, PathBuf::from("/run/secrets/gh"));
+        assert_eq!(github.repos, vec!["o/r".to_string()]);
+
+        let claude = parse_config("name = \"Test helper\"\n[modules.claude_usage]\n").unwrap();
+        assert_eq!(claude.claude_usage.unwrap().tap_file, None);
+    }
+
+    #[test]
+    fn bad_new_module_fields_rejected() {
+        let cases = [
+            (
+                "name = \"Test helper\"\n[modules.downloads]\nurl = \"https://x\"\n",
+                "module downloads url must start with http://",
+            ),
+            (
+                "name = \"Test helper\"\n[modules.downloads]\nurl = \"http://127.0.0.1:8080\"\npassword_file = \" \"\n",
+                "module downloads password_file must not be empty or contain control characters",
+            ),
+            (
+                "name = \"Test helper\"\n[modules.downloads]\nurl = \"http://127.0.0.1:bad\"\n",
+                "module downloads url has an invalid port",
+            ),
+            (
+                "name = \"Test helper\"\n[modules.downloads]\nurl = \"http://[::1\"\n",
+                "module downloads url has an invalid IPv6 host",
+            ),
+            (
+                "name = \"Test helper\"\n[modules.downloads]\nurl = \"http://[::1]x\"\n",
+                "module downloads url is invalid",
+            ),
+            (
+                "name = \"Test helper\"\n[modules.media_library]\nsonarr_url = \"ftp://x\"\n",
+                "module media_library url must start with http://",
+            ),
+            (
+                "name = \"Test helper\"\n[modules.media_library]\nsonarr_api_key_file = \"\"\n",
+                "module media_library sonarr_api_key_file must not be empty or contain control characters",
+            ),
+            (
+                "name = \"Test helper\"\n[modules.media_library]\nradarr_api_key_file = \"\\u{1}\"\n",
+                "module media_library radarr_api_key_file must not be empty or contain control characters",
+            ),
+            (
+                "name = \"Test helper\"\n[modules.claude_usage]\ntap_file = \"\"\n",
+                "module claude_usage tap_file must not be empty or contain control characters",
+            ),
+            (
+                "name = \"Test helper\"\n[modules.github]\ntoken_file = \"\\t\"\n",
+                "module github token_file must not be empty or contain control characters",
+            ),
+            (
+                "name = \"Test helper\"\n[modules.github]\ntoken_file = \"/run/secret\"\nunknown = 1\n",
+                "invalid config file",
+            ),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(parse_config(text).unwrap_err(), expected, "case: {text}");
+        }
     }
 
     #[test]
@@ -323,6 +575,11 @@ mod tests {
         assert!(config.advertise.is_none());
         assert!(config.system.is_none());
         assert!(config.docker.is_none());
+        assert!(config.custom.is_none());
+        assert!(config.downloads.is_none());
+        assert!(config.media_library.is_none());
+        assert!(config.claude_usage.is_none());
+        assert!(config.github.is_none());
     }
 
     #[test]

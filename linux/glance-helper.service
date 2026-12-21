@@ -1,0 +1,23 @@
+[Unit]
+Description=Glance helper
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=glance-helper
+ExecStart=/usr/local/bin/glance-helper run --config /etc/glance-helper/config.toml
+Restart=on-failure
+RestartSec=5s
+LoadCredential=qbittorrent-password:/etc/glance-helper/secrets/qbittorrent-password
+LoadCredential=sonarr-api-key:/etc/glance-helper/secrets/sonarr-api-key
+LoadCredential=radarr-api-key:/etc/glance-helper/secrets/radarr-api-key
+LoadCredential=github-token:/etc/glance-helper/secrets/github-token
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target
