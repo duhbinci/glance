@@ -1,0 +1,237 @@
+# TODO
+
+Each epic from [MILESTONES.md](MILESTONES.md) is broken into stories, and each story into subtasks.
+
+- A subtask is ticked as soon as it is done.
+- A story is closed when all of its subtasks are ticked.
+- `(phone)` marks a subtask that only counts as done once it has been checked on the POCO C31.
+
+---
+
+## GL-1: Apple TV page redesign
+
+- **GL-1.1 Approved pages: Home, World, Focus, Claude**
+  - [x] Frosted GlassCard, TvHero and TvStatCard components in `android/ui/tv.slint`
+  - [x] Inter font everywhere except Nepali text
+  - [x] Approved by the user
+- **GL-1.2 Sessions and Ship**
+  - [x] Empty state: one hero message, no duplicate text, no empty cards
+  - [x] Filled state checked with sample GitHub data
+- **GL-1.3 System**
+  - [x] Empty state reads "Not connected", with no dash cards
+  - [x] Filled layout: CPU as the hero, plus GPU, Memory, Disk and Network cards
+  - [ ] Filled state checked with real helper data (phone)
+- **GL-1.4 Calendar and Shortcuts**
+  - [x] Two wide event cards, no cut-off text, no raw meeting links
+  - [x] Shortcuts as 2 rows of 6 with room for the art
+  - [x] Show the place as "Online" or "Google Meet" when it is a link (Rust/Kotlin side)
+- **GL-1.5 Music**
+  - [x] Transport card: white play button, plain previous/next icons, frosted card
+  - [x] Title wraps and never cuts mid-word; the moon or sun stays clear of the text
+  - [x] Album cover slot (`music-cover`)
+  - [ ] Checked with a real track from the PC helper (phone)
+- **GL-1.6 Phone check**
+  - [ ] Swipe through every page in all four phases on the phone (phone)
+
+## GL-2: Page artwork
+
+- **GL-2.1 Pipeline**
+  - [x] `scripts/make_phases.py`: day plus graded dawn, dusk and night
+  - [x] `scripts/lift_horizon.py`: move the subject above the card row
+  - [x] `scripts/make_blur.py`: blurred copies for the frosted cards
+- **GL-2.2 Home:** [x] Qwen pagoda and stupa art installed
+- **GL-2.3 Focus:** [x] Machhapuchhre and sailboat art (agy) installed
+- **GL-2.4 Claude / AI Usages:** [x] Corrected Boudhanath stupa installed · [ ] Checked on the phone (phone)
+- **GL-2.5 Sessions:** [x] Gemini image 1 (hillside pagoda house) installed · [ ] Checked on the phone (phone)
+- **GL-2.6 Ship:** [x] Gemini image 2 (pagoda house on a curved terraced hill) installed, all four phases plus blurs · [ ] Checked on the phone (phone)
+- **GL-2.7 Remaining pages:** [ ] System · [ ] Shortcuts · [ ] Music (it currently borrows the World scene)
+
+## GL-3: Idle fade (removed)
+
+The user asked for it to be removed on 2026-12-19.
+
+- [x] Built: 30 s fade to the art, first tap only wakes
+- [x] Remove the timer, the overlay, the user-activity wiring and the preview hook (taps go straight to controls)
+- [ ] Checked on the phone (phone)
+
+## GL-16: Home page tidy-up
+
+- [x] Remove the "Today", "Bikram Sambat" and "Weather" labels from the Home cards (card content is centred when there is no label)
+- [x] English (Gregorian) dates always in Latin digits, with an "AD" suffix (Home: `DECEMBER 2026 AD`, World: `16 December 2026 AD`)
+- [x] Bikram Sambat dates always in Devanagari digits (`पुष २०८३`)
+- [x] Time digits (clock, World big time, dial readouts) follow the Latin / Nepali setting, and only the time does
+- [ ] Checked on the phone (phone)
+
+## GL-4: Clock and world correctness
+
+- [x] Time zone detection turned on (`jiff` `tz-system`), so the phone shows Kathmandu time instead of UTC
+- [x] A place in Home's time zone shows once, labelled "Home"
+- [x] World page text uses Mukta, so Nepali digits render (they showed "NO GLYPH")
+- [ ] All three checked on the phone (phone)
+
+## GL-5: Calendar accounts screen
+
+- [x] Settings-style layout: Done button, Accounts, Calendars with Show and Home switches, Other accounts
+- [x] Redirect URL and client ID moved behind "Advanced"
+- [ ] Checked on the phone with a real Google account and its calendars (phone)
+
+## GL-6: Windows helper: data
+
+- **GL-6.1 Modules**
+  - [x] `media`: GSMTC session, endpoint volume and mute, actions, cover art
+  - [x] `system`: CPU, RAM, disks, network, GPU through nvidia-smi
+- **GL-6.2 Transport**
+  - [x] Loopback-only listener; adb reverse added every 5 s and removed on exit
+  - [x] No mDNS announcement; the reverse is put back when it disappears
+- **GL-6.3 Phone side**
+  - [x] Music page and buttons wired to the helper
+  - [x] GPU and VRAM tiles
+  - [x] Saved loopback address is never dropped
+- **GL-6.4 Code review fixes:** [x] All findings fixed
+- **GL-6.5 End-to-end:** [ ] Run the helper, pair over USB, check Music and System (phone)
+
+## GL-7: Windows helper: tray app
+
+The plan is in [docs/phonebox-port-plan.md](docs/phonebox-port-plan.md).
+
+- [x] Plan written
+- **GL-7.1 WP-D1 Runtime refactor:** [x] `runtime.rs` (command and event enums, [docs/windows-runtime-api.md](docs/windows-runtime-api.md)) · [x] DPAPI `secrets.rs` · [x] `autostart.rs` · [x] `logbuf.rs` · [x] 32 tests pass
+- **GL-7.2 WP-D2 Tray UI:** [x] Tray icon and menu · [x] Single instance · [x] Devices tab · [x] Pair tab (QR) · [x] Send secret tab · [x] Settings tab · [x] Logs tab · [x] Manifest, DPI and dark title bar
+- **GL-7.3 Cleanup:** [x] Remove the CLI · [x] Update docs/windows-helper.md
+
+## GL-8: Encrypted secret transfer
+
+- [x] Protocol: `provision` / `provision_result` messages, 8 KB limit, old phones ignore it
+- [x] `provision` grant stored per phone (off for existing pairings), granted with `pair --allow provision`
+- [x] Helper core: sent only to phones with the grant, results Stored / Rejected / NotPermitted / NotConnected / NoAnswer, 120 s timeout
+- [x] `SecretText` redacted in logs and wiped from memory when dropped
+- [x] Tray API in `windows/src/provision.rs` (`list_devices`, `send_provision`, `send_calendar_url`)
+- [x] Kinds: OpenCode key, GitHub token, Claude key, calendar ICS URL, CalDAV login, generic
+- [x] Phone: `Provision` handled in `helper_manager.rs`; unknown, invalid, newer-schema and busy (>4) requests declined without UI
+- [x] Confirmation screen (`provision.slint`): PC name, kind, name, CalDAV server and user, value length only; Save and Decline; queue; times out at 110 s
+- [x] Storage routing: OpenCode and GitHub to the API keys stores (refetch at once), ICS and CalDAV to calendar accounts, Claude and Generic to named secrets; 13 tests
+- [x] Android Back on the confirmation screen should Decline (`launch_ui.rs`)
+- [x] ICS URLs move into the encrypted vault, and existing plaintext entries are migrated
+- [x] Check every stored secret (OAuth tokens, CalDAV, API keys, helper credentials) is encrypted at rest
+- [x] CalDAV Save signs in on the UI thread (blocking); moved to a background thread (tabs confirm and the Calendar Accounts screen)
+- [x] Tray: a "Can receive secrets" checkbox in the Pair window (`open_pairing_with(.., provision: true, ..)`)
+- [x] Test that an old `helper.json` without `provision` still loads (`old_helper_json_without_provision_still_loads`)
+- [ ] End-to-end: send a key from the PC and see it stored on the phone (phone)
+
+## GL-9: AI Usages page
+
+- [x] Research: `GET https://opencode.ai/inference/go/v1/usage` with a Bearer key returns the 5-hour, weekly and monthly %, plus reset times
+- [x] Page renamed to "AI Usages" (internal ids unchanged)
+- [x] OpenCode Go: 5-hour as the hero, Weekly and Monthly cards, "Limit reached", calm empty and error states
+- [x] Settings → API keys page: masked field, Save and Remove, shows only the last 4 characters, stored with Android Keystore AES-GCM
+- [x] Fetched at most every 5 minutes, 1 MiB response cap, no unwraps, 15 tests
+- [x] The hero subtitle "updated 3…" is cut off; shorten it
+- [x] Portrait single-account layout: the "%" collides with the reset line (older bug)
+- [x] Real Claude usage via the helper's `claude_usage` module (GL-11.4)
+- [ ] Checked on the phone with a real Go key (phone)
+
+## GL-10: GitHub with a token
+
+- [x] Token field on the Settings → API keys page (masked, last 4 characters shown, Keystore storage)
+- [x] One GraphQL query for review requests, my open PRs and PRs merged in the last 7 days; REST for failed runs in the last 24 h
+- [x] "Token rejected" on a 401, "Token is missing permission: X" on a 403; rate limits back off for 5 minutes to 1 hour
+- [x] Permissions documented. Fine-grained, read-only: Pull requests, Actions, Commit statuses, Metadata. Classic: `repo` (or `public_repo`).
+- [ ] Check whether check-run results come through with a fine-grained token (the docs are unclear)
+- [ ] Checked on the phone with a real token (phone)
+
+## GL-11: Linux server helper
+
+- [x] PhoneBox inventory and port plan ([docs/phonebox-port-plan.md](docs/phonebox-port-plan.md))
+- **GL-11.1 WP-A Scaffolding:** [x] `modules-common` feature · [x] Module declarations · [x] `docs/linux-helper.md`
+- **GL-11.2 WP-B1 downloads** (qBittorrent): [x] Module · [x] Tests
+- **GL-11.3 WP-B2 media_library** (Sonarr/Radarr activity and upcoming): [x] Module · [x] Tests
+- **GL-11.4 WP-B3 claude_usage:** [x] Module (tap file) · [x] Move the tap scripts into glance/scripts
+- **GL-11.5 WP-B4 github** (ship and work topics): [x] Module · [x] Tests
+- **GL-11.6 WP-C Linux binary:** [x] Register the modules · [x] `*_file` secrets · [x] Compose example · [x] systemd unit
+- **GL-11.7 WP-F Phone:** [x] Parse `ai.claude`, `work` and `ship` · [x] Server page sections for downloads, activity and upcoming
+
+## GL-12: Retire PhoneBox
+
+- [x] Port everything useful (GL-9, GL-11)
+- [x] Copy LICENSE-PhoneBox (MIT; `media_windows` is derived from relay-rs) into glance/licenses
+- [x] Check `config/places.json` against `android/src/places.rs`
+- [ ] Move the real `.env` values on the server into secret files
+- [ ] User confirms, then the repo is removed, and the phonebox containers, volumes and service are removed from the server
+
+## GL-13: Preview tooling
+
+- [x] Design artifact "Glance pages preview" (one frame, choice of phase, idle fade preview)
+- [ ] Refresh the artifact with the redesigned pages and the new art
+- [x] Sample data in glance-preview for System, Sessions and Ship
+
+## GL-14: Backlog polish
+
+- [x] Restyle the setup screens
+- [x] Portrait check for every page
+- [x] Per-page settings (show or hide, art, page options)
+- [x] Add world clocks from the World page
+- [x] Remove the unused NotoSans fonts
+
+## GL-15: Commit and release hygiene
+
+- [ ] `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -D warnings` pass
+- [ ] Commit in logical parts (helper, phone, UI, art)
+- [ ] Build and install a release APK from the commit
+
+## GL-17: Background-thread JNI class loading
+
+- [x] Root cause found: `FindClass`/`call_static_method` from Rust threads attached via `AttachCurrentThread` resolves classes through the bootstrap class loader, so `GlancePairing` and `GlanceActivity` fail to load from worker threads (helper-manager startup, calendar sync worker)
+- [x] Cache `Global<JClass<'static>>` refs for both classes in `android_bridge.rs`
+- [x] Warm the caches from a new `JNI_OnLoad`
+- [x] Route `dataDir`, `secretSave`, `secretLoad`, scanner, haptic and browser sign-in through the cached classes
+- [x] Route every remaining class-name JNI site through the caches (platform, storage, calendar_source, permissions, launch, runtime) and warm explicitly on the `android_main` thread (scan F1–F5: in-app updates currently fail from worker threads; `JNI_OnLoad` can run under the boot class loader)
+- [x] Rebuild and install the release APK
+- [x] PayCargo ICS sync works without "secret store bridge failed" (phone)
+- [x] Pairing survives a force-stop and restart: `connectedPhones=1` within ~10 s (phone)
+- [x] A helper restart auto-reconnects (phone)
+
+## GL-18: Settings → Logs page
+
+- [x] `logs` module: record, clear, snapshot; capped, persisted, thread-safe
+- [x] `logs.slint` overlay styled like the permissions page
+- [x] LOGS section with a "View logs" button in Settings
+- [x] Overlay wiring in `app.slint`, guards in `runtime.rs`, Android Back closes it
+- [x] Error sites routed into the store (calendar sync, secret store, pairing, keys, search/location/weather, update)
+- [x] Errors appear on the phone after a forced failure (phone)
+
+## GL-19: Pairing screen and UI polish (Kimi agent)
+
+Starts once GL-17 and GL-18 are verified working on the phone.
+
+- [x] Pairing screen: the PERMISSIONS heading no longer overlaps the view/media/actions row (cumulative offsets)
+- [x] Pairing screen: the soft keyboard no longer covers the address and code fields (scrollable form + wider, fitting fields)
+- [x] New Logs page visually checked in portrait and polished (+ portrait snapshot test)
+- [ ] Checked on the phone (phone)
+
+## GL-20: Thread-affinity follow-ups (from the GL-17 scan)
+
+Deferred findings from the similar-bug scan; fix after GL-17/GL-18 are verified.
+
+- [x] Microsoft sign-in token exchange off the UI thread (`accounts.rs::complete_microsoft_redirect`)
+- [x] `add_provisioned` no longer builds a blocking client on the UI thread
+- [ ] Device-calendar snapshot fetched off the UI thread (1 s ticker path)
+- [ ] Calendar cache JSON (≤ 4 MB) load/save off the UI thread
+- [ ] Keystore saves and mask refreshes off the UI thread (keys, provision, remote)
+- [ ] Music cover JPEG decode off the UI thread; drop the thread-local shown-cover cache
+- [x] `shared/helper` GitHub TLS config: stop caching a permanent failure in the OnceLock
+
+## GL-22: Auto-refresh preference and per-page refresh
+
+- [x] REFRESH section in Settings with a 1–60 min cycle control; the interval persists (`render_settings` now serializes it)
+- [x] Weather and device-calendar healthy cadences honor the interval (failure backoffs unchanged)
+- [x] Round `↻` refresh buttons on the eight network-backed pages wired to existing triggers
+- [ ] Remote/GitHub cadence follows the setting (the constant lives in `remote.rs`; fixed at 5 min for now)
+- [ ] Music/System buttons are currently a no-op (the helper pushes data; no poll entry point exists)
+- [ ] Checked on the phone (phone)
+
+## GL-21: Helper stored-secrets tab (Windows Hello)
+
+- [x] DPAPI `secrets.rs` store (was already in)
+- [x] "Stored secrets" tab: names + masked last-4, Reveal gated by `UserConsentVerifier`; refuses when Hello is not set up
+- [x] Worker-thread WinRT call with `WM_HELLO` hand-off; 82 helper tests pass, clippy clean
+- [ ] Interactive check: the Hello prompt needs the user's biometrics (user)
