@@ -154,6 +154,8 @@ The plan is in [docs/phonebox-port-plan.md](docs/phonebox-port-plan.md).
 - [ ] Checked on the phone with a real Go key (phone)
 - [x] Multiple providers (Claude, Codex, OpenCode Go): the ones in use shown large in a fixed order, the rest as tiles; tap pins, the pill or 5 minutes returns to automatic
 - [x] Phone parses `ai.codex`; Claude-only layout removed; previews `usages-one`, `-two`, `-three`, `-pinned`, `-month`
+- [x] Helper module `ai.activity`: tokens, replies, sessions and models of the last 7 days from the local transcripts
+- [x] Activity card with today's totals, a week chart and model shares; pace line under the 5-hour limit
 - [ ] Checked with real Claude and Codex data (phone)
 
 ## GL-10: GitHub with a token

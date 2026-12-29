@@ -159,6 +159,7 @@ fn standalone_snapshot(status: &str) -> ManagerSnapshot {
         permissions: Permissions::default(),
         media: None,
         usage: Vec::new(),
+        ai_activity: None,
         work: None,
         ship: None,
     }
@@ -522,6 +523,7 @@ mod tests {
             },
             media: None,
             usage: Vec::new(),
+            ai_activity: None,
             work: None,
             ship: None,
         }

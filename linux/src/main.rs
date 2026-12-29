@@ -12,8 +12,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use glance_helper_core::modules::{
-    ClaudeUsageModule, CodexUsageModule, CustomModule, DockerModule, DownloadsModule, GithubModule,
-    MediaLibraryModule, SystemModule,
+    AiActivityConfig, AiActivityModule, ClaudeUsageModule, CodexUsageModule, CustomModule,
+    DockerModule, DownloadsModule, GithubModule, MediaLibraryModule, SystemModule,
 };
 use glance_helper_core::{Helper, HelperConfig};
 use glance_protocol::{Ident, PairingOffer, Permissions};
@@ -367,6 +367,17 @@ fn build_modules(config: &Config) -> Result<Vec<Box<dyn glance_helper_core::Modu
     }
     if let Some(codex_usage) = config.codex_usage.clone() {
         let module = CodexUsageModule::with_config(codex_usage).map_err(str::to_string)?;
+        modules.push(Box::new(module));
+    }
+    if config.claude_usage.is_some() || config.codex_usage.is_some() {
+        let activity = AiActivityConfig {
+            claude_dir: None,
+            codex_dir: config
+                .codex_usage
+                .as_ref()
+                .and_then(|codex| codex.sessions_dir.clone()),
+        };
+        let module = AiActivityModule::new(activity).map_err(str::to_string)?;
         modules.push(Box::new(module));
     }
     if let Some(github) = config.github.clone() {
@@ -916,6 +927,7 @@ repos = ["owner/name"]
                 "media_library",
                 "claude_usage",
                 "codex_usage",
+                "ai_activity",
                 "github",
             ]
         );

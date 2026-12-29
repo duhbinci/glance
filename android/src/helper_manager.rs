@@ -29,7 +29,7 @@ use crate::server_model::{
     AlertInput, ConnectionState, MediaState, ServerData, ServerView, ServerViewInput, alerts,
     home_alert_line, placeholder_server_view, server_view,
 };
-use crate::usage_focus::UsageProvider;
+use crate::usage_focus::{AiActivity, UsageProvider};
 use crate::work::{ShipData, WorkData};
 
 const BACKOFF_START: Duration = Duration::from_secs(1);
@@ -384,6 +384,8 @@ pub struct ManagerSnapshot {
     pub media: Option<MediaState>,
     /// Fresh AI usage from the selected helper.
     pub usage: Vec<UsageProvider>,
+    /// Last AI activity from the selected helper.
+    pub ai_activity: Option<AiActivity>,
     /// Fresh AI sessions and GitHub review work from the selected helper.
     pub work: Option<WorkData>,
     /// Fresh merged PRs and failed Actions runs from the selected helper.
@@ -535,6 +537,7 @@ impl ManagerHandle {
         let usage = selected_slot
             .map(|slot| slot.data.usage(now, slot.status.is_connected()))
             .unwrap_or_default();
+        let ai_activity = selected_slot.and_then(|slot| slot.data.ai_activity().cloned());
         let work = selected_slot
             .and_then(|slot| slot.data.work(now, slot.status.is_connected()))
             .cloned();
@@ -556,6 +559,7 @@ impl ManagerHandle {
             permissions,
             media,
             usage,
+            ai_activity,
             work,
             ship,
         }

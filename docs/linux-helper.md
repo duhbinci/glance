@@ -32,6 +32,7 @@ ids and topics, and the config parser accepts every section shown below.
 | `media_library` | `modules-linux` | `activity`, `upcoming` | Sonarr/Radarr v3 |
 | `claude_usage` | `modules-common` | `ai.claude` | Claude status-line tap file |
 | `codex_usage` | `modules-common` | `ai.codex` | Codex CLI session transcripts |
+| `ai_activity` | `modules-common` | `ai.activity` | Claude Code and Codex session transcripts |
 | `github` | `modules-common` | `ship`, `work` | GitHub API |
 | `custom` | `modules-linux` | `custom` (or the configured topic) | any JSON file |
 
@@ -53,6 +54,8 @@ Fields are camelCase, times are Unix milliseconds, and an unknown value is null.
 {"label":"server","at":0,"fiveHour":{"pct":23.5,"resetsAt":0},"weekly":{"pct":40,"resetsAt":0}}
 // ai.codex
 {"label":"Codex","at":0,"meters":[{"minutes":300,"pct":23.5,"resetsAt":0}]}
+// ai.activity
+{"day":"2026-12-29","tools":[{"id":"claude|codex","days":[[0,0,0,0]]}],"models":[{"id":"claude-opus-5-6","written":0}]}
 // ship
 {"shipped":[{"title":"","repo":"o/r","number":1,"at":0,"deploy":"none|running|ok|failed"}],"failed":[{"name":"","repo":"","branch":"","at":0}],"error":null}
 // work
@@ -97,6 +100,17 @@ minutes so that it does not expire. Only these fields leave the module; `auth.js
 
 `sessions_dir` defaults to `$CODEX_HOME/sessions`, else `~/.codex/sessions`; set it when the
 helper runs in Docker or systemd, and mount it read-only. `label` defaults to `Codex`.
+
+### `ai.activity`
+
+Id `ai_activity`, topic `ai.activity`, no actions; on when `claude_usage` or `codex_usage` is. Every
+30 s while wanted, TTL 600 s. Counts from the transcripts in `~/.claude/projects` (or
+`$CLAUDE_CONFIG_DIR/projects`) and the Codex `sessions_dir`. `days` has 7 entries in the computer's
+time zone, oldest first, the last being `day`: `[written, read, replies, sessions]`, where `written`
+is output tokens and `read` is input tokens including cached ones. `models` lists up to 4 models by
+tokens written in those days. Each transcript is read once and then only from where it ended; a
+reply repeated in several files counts once. Only counts and model ids leave the module: no text,
+file names or project names. Without use in the last 7 days nothing is published.
 
 ### `ship` and `work` (WP-B4)
 

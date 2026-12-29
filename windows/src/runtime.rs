@@ -27,8 +27,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use glance_helper_core::modules::{
-    ClaudeUsageConfig, ClaudeUsageModule, CodexUsageConfig, CodexUsageModule, MediaModule,
-    WindowsSystemModule,
+    AiActivityConfig, AiActivityModule, ClaudeUsageConfig, ClaudeUsageModule, CodexUsageConfig,
+    CodexUsageModule, MediaModule, WindowsSystemModule,
 };
 use glance_helper_core::{
     Helper, HelperConfig, HelperHandle, Module, PairingHandle, PairingOutcome, ProvisionStatus,
@@ -1024,6 +1024,14 @@ fn build_modules(config: &Config) -> Vec<Box<dyn Module>> {
     match CodexUsageModule::with_config(codex) {
         Ok(module) => list.push(Box::new(module)),
         Err(error) => tracing::warn!(module = "codex_usage", "module disabled: {error}"),
+    }
+    let activity = AiActivityConfig {
+        claude_dir: None,
+        codex_dir: config.codex_sessions_dir.clone(),
+    };
+    match AiActivityModule::new(activity) {
+        Ok(module) => list.push(Box::new(module)),
+        Err(error) => tracing::warn!(module = "ai_activity", "module disabled: {error}"),
     }
     list
 }

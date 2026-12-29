@@ -6,6 +6,8 @@ export struct UsageMeterView {
     pct: string,
     bar: float,
     reset: string,
+    // Where the window is heading, or empty.
+    pace: string,
     // At 80% or more: draw in the warning colour.
     warn: bool,
 }
@@ -18,6 +20,34 @@ export struct UsageColumnView {
     age: string,
     hero: UsageMeterView,
     rest: [UsageMeterView],
+}
+
+// One day of the activity chart. The parts are shares of the busiest day.
+export struct ActivityBarView {
+    label: string,
+    value: string,
+    claude: float,
+    codex: float,
+    today: bool,
+}
+
+export struct ActivityModelView {
+    name: string,
+    pct: string,
+    bar: float,
+}
+
+// Today's totals, the last seven days and the models used in them.
+export struct ActivityView {
+    known: bool,
+    written: string,
+    read: string,
+    replies: string,
+    sessions: string,
+    // Claude Code and Codex were both used.
+    both: bool,
+    bars: [ActivityBarView],
+    models: [ActivityModelView],
 }
 
 // A provider that is not featured.

@@ -3,6 +3,8 @@
 //! figures and the media session (now playing, transport and volume).
 
 #[cfg(feature = "modules-common")]
+pub mod ai_activity;
+#[cfg(feature = "modules-common")]
 pub mod claude_usage;
 #[cfg(feature = "modules-common")]
 pub mod codex_usage;
@@ -33,6 +35,8 @@ pub mod media_windows;
 #[cfg(all(windows, feature = "modules-windows"))]
 pub mod system_windows;
 
+#[cfg(feature = "modules-common")]
+pub use ai_activity::{AiActivityConfig, AiActivityModule};
 #[cfg(feature = "modules-common")]
 pub use claude_usage::{ClaudeUsageConfig, ClaudeUsageModule};
 #[cfg(feature = "modules-common")]

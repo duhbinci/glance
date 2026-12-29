@@ -66,6 +66,33 @@ impl ProviderId {
     }
 }
 
+/// Days in [`AiActivity`].
+pub const ACTIVITY_DAYS: usize = 7;
+
+/// What one tool did on one day.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DayActivity {
+    /// Tokens the models wrote.
+    pub written: u64,
+    /// Tokens the models read, cached ones included.
+    pub read: u64,
+    /// Answers.
+    pub replies: u64,
+    /// Sessions with an answer that day.
+    pub sessions: u64,
+}
+
+/// Recent use of the coding tools, from the helper topic `ai.activity`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AiActivity {
+    /// The last day of every tool's list.
+    pub day: jiff::civil::Date,
+    /// Days per tool, oldest first.
+    pub tools: Vec<(ProviderId, [DayActivity; ACTIVITY_DAYS])>,
+    /// Model ids with the tokens they wrote in all these days, busiest first.
+    pub models: Vec<(String, u64)>,
+}
+
 /// One usage window of a provider.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UsageMeter {
@@ -106,6 +133,8 @@ struct Entry {
 #[derive(Clone, Debug, Default)]
 pub struct UsageFocus {
     entries: BTreeMap<ProviderId, Entry>,
+    /// The last known activity; it stays when the helper stops sending it.
+    pub activity: Option<AiActivity>,
     pinned: Option<(ProviderId, Timestamp)>,
 }
 

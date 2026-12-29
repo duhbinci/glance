@@ -2,7 +2,7 @@
 
 import { Tokens } from "tokens.slint";
 import { GlassCard, HeroScrim } from "components.slint";
-import { UsageMeterView, UsageColumnView, UsageTileView } from "work-types.slint";
+import { ActivityView, UsageMeterView, UsageColumnView, UsageTileView } from "work-types.slint";
 import { WorkPalette } from "work-components.slint";
 
 component Label inherits Text {
@@ -69,7 +69,9 @@ component ProviderCard inherits UsageCard {
     private property <length> hero-y: root.solo ? root.solo-top + 42px * root.s : root.pad + 26px * root.s;
     private property <length> bar-y: root.hero-y + root.hero-h + 2px * root.s;
     private property <length> reset-y: root.bar-y + 14px * root.s;
-    private property <length> rows-y: root.reset-y + 26px * root.s;
+    // Left out where two more windows need the room.
+    private property <bool> paced: root.column.hero.pace != "" && (root.solo || root.tall || root.column.rest.length < 2);
+    private property <length> rows-y: root.reset-y + (root.paced ? 46px : 26px) * root.s;
     private property <length> row-h: (root.tall ? 46px : 28px) * root.s;
 
     AccentDot {
@@ -139,6 +141,14 @@ component ProviderCard inherits UsageCard {
         color: #ffffffd9;
         text: root.column.hero.reset;
     }
+    if root.paced : Label {
+        x: root.pad;
+        y: root.reset-y + (root.solo ? 22px : 18px) * root.s;
+        width: root.inner;
+        size: (root.solo ? 15px : 13px) * root.s;
+        color: #ffffffb3;
+        text: root.column.hero.pace;
+    }
     for meter[i] in root.column.rest : Rectangle {
         visible: !root.solo;
         x: root.pad;
@@ -179,6 +189,188 @@ component ProviderCard inherits UsageCard {
             size: 11.5px * root.s;
             color: #ffffffa6;
             text: meter.reset;
+        }
+    }
+}
+
+component Stat inherits Rectangle {
+    in property <float> s: 1;
+    in property <string> value;
+    in property <string> label;
+    in property <bool> small;
+    Label {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        size: (root.small ? 23px : 27px) * root.s;
+        font-weight: 600;
+        letter-spacing: -0.5px * root.s;
+        text: root.value;
+    }
+    Label {
+        x: 0;
+        y: (root.small ? 29px : 34px) * root.s;
+        width: parent.width;
+        size: 12.5px * root.s;
+        color: #ffffffb3;
+        text: root.label;
+    }
+}
+
+/// What Claude Code and Codex did: today's totals, a bar per day, and the models' shares.
+component ActivityCard inherits UsageCard {
+    in property <ActivityView> activity;
+
+    // The models sit beside the chart, or below it in a narrow card.
+    private property <bool> beside: root.width >= 400px * root.s;
+    private property <int> models: root.activity.models.length;
+    private property <length> pad: 16px * root.s;
+    private property <length> inner: root.width - 2 * root.pad;
+    private property <length> models-w: root.beside ? min(170px * root.s, root.inner * 0.34) : root.inner;
+    private property <length> row-h: 27px * root.s;
+    private property <length> chart-w: root.beside && root.models > 0 ? root.inner - root.models-w - 24px * root.s : root.inner;
+    // A narrow card has room for a heading instead of long labels.
+    private property <length> stats-y: root.pad + (root.beside ? 0px : 24px * root.s);
+    private property <length> chart-y: root.stats-y + (root.beside ? 64px : 56px) * root.s;
+    private property <length> chart-bottom: root.beside || root.models == 0 ? root.height - root.pad
+        : root.height - root.pad - root.models * root.row-h - 14px * root.s;
+    private property <length> label-h: 17px * root.s;
+    private property <length> bars-top: root.chart-y + 15px * root.s;
+    private property <length> bars-h: root.chart-bottom - root.label-h - root.bars-top;
+    private property <length> step: root.chart-w / 7;
+    private property <length> bar-w: min(root.step * 0.62, 34px * root.s);
+    private property <color> claude: #f09a72;
+    private property <color> codex: #68d8c0;
+
+    if !root.beside : Label {
+        x: root.pad;
+        y: root.pad;
+        width: root.inner;
+        size: 15px * root.s;
+        font-weight: 600;
+        text: "Tokens today";
+    }
+    Stat {
+        x: root.pad;
+        y: root.stats-y;
+        small: !root.beside;
+        width: root.inner / 4;
+        s: root.s;
+        value: root.activity.written;
+        label: root.beside ? "tokens written" : "written";
+    }
+    Stat {
+        x: root.pad + root.inner / 4;
+        y: root.stats-y;
+        small: !root.beside;
+        width: root.inner / 4;
+        s: root.s;
+        value: root.activity.read;
+        label: root.beside ? "tokens read" : "read";
+    }
+    Stat {
+        x: root.pad + root.inner / 2;
+        y: root.stats-y;
+        small: !root.beside;
+        width: root.inner / 4;
+        s: root.s;
+        value: root.activity.replies;
+        label: "replies";
+    }
+    Stat {
+        x: root.pad + root.inner * 0.75;
+        y: root.stats-y;
+        small: !root.beside;
+        width: root.inner / 4;
+        s: root.s;
+        value: root.activity.sessions;
+        label: root.beside ? "sessions today" : "sessions";
+    }
+
+    for bar[i] in root.activity.bars : day := Rectangle {
+        x: root.pad + i * root.step;
+        y: root.chart-y;
+        width: root.step;
+        height: root.chart-bottom - root.chart-y;
+
+        private property <length> claude-h: root.bars-h * bar.claude;
+        private property <length> codex-h: root.bars-h * bar.codex;
+        private property <length> total-h: max(3px * root.s, self.claude-h + self.codex-h);
+        private property <length> left: (self.width - root.bar-w) / 2;
+
+        Label {
+            x: 0;
+            y: root.bars-h - parent.total-h - 1px * root.s;
+            width: parent.width;
+            size: 11px * root.s;
+            font-weight: bar.today ? 600 : 400;
+            color: bar.today ? #ffffff : #ffffffa6;
+            horizontal-alignment: center;
+            text: bar.value;
+        }
+        Rectangle {
+            x: parent.left;
+            y: 15px * root.s + root.bars-h - parent.total-h;
+            width: root.bar-w;
+            height: parent.total-h;
+            border-radius: min(5px * root.s, self.height / 2);
+            clip: true;
+            opacity: bar.today ? 1.0 : 0.72;
+            background: #ffffff38;
+            Rectangle {
+                y: 0;
+                height: day.codex-h;
+                background: root.codex;
+            }
+            Rectangle {
+                y: day.codex-h;
+                height: day.claude-h;
+                background: root.claude;
+            }
+        }
+        Label {
+            x: 0;
+            y: parent.height - self.height;
+            width: parent.width;
+            size: 11.5px * root.s;
+            font-weight: bar.today ? 600 : 400;
+            color: bar.today ? #ffffff : #ffffffa6;
+            horizontal-alignment: center;
+            text: bar.label;
+        }
+    }
+
+    for model[i] in root.activity.models : Rectangle {
+        x: root.beside ? root.width - root.pad - root.models-w : root.pad;
+        y: root.beside
+            ? root.chart-y + (root.chart-bottom - root.chart-y - root.models * root.row-h * 1.25) / 2 + i * root.row-h * 1.25
+            : root.chart-bottom + 14px * root.s + i * root.row-h;
+        width: root.models-w;
+        height: root.row-h;
+
+        Label {
+            x: 0;
+            y: 0;
+            width: parent.width * 0.72;
+            size: 13px * root.s;
+            color: #ffffffe6;
+            text: model.name;
+        }
+        Label {
+            x: parent.width * 0.72;
+            y: 0;
+            width: parent.width * 0.28;
+            size: 13px * root.s;
+            font-weight: 600;
+            horizontal-alignment: right;
+            text: model.pct;
+        }
+        UsageBar {
+            x: 0;
+            y: 19px * root.s;
+            width: parent.width;
+            height: 3px * root.s;
+            value: model.bar;
         }
     }
 }
@@ -319,6 +511,7 @@ export component UsagesPage inherits Rectangle {
     private property <string> running: root.working == "–" || root.working == "0" || root.working == "" ? ""
         : "  ·  " + root.working + (root.working == "1" ? " session running" : " sessions running");
     in property <string> empty-text: "";
+    in property <ActivityView> activity;
     in property <string> phase: "day";
     callback refresh-requested();
     callback pin(string);
@@ -334,7 +527,9 @@ export component UsagesPage inherits Rectangle {
         : min(root.height / 360px, root.width / 800px);
     private property <int> count: root.featured.length;
     private property <int> others: root.tiles.length;
-    private property <bool> solo: root.count == 1;
+    // The activity card, beside or below the one featured provider if there is one.
+    private property <bool> rich: root.activity.known && root.count <= 1;
+    private property <bool> solo: root.count == 1 && !root.rich;
     private property <float> ui-s: Tokens.ui-scale(root.width, root.height);
     private property <length> refresh-size: Tokens.touch-size(root.ui-s);
     private property <color> ink: Tokens.ink-for(root.phase);
@@ -354,6 +549,7 @@ export component UsagesPage inherits Rectangle {
         ? (root.others > 1 ? (root.meter-h-wide - 8px * root.s) / 2 : root.meter-h-wide)
         : (root.portrait ? 60px : 52px) * root.s;
     private property <length> tile-w: root.portrait ? root.wide
+        : root.rich ? (root.wide - root.gap * max(0, root.others - 1)) / max(1, root.others)
         : (root.row-tiles ? root.meter-w : 250px * root.s);
     private property <length> tiles-y: root.portrait
         ? root.bottom - root.others * root.tile-h - (root.others - 1) * root.gap
@@ -374,10 +570,18 @@ export component UsagesPage inherits Rectangle {
 
     // Equal columns in landscape; the same cards stacked in portrait.
     private property <length> column-w: root.portrait ? root.wide
+        : root.rich ? 262px * root.s
         : (root.wide - root.gap * max(0, root.count - 1)) / max(1, root.count);
-    private property <length> column-h: root.portrait
+    private property <length> column-h: root.portrait && root.rich
+        ? min(236px * root.s, (root.floor-y - root.content-y) * 0.44)
+        : root.portrait
         ? min(306px * root.s, (root.floor-y - root.content-y - root.gap * max(0, root.count - 1)) / max(1, root.count))
         : root.floor-y - root.content-y;
+
+    private property <length> activity-x: root.rich && root.count == 1 && !root.portrait
+        ? root.left + root.column-w + root.gap : root.left;
+    private property <length> activity-y: root.rich && root.count == 1 && root.portrait
+        ? root.content-y + root.column-h + root.gap : root.content-y;
 
     // Portrait with one provider: a hero card, then one card per longer window.
     private property <int> meters: root.solo ? root.featured[0].rest.length : 0;
@@ -436,7 +640,7 @@ export component UsagesPage inherits Rectangle {
         text: "AI Usages" + root.running;
     }
 
-    if root.count == 0 : Label {
+    if root.count == 0 && !root.rich : Label {
         x: root.left;
         y: root.content-y;
         width: root.portrait ? root.wide : root.wide * 0.6;
@@ -456,7 +660,20 @@ export component UsagesPage inherits Rectangle {
         height: root.height;
         opacity: root.settle;
 
-        // Two or three in use.
+        if root.rich : ActivityCard {
+            x: root.activity-x;
+            y: root.activity-y;
+            width: root.right - root.activity-x;
+            height: min(350px * root.s, root.floor-y - root.activity-y);
+            s: root.s;
+            phase: root.phase;
+            backdrop: root.blur-art;
+            page-w: root.width;
+            page-h: root.height;
+            activity: root.activity;
+        }
+
+        // Two or three in use, or one beside the activity.
         for column[i] in root.featured : ProviderCard {
             visible: !root.solo;
             x: root.portrait ? root.left : root.left + i * (root.column-w + root.gap);

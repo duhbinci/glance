@@ -18,6 +18,7 @@ modules-windows = ["modules-common", "dep:windows", "dep:image", "dep:base64"]
 glance-protocol.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
+jiff.workspace = true
 rcgen.workspace = true
 rustls.workspace = true
 serde.workspace = true

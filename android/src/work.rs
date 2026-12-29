@@ -14,8 +14,13 @@ use slint::{Color, ComponentHandle, ModelRc, SharedString, VecModel};
 use crate::GlanceApp;
 use crate::remote::{GoUsage, RemoteSnapshot, SourceState};
 use crate::sample::HOME_ZONE;
-use crate::ui::{InsightRowData, UsageColumnView, UsageMeterView, UsageTileView};
-use crate::usage_focus::{ProviderId, UsageFocus, UsageMeter, UsageProvider};
+use crate::ui::{
+    ActivityBarView, ActivityModelView, ActivityView, InsightRowData, UsageColumnView,
+    UsageMeterView, UsageTileView,
+};
+use crate::usage_focus::{
+    ACTIVITY_DAYS, AiActivity, DayActivity, ProviderId, UsageFocus, UsageMeter, UsageProvider,
+};
 
 /// One active AI coding session.
 #[derive(Clone, Debug, PartialEq)]
@@ -647,6 +652,183 @@ fn shown_pct(meter: &UsageMeter, now: Timestamp) -> f64 {
     }
 }
 
+/// Length of a window by its name.
+fn window_seconds(label: &str) -> Option<i64> {
+    let hours = match label {
+        "5-hour" => 5,
+        "Daily" => 24,
+        "Weekly" => 7 * 24,
+        "Monthly" => 30 * 24,
+        _ => return None,
+    };
+    Some(hours * 3600)
+}
+
+/// Where the window ends up if use goes on at its average rate so far. `None` early in a window,
+/// when the average says little.
+fn pace_text(meter: &UsageMeter, now: Timestamp) -> Option<String> {
+    let reset = meter.resets_at?;
+    let window = window_seconds(&meter.label)?;
+    let left = reset.as_second().saturating_sub(now.as_second());
+    let elapsed = window - left;
+    if meter.limited || left <= 0 || elapsed < window / 10 || !(1.0..100.0).contains(&meter.pct) {
+        return None;
+    }
+    let rate = meter.pct / elapsed as f64;
+    let at_reset = meter.pct + rate * left as f64;
+    if at_reset < 100.0 {
+        return Some(format!("On pace for {}% by then", at_reset.round() as i64));
+    }
+    let full = now.as_second() + ((100.0 - meter.pct) / rate) as i64;
+    let full = Timestamp::from_second(full).ok()?;
+    Some(format!("At this pace, full {}", short_reset(full, now)))
+}
+
+/// `950`, `1.2K`, `130K`, `15.4M`.
+fn compact_count(count: u64) -> String {
+    let (unit, suffix) = match count {
+        0..1_000 => return count.to_string(),
+        1_000..999_500 => (1e3, "K"),
+        999_500..999_500_000 => (1e6, "M"),
+        _ => (1e9, "B"),
+    };
+    let value = count as f64 / unit;
+    if value < 99.95 {
+        let text = format!("{value:.1}");
+        format!("{}{suffix}", text.trim_end_matches(".0"))
+    } else {
+        format!("{value:.0}{suffix}")
+    }
+}
+
+/// `claude-opus-5-6` as `Opus 5.6`, `gpt-5.6-sol` as `GPT-5.6 Sol`; others stay as they are.
+fn model_name(id: &str) -> String {
+    let title = |word: &str| -> String {
+        let mut chars = word.chars();
+        chars.next().map_or_else(String::new, |first| {
+            first.to_ascii_uppercase().to_string() + chars.as_str()
+        })
+    };
+    if let Some(rest) = id.strip_prefix("gpt-") {
+        let mut words = rest.split('-');
+        let version = words.next().unwrap_or_default();
+        return words.fold(format!("GPT-{version}"), |name, word| {
+            format!("{name} {}", title(word))
+        });
+    }
+    let Some(rest) = id.strip_prefix("claude-") else {
+        return id.to_owned();
+    };
+    let number = |word: &&str| word.len() <= 2 && word.bytes().all(|b| b.is_ascii_digit());
+    let words: Vec<&str> = rest.split('-').collect();
+    let version: Vec<&str> = words.iter().copied().filter(number).collect();
+    let name: Vec<String> = words
+        .iter()
+        .filter(|word| word.bytes().all(|b| b.is_ascii_alphabetic()))
+        .map(|word| title(word))
+        .collect();
+    format!("{} {}", name.join(" "), version.join("."))
+        .trim()
+        .to_owned()
+}
+
+/// Builds the activity card: today's totals, a bar per day and the models' shares. Hidden without
+/// any use in the days shown, `today` being the phone's date.
+pub fn build_activity_view(
+    activity: Option<&AiActivity>,
+    today: jiff::civil::Date,
+) -> ActivityView {
+    let Some(activity) = activity else {
+        return ActivityView::default();
+    };
+    // Days that passed since the helper sent this. A PC ahead of the phone counts as today.
+    let passed = usize::try_from((today - activity.day).get_days()).unwrap_or(0);
+    let last = activity.day.max(today);
+    let day = |days: &[DayActivity; ACTIVITY_DAYS], index: usize| {
+        days.get(index + passed).copied().unwrap_or_default()
+    };
+    let total = |index: usize, value: fn(&DayActivity) -> u64| -> u64 {
+        activity
+            .tools
+            .iter()
+            .map(|(_, days)| value(&day(days, index)))
+            .fold(0, u64::saturating_add)
+    };
+    let written: Vec<u64> = (0..ACTIVITY_DAYS)
+        .map(|index| total(index, |day| day.written))
+        .collect();
+    let most = written.iter().copied().max().unwrap_or(0);
+    if most == 0 {
+        return ActivityView::default();
+    }
+    let now = ACTIVITY_DAYS - 1;
+    let part = |id: ProviderId, index: usize| -> f32 {
+        activity
+            .tools
+            .iter()
+            .filter(|(tool, _)| *tool == id)
+            .map(|(_, days)| (day(days, index).written as f64 / most as f64) as f32)
+            .sum()
+    };
+    let bars: Vec<ActivityBarView> = written
+        .iter()
+        .enumerate()
+        .map(|(index, count)| {
+            let back = i64::try_from(now - index).unwrap_or(0);
+            let date = last.saturating_sub(jiff::Span::new().days(back));
+            ActivityBarView {
+                label: SharedString::from(if index == now {
+                    "Today".to_owned()
+                } else {
+                    date.strftime("%a").to_string()
+                }),
+                value: SharedString::from(if *count == 0 {
+                    String::new()
+                } else {
+                    compact_count(*count)
+                }),
+                claude: part(ProviderId::Claude, index),
+                codex: part(ProviderId::Codex, index),
+                today: index == now,
+            }
+        })
+        .collect();
+    let all_models: u64 = activity
+        .models
+        .iter()
+        .map(|(_, written)| *written)
+        .fold(0, u64::saturating_add);
+    let models: Vec<ActivityModelView> = activity
+        .models
+        .iter()
+        .take(3)
+        .map(|(id, written)| {
+            let share = *written as f64 / all_models.max(1) as f64;
+            ActivityModelView {
+                name: SharedString::from(model_name(id)),
+                pct: SharedString::from(format!("{}%", (share * 100.0).round() as i64)),
+                bar: share as f32,
+            }
+        })
+        .collect();
+    let text = |count: u64| SharedString::from(compact_count(count));
+    ActivityView {
+        known: true,
+        written: text(written[now]),
+        read: text(total(now, |day| day.read)),
+        replies: text(total(now, |day| day.replies)),
+        sessions: text(total(now, |day| day.sessions)),
+        both: activity
+            .tools
+            .iter()
+            .filter(|(_, days)| (0..ACTIVITY_DAYS).any(|index| day(days, index).written > 0))
+            .count()
+            > 1,
+        bars: ModelRc::new(VecModel::from(bars)),
+        models: ModelRc::new(VecModel::from(models)),
+    }
+}
+
 fn meter_view(meter: &UsageMeter, now: Timestamp, include_span: bool) -> UsageMeterView {
     let pct = shown_pct(meter, now);
     let reset = match meter.resets_at {
@@ -664,6 +846,7 @@ fn meter_view(meter: &UsageMeter, now: Timestamp, include_span: bool) -> UsageMe
         None => String::new(),
     };
     UsageMeterView {
+        pace: SharedString::from(pace_text(meter, now).unwrap_or_default()),
         label: SharedString::from(meter.label.as_str()),
         pct: SharedString::from((pct.round() as i64).to_string()),
         bar: (pct / 100.0) as f32,
@@ -780,6 +963,8 @@ pub fn render_usages(
     ui.set_usage_pinned(view.pinned);
     ui.set_usage_empty(view.empty);
     ui.set_usage_key(view.key);
+    let today = jiff::tz::TimeZone::system().to_datetime(now).date();
+    ui.set_usage_activity(build_activity_view(focus.activity.as_ref(), today));
 }
 
 /// Wires tile taps (pin) and the pill (back to automatic).
@@ -932,6 +1117,36 @@ fn sample_helper_usage(now: Timestamp) -> Vec<UsageProvider> {
     ]
 }
 
+/// Sample week of Claude Code and Codex use.
+fn sample_activity(now: Timestamp) -> AiActivity {
+    let days = |written: [u64; ACTIVITY_DAYS]| {
+        written.map(|written| DayActivity {
+            written,
+            read: written * 110,
+            replies: written / 1_450,
+            sessions: written.div_ceil(90_000),
+        })
+    };
+    AiActivity {
+        day: jiff::tz::TimeZone::system().to_datetime(now).date(),
+        tools: vec![
+            (
+                ProviderId::Claude,
+                days([212_000, 388_000, 96_000, 0, 304_000, 646_000, 229_000]),
+            ),
+            (
+                ProviderId::Codex,
+                days([64_000, 0, 121_000, 0, 88_000, 42_000, 57_000]),
+            ),
+        ],
+        models: vec![
+            ("claude-opus-5-6".to_owned(), 1_130_000),
+            ("claude-sonnet-5-6".to_owned(), 745_000),
+            ("gpt-5.6-sol".to_owned(), 372_000),
+        ],
+    }
+}
+
 /// Codex with a single monthly window, used up.
 fn sample_month(now: Timestamp) -> UsageProvider {
     UsageProvider {
@@ -1000,6 +1215,12 @@ pub fn apply_preview_usages(ui: &GlanceApp, state: &str, now: Timestamp) {
             focus
         }
     };
+    if state == "usages-activity" {
+        focus = UsageFocus::default();
+    }
+    if state != "usages-one" {
+        focus.activity = Some(sample_activity(now));
+    }
     render_usages(ui, &mut focus, &go, now);
 }
 
@@ -1027,6 +1248,8 @@ pub fn apply_preview_ship(ui: &GlanceApp, now: Timestamp) {
 pub struct HelperWork {
     /// Fresh AI usage from the selected helper.
     pub usage: Vec<UsageProvider>,
+    /// Last AI activity from the selected helper.
+    pub activity: Option<AiActivity>,
     /// Fresh AI sessions and GitHub work from the selected helper.
     pub work: Option<WorkData>,
     /// Fresh merged PRs and failed runs from the selected helper.
@@ -1072,6 +1295,9 @@ pub fn apply_to_ui(
 ) {
     let snapshot = crate::remote::snapshot();
     observe_usages(focus, &helper.usage, &snapshot.opencode, now);
+    if helper.activity.is_some() {
+        focus.activity.clone_from(&helper.activity);
+    }
     render_usages(ui, focus, &snapshot.opencode, now);
 
     let sessions = sessions_with_helper(&snapshot, helper.work.as_ref(), now);
@@ -1322,6 +1548,83 @@ mod tests {
         assert_eq!(ids(&two), ["codex", "opencode"]);
         assert!(two.tiles.is_empty());
         assert_eq!(two.key.as_str(), "codex,opencode");
+    }
+
+    #[test]
+    fn pace_projects_the_window_and_stays_quiet_early() {
+        let now = at("2026-12-19T12:00:00Z");
+        let meter = |pct: f64, left: i64| UsageMeter {
+            label: "5-hour".to_owned(),
+            pct,
+            resets_at: Some(offset(now, left)),
+            limited: false,
+        };
+        // Half the window used 20%.
+        let half = pace_text(&meter(20.0, 9_000), now).unwrap();
+        assert_eq!(half, "On pace for 40% by then");
+        // 80% in half the window is full after another 37.5 minutes.
+        let full = pace_text(&meter(80.0, 9_000), now).unwrap();
+        let expected = short_reset(offset(now, 2_250), now);
+        assert_eq!(full, format!("At this pace, full {expected}"));
+        assert!(pace_text(&meter(20.0, 17_000), now).is_none());
+        assert!(pace_text(&meter(20.0, -5), now).is_none());
+        assert!(pace_text(&meter(0.0, 9_000), now).is_none());
+        assert!(pace_text(&meter(100.0, 9_000), now).is_none());
+    }
+
+    #[test]
+    fn counts_and_model_names_are_short() {
+        for (count, text) in [
+            (0, "0"),
+            (999, "999"),
+            (1_000, "1K"),
+            (1_240, "1.2K"),
+            (129_842, "130K"),
+            (999_499, "999K"),
+            (999_500, "1M"),
+            (15_424_000, "15.4M"),
+            (2_500_000_000, "2.5B"),
+        ] {
+            assert_eq!(compact_count(count), text);
+        }
+        for (id, name) in [
+            ("claude-opus-5-6", "Opus 5.6"),
+            ("claude-haiku-4-5-20251001", "Haiku 4.5"),
+            ("gpt-5.6-sol", "GPT-5.6 Sol"),
+            ("deepseek-v4", "deepseek-v4"),
+        ] {
+            assert_eq!(model_name(id), name);
+        }
+    }
+
+    #[test]
+    fn activity_shows_today_the_week_and_moves_on_at_midnight() {
+        let now = at("2026-12-19T12:00:00Z");
+        let mut activity = sample_activity(now);
+        let today = activity.day;
+        let view = build_activity_view(Some(&activity), today);
+        assert!(view.known && view.both);
+        assert_eq!(view.written.as_str(), "286K");
+        assert_eq!(view.bars.row_count(), ACTIVITY_DAYS);
+        let bar = view.bars.row_data(6).unwrap();
+        assert!(bar.today);
+        assert_eq!(bar.label.as_str(), "Today");
+        assert!((view.bars.row_data(5).unwrap().claude - 646.0 / 688.0).abs() < 1e-6);
+        assert_eq!(view.models.row_data(0).unwrap().name.as_str(), "Opus 5.6");
+        assert_eq!(view.models.row_data(0).unwrap().pct.as_str(), "50%");
+
+        // Nothing new from the PC since yesterday.
+        let tomorrow = today.tomorrow().unwrap();
+        let later = build_activity_view(Some(&activity), tomorrow);
+        assert_eq!(later.written.as_str(), "0");
+        assert_eq!(later.bars.row_data(5).unwrap().value.as_str(), "286K");
+        // A PC in a time zone ahead of the phone.
+        let ahead = build_activity_view(Some(&activity), today.yesterday().unwrap());
+        assert_eq!(ahead.written.as_str(), "286K");
+
+        activity.day = today.saturating_sub(jiff::Span::new().days(30));
+        assert!(!build_activity_view(Some(&activity), today).known);
+        assert!(!build_activity_view(None, today).known);
     }
 
     #[test]

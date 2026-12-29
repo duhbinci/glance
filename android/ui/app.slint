@@ -3,7 +3,7 @@
 import { Tokens } from "tokens.slint";
 import { WorldCityLabel } from "types.slint";
 import { FocusSessionRow } from "focus-types.slint";
-import { InsightRowData, UsageColumnView, UsageTileView } from "work-types.slint";
+import { ActivityView, InsightRowData, UsageColumnView, UsageTileView } from "work-types.slint";
 import { HomePage } from "home.slint";
 import { WorldPage } from "world.slint";
 import { FocusPage } from "focus.slint";
@@ -84,6 +84,7 @@ export component GlanceApp inherits Window {
     in property <[UsageColumnView]> usage-featured: [];
     in property <[UsageTileView]> usage-tiles: [];
     in property <string> usage-empty: "";
+    in property <ActivityView> usage-activity;
     in property <string> usage-key: "";
     in property <bool> usage-pinned: false;
     callback usage-pin(string);
@@ -587,6 +588,7 @@ export component GlanceApp inherits Window {
         featured: root.usage-featured;
         tiles: root.usage-tiles;
         empty-text: root.usage-empty;
+        activity: root.usage-activity;
         featured-key: root.usage-key;
         working: root.sessions-working;
         pinned: root.usage-pinned;

@@ -200,7 +200,8 @@ pub fn render_to_png(path: &Path, options: &Options) -> Result<(), SnapshotError
 /// Preview-only states for design checks, chosen with `GLANCE_PREVIEW_STATE`
 /// (comma list): `music` fills the Music page with a sample track and cover, `opencode` shows
 /// sample OpenCode Go usage on the AI Usages page, `usages-one`, `usages-two`
-/// and `usages-pinned` show three sample providers there, `system` shows sample helper figures,
+/// and `usages-pinned` show three sample providers there (all but the first with a sample week of
+/// activity, `usages-activity` only that), `system` shows sample helper figures,
 /// `sessions` and `ship` fill those pages with sample GitHub data, `keys` opens
 /// Settings > API keys, `overcast` gives Home an overcast sky, `provision` opens the "Save a secret?" confirmation with sample values.
 fn preview_hook(ui: &GlanceApp, at: Option<glance_core::Timestamp>) {

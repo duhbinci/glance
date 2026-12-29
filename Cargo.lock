@@ -1866,6 +1866,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "image",
+ "jiff",
  "mdns-sd",
  "rcgen",
  "rustix 1.1.6",

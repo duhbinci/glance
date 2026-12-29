@@ -8,7 +8,9 @@ use std::time::{Duration, Instant};
 use glance_core::Timestamp;
 use serde_json::Value;
 
-use crate::usage_focus::{ProviderId, UsageMeter, UsageProvider};
+use crate::usage_focus::{
+    ACTIVITY_DAYS, AiActivity, DayActivity, ProviderId, UsageMeter, UsageProvider,
+};
 
 use crate::work::{
     AiSession, FailedAction, GithubWork, MyPullRequest, ReviewRequest, ShipData,
@@ -334,6 +336,7 @@ pub struct ServerData {
     cover: Option<MediaCover>,
     levels: Option<MediaLevels>,
     usage: std::collections::BTreeMap<ProviderId, TopicEntry<UsageProvider>>,
+    ai_activity: Option<AiActivity>,
     work: Option<TopicEntry<WorkData>>,
     ship: Option<TopicEntry<ShipData>>,
     downloads: Option<TopicEntry<DownloadsData>>,
@@ -442,6 +445,10 @@ impl ServerData {
             "ai.codex" => {
                 let data = parse_ai_codex(value);
                 self.set_usage(ProviderId::Codex, data, age_ms, ttl_ms, received_at);
+                true
+            }
+            "ai.activity" => {
+                self.ai_activity = parse_ai_activity(value);
                 true
             }
             "work" => {
@@ -618,6 +625,11 @@ impl ServerData {
             .filter(|entry| entry.freshness(now, connected) == Freshness::Fresh)
             .map(|entry| entry.data.clone())
             .collect()
+    }
+
+    /// The last AI activity this helper sent. It names its day, so it does not expire.
+    pub fn ai_activity(&self) -> Option<&AiActivity> {
+        self.ai_activity.as_ref()
     }
 
     /// Fresh GitHub work and sessions from this helper.
@@ -860,6 +872,52 @@ pub fn parse_ai_claude(value: &Value) -> Option<UsageProvider> {
         .filter_map(|(key, label)| parse_claude_window(map.get(key)?, label))
         .collect();
     usage_provider(ProviderId::Claude, at, meters)
+}
+
+/// Parses the `ai.activity` topic.
+pub fn parse_ai_activity(value: &Value) -> Option<AiActivity> {
+    let day = value.get("day")?.as_str()?.parse().ok()?;
+    let parse_day = |value: &Value| -> Option<DayActivity> {
+        Some(DayActivity {
+            written: value.get(0)?.as_u64()?,
+            read: value.get(1)?.as_u64()?,
+            replies: value.get(2)?.as_u64()?,
+            sessions: value.get(3)?.as_u64()?,
+        })
+    };
+    let mut tools: Vec<(ProviderId, [DayActivity; ACTIVITY_DAYS])> = value
+        .get("tools")?
+        .as_array()?
+        .iter()
+        .take(8)
+        .filter_map(|tool| {
+            let id = ProviderId::from_key(tool.get("id")?.as_str()?)?;
+            let days: Option<Vec<DayActivity>> = tool
+                .get("days")?
+                .as_array()?
+                .iter()
+                .map(parse_day)
+                .collect();
+            Some((id, days?.try_into().ok()?))
+        })
+        .collect();
+    tools.sort_by_key(|(id, _)| *id);
+    tools.dedup_by_key(|(id, _)| *id);
+    if tools.is_empty() {
+        return None;
+    }
+    let models = value
+        .get("models")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .take(8)
+        .filter_map(|model| {
+            let id: String = model.get("id")?.as_str()?.chars().take(64).collect();
+            Some((id, model.get("written")?.as_u64()?))
+        })
+        .collect();
+    Some(AiActivity { day, tools, models })
 }
 
 /// Window name for a length in minutes.
@@ -2265,6 +2323,33 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(partial.meters.len(), 1);
+    }
+
+    #[test]
+    fn parses_ai_activity_defensively() {
+        let day = json!([1, 2, 3, 4]);
+        let days = vec![day.clone(); 7];
+        let good = json!({
+            "day": "2026-12-29",
+            "tools": [
+                {"id": "codex", "days": days}, {"id": "claude", "days": days},
+                {"id": "new-tool", "days": days}, {"id": "claude", "days": [day]},
+            ],
+            "models": [{"id": "claude-opus-5-6", "written": 9}, {"id": 3}],
+        });
+        let activity = parse_ai_activity(&good).unwrap();
+        let ids: Vec<ProviderId> = activity.tools.iter().map(|(id, _)| *id).collect();
+        assert_eq!(ids, [ProviderId::Claude, ProviderId::Codex]);
+        assert_eq!(activity.tools[0].1[6].sessions, 4);
+        assert_eq!(activity.models, [("claude-opus-5-6".to_owned(), 9)]);
+        for bad in [
+            json!(null),
+            json!({"day": "soon", "tools": good["tools"]}),
+            json!({"day": "2026-12-29", "tools": []}),
+            json!({"day": "2026-12-29", "tools": [{"id": "claude", "days": [[1, -2, 3, 4]]}]}),
+        ] {
+            assert!(parse_ai_activity(&bad).is_none(), "{bad}");
+        }
     }
 
     #[test]

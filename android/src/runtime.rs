@@ -532,6 +532,7 @@ fn refresh_all(ui: &GlanceApp, state: &AppState) {
     let helper_snapshot = state.server.snapshot();
     let helper = crate::work::HelperWork {
         usage: helper_snapshot.usage,
+        activity: helper_snapshot.ai_activity,
         work: helper_snapshot.work,
         ship: helper_snapshot.ship,
     };
@@ -1169,6 +1170,7 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
                     let snapshot = server.snapshot();
                     let helper = crate::work::HelperWork {
                         usage: snapshot.usage,
+                        activity: snapshot.ai_activity,
                         work: snapshot.work,
                         ship: snapshot.ship,
                     };
