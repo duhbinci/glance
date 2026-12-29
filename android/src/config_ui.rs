@@ -626,14 +626,14 @@ mod tests {
         ui.invoke_config_toggle_page("world".into());
         assert_eq!(ui.get_config_hidden_pages().row_count(), 0);
         assert_eq!(
-            ui.get_config_pages().row_data(2).unwrap().id.as_str(),
+            ui.get_config_pages().row_data(3).unwrap().id.as_str(),
             "world"
         );
         ui.invoke_config_toggle_page("home".into());
         assert!(!handle.settings().pages.is_hidden("home"));
         ui.invoke_config_toggle_page_art("ship".into());
         assert!(handle.settings().pages.is_plain("ship"));
-        assert!(!ui.get_config_pages().row_data(4).unwrap().art);
+        assert!(!ui.get_config_pages().row_data(5).unwrap().art);
     }
 
     #[test]

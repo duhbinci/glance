@@ -303,34 +303,50 @@ fn page_from_index(index: usize) -> Page {
     }
 }
 
-fn next_page(page: Page) -> Option<Page> {
+/// The dashboard pages from left to right. Page numbers stay as they are when this order changes.
+const SWIPE_ORDER: [Page; 10] = [
+    Page::Home,
+    Page::Music,
+    Page::Calendar,
+    Page::World,
+    Page::Claude,
+    Page::Ship,
+    Page::System,
+    Page::Shortcuts,
+    Page::Focus,
+    Page::Custom,
+];
+
+/// The id of a page in the settings.
+fn page_id(page: Page) -> &'static str {
     match page {
-        Page::Home | Page::Settings => Some(Page::Calendar),
-        Page::Calendar => Some(Page::World),
-        Page::World => Some(Page::Claude),
-        Page::Claude => Some(Page::Ship),
-        Page::Ship => Some(Page::Music),
-        Page::Music => Some(Page::System),
-        Page::System => Some(Page::Shortcuts),
-        Page::Shortcuts => Some(Page::Focus),
-        Page::Focus => Some(Page::Custom),
-        Page::Custom => None,
+        Page::Home | Page::Settings => "home",
+        Page::Calendar => "calendar",
+        Page::World => "world",
+        Page::Claude => "claude",
+        Page::Ship => "ship",
+        Page::Music => "music",
+        Page::System => "system",
+        Page::Shortcuts => "shortcuts",
+        Page::Focus => "focus",
+        Page::Custom => "custom",
     }
 }
 
+fn swipe_place(page: Page) -> usize {
+    SWIPE_ORDER
+        .iter()
+        .position(|candidate| *candidate == page)
+        .unwrap_or(0)
+}
+
+fn next_page(page: Page) -> Option<Page> {
+    SWIPE_ORDER.get(swipe_place(page) + 1).copied()
+}
+
 fn previous_page(page: Page) -> Option<Page> {
-    match page {
-        Page::Home | Page::Settings => None,
-        Page::Calendar => Some(Page::Home),
-        Page::World => Some(Page::Calendar),
-        Page::Claude => Some(Page::World),
-        Page::Ship => Some(Page::Claude),
-        Page::Music => Some(Page::Ship),
-        Page::System => Some(Page::Music),
-        Page::Shortcuts => Some(Page::System),
-        Page::Focus => Some(Page::Shortcuts),
-        Page::Custom => Some(Page::Focus),
-    }
+    let place = swipe_place(page).checked_sub(1)?;
+    SWIPE_ORDER.get(place).copied()
 }
 
 fn swipe_target(page: Page, dx: f32, commit: f32, hidden: &[bool]) -> Option<Page> {
@@ -386,8 +402,9 @@ fn previous_visible(page: Page, hidden: &[bool]) -> Option<Page> {
 fn page_slots(hidden: &[bool; 10]) -> [i32; 10] {
     let mut slots = [-1000; 10];
     let mut slot = 0;
-    for (index, hidden) in hidden.iter().enumerate() {
-        if !hidden {
+    for page in SWIPE_ORDER {
+        let index = dot_index(page);
+        if !hidden[index] {
             slots[index] = slot;
             slot += 1;
         }
@@ -513,8 +530,9 @@ fn apply_settings(
 
     let mut hidden = [false; 10];
     let mut art = Vec::with_capacity(10);
-    for (index, id) in glance_core::settings::PAGE_IDS.iter().enumerate() {
-        hidden[index] = settings.pages.is_hidden(id);
+    for (index, hidden) in hidden.iter_mut().enumerate() {
+        let id = page_id(page_from_index(index));
+        *hidden = settings.pages.is_hidden(id);
         art.push(!settings.pages.is_plain(id));
     }
     state.hidden_pages = hidden;
@@ -524,12 +542,9 @@ fn apply_settings(
 
     let mut page = state.page;
     if hidden[dot_index(page)] {
-        let index = dot_index(page);
-        page = (0..index)
-            .rev()
-            .find(|candidate| !hidden[*candidate])
-            .or_else(|| (index + 1..10).find(|candidate| !hidden[*candidate]))
-            .map_or(Page::Home, page_from_index);
+        page = previous_visible(page, &hidden)
+            .or_else(|| next_visible(page, &hidden))
+            .unwrap_or(Page::Home);
     }
     set_page_now(ui, state, page);
 }
@@ -818,7 +833,8 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
 
     ui.set_extra_inset_left(options.insets.left);
     ui.set_extra_inset_right(options.insets.right);
-    ui.invoke_page_jump(page_index(options.page) as f32);
+    let first_slot = page_slots(&[false; 10])[dot_index(options.page)];
+    ui.invoke_page_jump(first_slot as f32);
     ui.set_calendar_accounts_open(options.calendar_accounts);
     let accounts_runtime = crate::accounts::attach(ui, options);
     crate::permissions_ui::attach(ui);
@@ -862,7 +878,7 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
             options.page
         },
         dial: DialSession::new(0.0),
-        highlighted_dot: page_index(options.page),
+        highlighted_dot: first_slot,
         gesture: Gesture::None,
         music_playing: false,
         music_volume: 0.0,
@@ -878,7 +894,7 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
         calendar,
         server: server_runtime.clone(),
         hidden_pages: [false; 10],
-        page_slots: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+        page_slots: page_slots(&[false; 10]),
         refresh_seconds: i64::from(
             glance_core::settings::RefreshSettings::default().effective_minutes(),
         ) * 60,
@@ -1619,19 +1635,24 @@ mod tests {
 
     #[test]
     fn swipe_order_skips_the_configuration_screen() {
-        assert_eq!(next_page(Page::Home), Some(Page::Calendar));
+        assert_eq!(next_page(Page::Home), Some(Page::Music));
+        assert_eq!(next_page(Page::Music), Some(Page::Calendar));
+        assert_eq!(next_page(Page::Ship), Some(Page::System));
         assert_eq!(next_page(Page::Calendar), Some(Page::World));
         assert_eq!(next_page(Page::Shortcuts), Some(Page::Focus));
         assert_eq!(previous_page(Page::Focus), Some(Page::Shortcuts));
-        assert_eq!(previous_page(Page::Calendar), Some(Page::Home));
+        assert_eq!(previous_page(Page::Calendar), Some(Page::Music));
         assert_eq!(next_page(Page::Focus), Some(Page::Custom));
         assert_eq!(next_page(Page::Custom), None);
+        // The list in Settings has the same order, and every page has its place.
+        assert_eq!(SWIPE_ORDER.map(page_id), glance_core::settings::PAGE_IDS);
         let mut page = Page::Home;
         let mut seen = vec![page_index(page)];
         while let Some(next) = next_page(page) {
             page = next;
             seen.push(page_index(page));
         }
+        seen.sort_unstable();
         assert_eq!(seen, (0..=9).collect::<Vec<_>>());
     }
 
@@ -1640,7 +1661,7 @@ mod tests {
         let hidden = [false; 10];
         let target = |dx, speed| release_target(Page::Calendar, dx, speed, 100.0, &hidden);
         assert_eq!(target(-30.0, -0.5), Some(Page::World));
-        assert_eq!(target(30.0, 0.5), Some(Page::Home));
+        assert_eq!(target(30.0, 0.5), Some(Page::Music));
         assert_eq!(target(-30.0, 0.0), None);
         assert_eq!(target(-150.0, 0.0), Some(Page::World));
         assert_eq!(target(-150.0, 0.5), None);
@@ -1707,18 +1728,19 @@ mod tests {
             Some(Page::Calendar)
         );
         hidden[1] = true; // Calendar
-        assert_eq!(next_visible(Page::Home, &hidden), Some(Page::Claude));
-        assert_eq!(previous_visible(Page::Claude, &hidden), Some(Page::Home));
+        assert_eq!(next_visible(Page::Music, &hidden), Some(Page::Claude));
+        assert_eq!(previous_visible(Page::Claude, &hidden), Some(Page::Music));
         let slots = page_slots(&hidden);
         assert_eq!(slots[0], 0);
         assert_eq!(slots[1], -1000);
         assert_eq!(slots[2], -1000);
-        assert_eq!(slots[3], 1);
+        assert_eq!(slots[5], 1);
+        assert_eq!(slots[3], 2);
         assert_eq!(slots[9], 7);
         assert_eq!(visible_count(&hidden), 8);
         assert_eq!(
             swipe_target(Page::Home, -500.0, 100.0, &hidden),
-            Some(Page::Claude)
+            Some(Page::Music)
         );
         assert_eq!(swipe_target(Page::Home, 500.0, 100.0, &hidden), None);
 

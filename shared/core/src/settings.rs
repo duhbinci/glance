@@ -337,11 +337,11 @@ pub fn default_places() -> Vec<SavedPlace> {
 /// Dashboard page ids, in swipe order.
 pub const PAGE_IDS: [&str; 10] = [
     "home",
+    "music",
     "calendar",
     "world",
     "claude",
     "ship",
-    "music",
     "system",
     "shortcuts",
     "focus",

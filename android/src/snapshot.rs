@@ -365,13 +365,16 @@ mod tests {
         assert_eq!(component.get_page_index(), 0);
         assert_eq!(component.get_world_city().as_str(), "Kathmandu");
 
-        // Swipe left on Home goes to Calendar, then on to World.
+        // Swipe left on Home goes to Music, then on to Calendar and World.
         drag(api_window, (600.0, 300.0), (500.0, 300.0));
-        assert_eq!(component.get_page_index(), 1);
+        assert_eq!(component.get_page_index(), 5);
         assert_eq!(component.get_highlighted_dot(), 1);
         drag(api_window, (600.0, 300.0), (500.0, 300.0));
-        assert_eq!(component.get_page_index(), 2);
+        assert_eq!(component.get_page_index(), 1);
         assert_eq!(component.get_highlighted_dot(), 2);
+        drag(api_window, (600.0, 300.0), (500.0, 300.0));
+        assert_eq!(component.get_page_index(), 2);
+        assert_eq!(component.get_highlighted_dot(), 3);
 
         // Dragging in the touch band turns the dial and never changes page.
         assert_eq!(component.get_world_disc_cx(), 400.0);
@@ -385,9 +388,11 @@ mod tests {
         assert!(component.get_world_readout_away());
         assert_eq!(component.get_world_city().as_str(), "Sydney");
 
-        // Swipe right below the dial band on World goes back through Calendar to Home.
+        // Swipe right below the dial band on World goes back through Calendar and Music to Home.
         drag(api_window, (200.0, 250.0), (300.0, 250.0));
         assert_eq!(component.get_page_index(), 1);
+        drag(api_window, (200.0, 250.0), (300.0, 250.0));
+        assert_eq!(component.get_page_index(), 5);
         drag(api_window, (200.0, 250.0), (300.0, 250.0));
         assert_eq!(component.get_page_index(), 0);
         assert_eq!(component.get_highlighted_dot(), 0);
@@ -489,11 +494,11 @@ mod tests {
         assert_eq!(slots.row_count(), 10);
         for (index, expected) in [
             (0, 0),
-            (1, 1),
+            (1, 2),
             (2, -1000),
-            (3, 2),
-            (4, 3),
-            (5, 4),
+            (3, 3),
+            (4, 4),
+            (5, 1),
             (6, 5),
             (7, 6),
             (8, -1000),
@@ -505,7 +510,7 @@ mod tests {
         assert_eq!(art.row_count(), 10);
         assert!(!art.row_data(0).unwrap(), "Home art is off");
         assert!(art.row_data(1).unwrap(), "Calendar art is on");
-        assert!((component.get_page_position() - 3.0).abs() < 1e-6);
+        assert!((component.get_page_position() - 4.0).abs() < 1e-6);
         assert_eq!(component.get_page_index(), 4);
         let _ = std::fs::remove_dir_all(dir);
     }

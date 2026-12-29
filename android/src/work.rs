@@ -1765,7 +1765,7 @@ mod tests {
         let ui = crate::test_platform::test_ui();
         ui.window().set_size(LogicalSize::new(800.0, 360.0));
         // Jump to the page; otherwise it is still sliding in.
-        ui.invoke_page_jump(3.0);
+        ui.invoke_page_jump(4.0);
         let now = at("2026-12-19T12:00:00Z");
         let focus = Rc::new(RefCell::new(sample_focus(now, &[ProviderId::Claude])));
         bind_usages(&ui, &focus, move || now);

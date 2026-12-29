@@ -291,4 +291,5 @@ Deferred findings from the similar-bug scan; fix after GL-17/GL-18 are verified.
 - [x] AI Usages with real data looks right on the phone (user)
 - [x] Ghost buttons on Music are gone (user)
 - [x] New page transition on the phone, confirmed by the user
+- [x] Music is the second page, after Home
 - [ ] Feel of the dial and tiles confirmed on the phone (user)
