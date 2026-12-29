@@ -687,9 +687,9 @@ export component CalendarPage inherits Rectangle {
             : root.ink.with-alpha(0.08);
         border-width: 1px;
         border-color: root.ink.with-alpha(0.30);
-        animate background { duration: 120ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+        animate background { duration: Tokens.quick; easing: Tokens.ease-out; }
         transform-scale: refresh-touch.pressed ? 1.06 : 1.0;
-        animate transform-scale { duration: 160ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+        animate transform-scale { duration: Tokens.press; easing: Tokens.ease-out; }
 
         Text {
             width: 100%;

@@ -61,6 +61,9 @@ export struct UsageTileView {
 }
 
 export struct InsightRowData {
+    // The parts of `subtitle` a narrow row has room for: where, and when.
+    source: string,
+    moment: string,
     dot: string,
     title: string,
     subtitle: string,

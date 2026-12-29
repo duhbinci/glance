@@ -378,8 +378,7 @@ mod tests {
         show(&ui, Some(("Two", "A", &[])));
         assert_eq!(shown(&ui), crest("Two", "A", &[]), "Home is on screen");
 
-        ui.set_page_dragging(true);
-        ui.set_page_position(5.0);
+        ui.invoke_page_jump(5.0);
         show(&ui, Some(("Three", "A", &[])));
         assert_eq!(shown(&ui), crest("Two", "A", &[]), "still on its way");
         std::thread::sleep(MORPH + MORPH_STEP);

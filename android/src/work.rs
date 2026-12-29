@@ -337,6 +337,8 @@ pub fn build_sessions_view(data: Option<&WorkData>, now: Timestamp) -> SessionsV
                 dot: SharedString::from(session.status.as_str()),
                 title: SharedString::from(session.title.as_str()),
                 subtitle: SharedString::from(subtitle),
+                source: SharedString::default(),
+                moment: SharedString::default(),
             }
         })
         .collect();
@@ -353,6 +355,12 @@ pub fn build_sessions_view(data: Option<&WorkData>, now: Timestamp) -> SessionsV
                     "Review \u{00b7} {} #{}",
                     request.repo, request.number
                 )),
+                source: SharedString::from(format!(
+                    "{} #{}",
+                    short_repo(&request.repo),
+                    request.number
+                )),
+                moment: SharedString::from("Review"),
             });
         }
         for pull in data.my_prs.iter().take(2) {
@@ -364,7 +372,7 @@ pub fn build_sessions_view(data: Option<&WorkData>, now: Timestamp) -> SessionsV
                 _ => "",
             };
             let tail = if checks.is_empty() {
-                format!("{} #{}", pull.repo, pull.number)
+                format!("{} #{}", short_repo(&pull.repo), pull.number)
             } else {
                 checks.to_owned()
             };
@@ -377,6 +385,8 @@ pub fn build_sessions_view(data: Option<&WorkData>, now: Timestamp) -> SessionsV
                 dot: SharedString::from(kind),
                 title: SharedString::from(pull.title.as_str()),
                 subtitle: SharedString::from(format!("{prefix} \u{00b7} {tail}")),
+                source: SharedString::from(tail),
+                moment: SharedString::from(prefix),
             });
         }
     }
@@ -474,6 +484,37 @@ fn deploy_word(deploy: &str) -> &str {
     }
 }
 
+/// The parts that are known, with dots between them.
+fn join_known(parts: &[&str]) -> SharedString {
+    let known: Vec<&str> = parts
+        .iter()
+        .copied()
+        .filter(|part| !part.is_empty())
+        .collect();
+    SharedString::from(known.join(" \u{00b7} "))
+}
+
+/// A repository name short enough to leave room for the number behind it.
+fn short_repo(repo: &str) -> String {
+    const LONGEST: usize = 18;
+    if repo.chars().count() <= LONGEST {
+        return repo.to_owned();
+    }
+    let start: String = repo.chars().take(LONGEST - 1).collect();
+    format!("{}\u{2026}", start.trim_end_matches(['-', '_', '.']))
+}
+
+/// Percent without its sign. Only nothing reads 0 and only everything reads 100.
+fn percent_text(pct: f64) -> String {
+    if pct > 0.0 && pct < 1.0 {
+        "<1".to_owned()
+    } else if (99.0..100.0).contains(&pct) {
+        "99".to_owned()
+    } else {
+        (pct.round() as i64).to_string()
+    }
+}
+
 /// Converts merged PRs, deploys and failed runs into the Ship page values.
 pub fn build_ship_view(data: Option<&ShipData>, now: Timestamp) -> ShipView {
     let Some(data) = data else {
@@ -502,13 +543,13 @@ pub fn build_ship_view(data: Option<&ShipData>, now: Timestamp) -> ShipView {
         .map(|pull| InsightRowData {
             dot: SharedString::from(pull.deploy.as_str()),
             title: SharedString::from(pull.title.as_str()),
-            subtitle: SharedString::from(format!(
-                "{} #{} \u{00b7} {} \u{00b7} {}",
-                pull.repo,
-                pull.number,
+            subtitle: join_known(&[
+                &format!("{} #{}", pull.repo, pull.number),
                 deploy_word(&pull.deploy),
-                when_text(pull.at, now)
-            )),
+                &when_text(pull.at, now),
+            ]),
+            source: SharedString::from(format!("{} #{}", short_repo(&pull.repo), pull.number)),
+            moment: SharedString::from(when_text(pull.at, now)),
         })
         .collect();
 
@@ -519,12 +560,9 @@ pub fn build_ship_view(data: Option<&ShipData>, now: Timestamp) -> ShipView {
         .map(|run| InsightRowData {
             dot: SharedString::from("failure"),
             title: SharedString::from(run.name.as_str()),
-            subtitle: SharedString::from(format!(
-                "{} \u{00b7} {} \u{00b7} {}",
-                run.repo,
-                run.branch,
-                when_text(run.at, now)
-            )),
+            subtitle: join_known(&[&run.repo, &run.branch, &when_text(run.at, now)]),
+            source: SharedString::from(short_repo(&run.repo)),
+            moment: SharedString::from(when_text(run.at, now)),
         })
         .collect();
 
@@ -703,6 +741,9 @@ fn compact_count(count: u64) -> String {
 
 /// `claude-opus-5-6` as `Opus 5.6`, `gpt-5.6-sol` as `GPT-5.6 Sol`; others stay as they are.
 fn model_name(id: &str) -> String {
+    // Resellers put themselves in front: `us.anthropic.claude-…`, `accounts/…/models/…`.
+    let id = id.rsplit('/').next().unwrap_or(id);
+    let id = id.find("claude-").map_or(id, |start| &id[start..]);
     let title = |word: &str| -> String {
         let mut chars = word.chars();
         chars.next().map_or_else(String::new, |first| {
@@ -806,7 +847,7 @@ pub fn build_activity_view(
             let share = *written as f64 / all_models.max(1) as f64;
             ActivityModelView {
                 name: SharedString::from(model_name(id)),
-                pct: SharedString::from(format!("{}%", (share * 100.0).round() as i64)),
+                pct: SharedString::from(format!("{}%", percent_text(share * 100.0))),
                 bar: share as f32,
             }
         })
@@ -848,7 +889,7 @@ fn meter_view(meter: &UsageMeter, now: Timestamp, include_span: bool) -> UsageMe
     UsageMeterView {
         pace: SharedString::from(pace_text(meter, now).unwrap_or_default()),
         label: SharedString::from(meter.label.as_str()),
-        pct: SharedString::from((pct.round() as i64).to_string()),
+        pct: SharedString::from(percent_text(pct)),
         bar: (pct / 100.0) as f32,
         reset: SharedString::from(reset),
         warn: pct >= WARN_PCT,
@@ -893,7 +934,7 @@ fn tile_view(provider: &UsageProvider, now: Timestamp) -> UsageTileView {
         id: SharedString::from(provider.id.key()),
         name: SharedString::from(provider.name.as_str()),
         accent: accent(provider.id),
-        pct: SharedString::from((pct.round() as i64).to_string()),
+        pct: SharedString::from(percent_text(pct)),
         bar: (pct / 100.0) as f32,
         warn: pct >= WARN_PCT,
     }
@@ -1224,9 +1265,19 @@ pub fn apply_preview_usages(ui: &GlanceApp, state: &str, now: Timestamp) {
     render_usages(ui, &mut focus, &go, now);
 }
 
+/// Preview-only: shows the given figures on the AI Usages page.
+pub fn show_usages(ui: &GlanceApp, mut focus: UsageFocus, now: Timestamp) {
+    render_usages(ui, &mut focus, &sample_go(now), now);
+}
+
 /// Preview-only: shows sample AI sessions and GitHub queue on the Sessions page.
 pub fn apply_preview_sessions(ui: &GlanceApp, now: Timestamp) {
-    let sessions = build_sessions_view(Some(&sample_work(now)), now);
+    show_sessions(ui, &sample_work(now), now);
+}
+
+/// Preview-only: shows the given data on the Sessions page.
+pub fn show_sessions(ui: &GlanceApp, data: &WorkData, now: Timestamp) {
+    let sessions = build_sessions_view(Some(data), now);
     ui.set_sessions_working(sessions.working);
     ui.set_sessions_reviews(sessions.reviews);
     ui.set_sessions_github(ModelRc::new(VecModel::from(sessions.github)));
@@ -1234,7 +1285,12 @@ pub fn apply_preview_sessions(ui: &GlanceApp, now: Timestamp) {
 
 /// Preview-only: shows sample merged PRs and failed runs on the Ship page.
 pub fn apply_preview_ship(ui: &GlanceApp, now: Timestamp) {
-    let ship = build_ship_view(Some(&sample_ship(now)), now);
+    show_ship(ui, &sample_ship(now), now);
+}
+
+/// Preview-only: shows the given data on the Ship page.
+pub fn show_ship(ui: &GlanceApp, data: &ShipData, now: Timestamp) {
+    let ship = build_ship_view(Some(data), now);
     ui.set_ship_merged_today(ship.merged_today);
     ui.set_ship_failed_runs(ship.failed_runs);
     ui.set_ship_shipped(ModelRc::new(VecModel::from(ship.shipped)));
@@ -1430,6 +1486,25 @@ mod tests {
         assert!(view.failed.is_empty());
         assert_eq!(view.shipped_empty.as_str(), "No GitHub data yet.");
         assert_eq!(view.failed_empty.as_str(), "No GitHub data yet.");
+    }
+
+    #[test]
+    fn odd_figures_and_names_stay_readable() {
+        assert_eq!(percent_text(0.0), "0");
+        assert_eq!(percent_text(0.4), "<1");
+        assert_eq!(percent_text(99.6), "99");
+        assert_eq!(percent_text(100.0), "100");
+        assert_eq!(short_repo("glance"), "glance");
+        assert_eq!(
+            short_repo("northwind-industries-holdings"),
+            "northwind-industr\u{2026}"
+        );
+        assert_eq!(join_known(&["x", "", "1 min"]).as_str(), "x \u{00b7} 1 min");
+        assert_eq!(
+            model_name("us.anthropic.claude-sonnet-4-5-20250929-v1:0"),
+            "Sonnet 4.5"
+        );
+        assert_eq!(model_name("accounts/fireworks/models/glm-5"), "glm-5");
     }
 
     #[test]
@@ -1690,8 +1765,7 @@ mod tests {
         let ui = crate::test_platform::test_ui();
         ui.window().set_size(LogicalSize::new(800.0, 360.0));
         // Jump to the page; otherwise it is still sliding in.
-        ui.set_page_dragging(true);
-        ui.set_page_position(3.0);
+        ui.invoke_page_jump(3.0);
         let now = at("2026-12-19T12:00:00Z");
         let focus = Rc::new(RefCell::new(sample_focus(now, &[ProviderId::Claude])));
         bind_usages(&ui, &focus, move || now);

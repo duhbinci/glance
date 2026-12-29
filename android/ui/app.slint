@@ -154,17 +154,52 @@ export component GlanceApp inherits Window {
     in property <bool> is-default-home: false;
     callback config-close();
     callback set-default-home();
-    in-out property <float> page-position: 0.0;
+    // Page shown, in slots: where the finger holds it, else on a critically damped spring that starts
+    // at the finger's speed. Read from the frame clock, so it can be caught at any moment.
+    out property <float> page-position: root.page-dragging ? root.page-drag
+        : root.page-rest + (root.page-offset + (root.page-speed + root.page-stiffness * root.page-offset) * root.page-clock)
+            * exp(-root.page-stiffness * root.page-clock);
+    in property <float> page-drag: 0.0;
+    private property <float> page-rest: 0.0;
+    private property <float> page-offset: 0.0;
+    private property <float> page-speed: 0.0;
+    // 2π / 0.35 s response.
+    private property <float> page-stiffness: 17.95;
+    // Seconds since the release.
+    private property <float> page-clock: 1.0;
+    private property <duration> page-clock-time: 0ms;
     // Visible slot of each dashboard page (-1000 while hidden).
     in property <[int]> page-slots: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
     // Background art switch for each page, in the same order.
     in property <[bool]> page-art: [true, true, true, true, true, true, true, true, true, true, true];
-    in property <bool> page-dragging: false;
+    in-out property <bool> page-dragging: false;
     in property <int> highlighted-dot: 0;
 
-    animate page-position {
-        duration: root.page-dragging ? 0ms : 260ms;
-        easing: cubic-bezier(0.23, 1, 0.32, 1);
+    animate page-clock { duration: root.page-clock-time; easing: linear; }
+
+    /// Lets the page settle at `slot`, moving on at `speed` slots per second.
+    public function page-settle(slot: float, speed: float) {
+        root.page-offset = root.page-position - slot;
+        // Faster than this would overshoot and show what lies beyond the page.
+        root.page-speed = root.page-offset < 0
+            ? min(speed, -root.page-stiffness * root.page-offset)
+            : max(speed, -root.page-stiffness * root.page-offset);
+        root.page-rest = slot;
+        root.page-clock-time = 0ms;
+        root.page-clock = 0.0;
+        root.page-clock-time = 650ms;
+        root.page-clock = 0.65;
+        root.page-dragging = false;
+    }
+
+    /// Shows `slot` without any motion.
+    public function page-jump(slot: float) {
+        root.page-clock-time = 0ms;
+        root.page-clock = 1.0;
+        root.page-offset = 0.0;
+        root.page-speed = 0.0;
+        root.page-rest = slot;
+        root.page-dragging = false;
     }
     in property <length> extra-inset-left: 0px;
     in property <length> extra-inset-right: 0px;

@@ -305,6 +305,17 @@ fn calendar_meta<'a>(calendars: &'a [Calendar], calendar_id: &str) -> (&'a str, 
         })
 }
 
+/// The event's title, or the usual stand-in when it has none.
+fn shown_title(event: &CalendarEvent) -> String {
+    let title = event.title.trim();
+    if title.is_empty() {
+        "(No title)"
+    } else {
+        title
+    }
+    .to_owned()
+}
+
 /// Friendly place text for a meeting: a raw meeting URL becomes `Google Meet`
 /// or `Online`, so no page ever shows a long link as the place.
 pub fn place_text(location: &str, meeting_link: &str) -> Option<String> {
@@ -468,7 +479,7 @@ pub fn next_meeting(
     };
     let (calendar_name, color) = calendar_meta(calendars, &event.calendar_id);
     Ok(Some(HomeMeeting {
-        title: event.title.clone(),
+        title: shown_title(event),
         line,
         live: is_live,
         start_clock,
@@ -569,7 +580,7 @@ impl CalendarModel {
                 live: is_live,
                 time,
                 end_time,
-                title: event.title.clone(),
+                title: shown_title(event),
                 detail,
                 location: place_text(&event.location, &event.meeting_link).unwrap_or_default(),
                 meeting_link: event.meeting_link.clone(),
@@ -629,7 +640,7 @@ impl CalendarModel {
                             day_offset: i32::try_from(day_offset).unwrap_or(i32::MAX),
                             day_label: day_label.clone(),
                             time,
-                            title: event.title.clone(),
+                            title: shown_title(event),
                             subtitle,
                             live: day_offset == 0
                                 && !event.all_day

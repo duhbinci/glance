@@ -110,7 +110,7 @@ component VitalRow inherits Rectangle {
         horizontal-alignment: right;
         vertical-alignment: center;
         wrap: no-wrap;
-        overflow: clip;
+        overflow: elide;
     }
     Rectangle {
         x: 0;
@@ -892,7 +892,7 @@ export component ServerPage inherits Rectangle {
                         Text {
                             x: root.label-size * 1.15;
                             y: 0;
-                            width: parent.width * 0.58;
+                            width: parent.width * 0.56 - self.x;
                             height: parent.height;
                             text: row.name;
                             font-family: Tokens.font-sans;

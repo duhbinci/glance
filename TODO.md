@@ -211,7 +211,7 @@ The plan is in [docs/phonebox-port-plan.md](docs/phonebox-port-plan.md).
 - [x] Build and install a release APK from the commit
 - [x] Release job builds and tests the Windows helper and publishes it as a zip beside the APKs (static C runtime)
 - [x] README: install guide for the phone, the PC helper and AI usage
-- [ ] Release 0.4.0 published and its files checked
+- [x] Release 0.4.0 published and its files checked
 - [ ] Fresh install from the release tried on a phone and PC that never had Glance
 
 ## GL-17: Background-thread JNI class loading
@@ -276,3 +276,13 @@ Deferred findings from the similar-bug scan; fix after GL-17/GL-18 are verified.
 - [x] "Stored secrets" tab: names + masked last-4, Reveal gated by `UserConsentVerifier`; refuses when Hello is not set up
 - [x] Worker-thread WinRT call with `WM_HELLO` hand-off; 82 helper tests pass, clippy clean
 - [ ] Interactive check: the Hello prompt needs the user's biometrics (user)
+
+## GL-23: Worst-case data and motion pass
+
+- [x] `GLANCE_PREVIEW_STATE=worst`, `worst-server` and `one`: the least kind data on every page, kept as a test
+- [x] Fixed what broke: untitled events, Ship rows, server rows, wide System figures, 0%/100% rounding, reseller model names, upright AI Usages title, Home and Focus
+- [x] Page swipe: flicks count, the page keeps the finger's speed, can be caught on the way, and resists at the ends
+- [x] World dial settles on a spring from the finger's speed and redraws only its own page while turning
+- [x] Shared motion tokens; tiles sink under a finger
+- [x] New build on the phone; a page swipe settles there
+- [ ] Feel of swipes, dial and tiles confirmed on the phone (user)

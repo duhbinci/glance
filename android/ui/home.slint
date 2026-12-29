@@ -313,9 +313,6 @@ export component HomePage inherits Rectangle {
     private property <length> temp-size: root.portrait
         ? Tokens.cqw(root.dw, 6.2)
         : Tokens.text-title(root.dh);
-    private property <length> cond-size: root.portrait
-        ? Tokens.cqw(root.dw, 4.5)
-        : Tokens.text-key(root.dh);
     private property <length> icon-size: root.portrait
         ? Tokens.cqw(root.dw, 6.5)
         : Tokens.weather-icon-size(root.dh);
@@ -359,14 +356,6 @@ export component HomePage inherits Rectangle {
                 color: root.info-ink;
                 vertical-alignment: center;
             }
-            Text {
-                text: root.home-cond;
-                font-family: Tokens.font-sans;
-                font-size: root.cond-size;
-                font-weight: 500;
-                color: root.info-ink;
-                vertical-alignment: center;
-            }
         }
     }
 
@@ -374,7 +363,7 @@ export component HomePage inherits Rectangle {
         x: root.place-x;
         y: root.place-y + root.head-h;
         width: root.place-width;
-        text: root.home-detail;
+        text: root.home-detail == "" ? root.home-cond : root.home-cond + "  ·  " + root.home-detail;
         font-family: Tokens.font-deva;
         font-size: root.detail-size;
         font-weight: 500;
@@ -401,7 +390,7 @@ export component HomePage inherits Rectangle {
             : (root.phase == "night" ? #ffffff1f : #ffffff4d);
         border-width: 1px;
         border-color: Tokens.ink-30-for(root.phase);
-        animate background { duration: 120ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+        animate background { duration: Tokens.quick; easing: Tokens.ease-out; }
 
         Text {
             x: 4px;
@@ -442,9 +431,9 @@ export component HomePage inherits Rectangle {
         drop-shadow-color: #00000040;
         drop-shadow-blur: root.refresh-size * 0.3;
         drop-shadow-offset-y: root.refresh-size * 0.1;
-        animate background { duration: 120ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+        animate background { duration: Tokens.quick; easing: Tokens.ease-out; }
         transform-scale: refresh-touch.pressed ? 1.06 : 1.0;
-        animate transform-scale { duration: 160ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+        animate transform-scale { duration: Tokens.press; easing: Tokens.ease-out; }
 
         Text {
             width: 100%;

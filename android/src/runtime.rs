@@ -66,6 +66,51 @@ enum Decision {
     Ignored,
 }
 
+/// How fast the finger moves sideways, in logical pixels per millisecond.
+#[derive(Clone, Copy, Debug)]
+struct Speed {
+    x: f32,
+    at_ms: f64,
+    value: f32,
+}
+
+impl Speed {
+    /// A finger that has not moved for this long before lifting rests.
+    const REST_MS: f64 = 50.0;
+
+    fn new(x: f32, now_ms: f64) -> Self {
+        Self {
+            x,
+            at_ms: now_ms,
+            value: 0.0,
+        }
+    }
+
+    fn moved(&mut self, x: f32, now_ms: f64) {
+        let elapsed = now_ms - self.at_ms;
+        // Events closer together than this would give wild figures.
+        if (x - self.x).abs() < f32::EPSILON || elapsed < 4.0 {
+            return;
+        }
+        let latest = (x - self.x) / elapsed as f32;
+        self.value = if elapsed > Self::REST_MS {
+            latest
+        } else {
+            0.7 * latest + 0.3 * self.value
+        };
+        self.x = x;
+        self.at_ms = now_ms;
+    }
+
+    fn at_release(&self, now_ms: f64) -> f32 {
+        if now_ms - self.at_ms > Self::REST_MS {
+            0.0
+        } else {
+            self.value
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 enum Gesture {
     None,
@@ -73,7 +118,10 @@ enum Gesture {
     Swipe {
         start_x: f32,
         start_y: f32,
-        start_position: f32,
+        /// Finger and page where the page began to follow.
+        grab_x: f32,
+        grab_position: f32,
+        speed: Speed,
         decision: Decision,
     },
 }
@@ -295,6 +343,21 @@ fn swipe_target(page: Page, dx: f32, commit: f32, hidden: &[bool]) -> Option<Pag
     }
 }
 
+/// Slowest finger speed that counts as a flick, in logical pixels per millisecond.
+const FLICK_SPEED: f32 = 0.11;
+
+/// The page to settle on after a swipe: a flick turns the page over any distance, a flick back
+/// keeps it, and a finger at rest decides by distance.
+fn release_target(page: Page, dx: f32, speed: f32, commit: f32, hidden: &[bool]) -> Option<Page> {
+    if speed.abs() < FLICK_SPEED {
+        swipe_target(page, dx, commit, hidden)
+    } else if speed.signum() == dx.signum() {
+        swipe_target(page, commit * dx.signum(), commit, hidden)
+    } else {
+        None
+    }
+}
+
 /// The next page that is not hidden.
 fn next_visible(page: Page, hidden: &[bool]) -> Option<Page> {
     let mut candidate = next_page(page);
@@ -346,11 +409,13 @@ fn drag_page_position(start_position: f32, dx: f32, page_width: f32, last: f32) 
     if page_width <= 0.0 {
         return start_position;
     }
+    // Past either end the page follows less and less.
+    let give = |over: f32| over * 0.55 / (1.0 + 0.55 * over);
     let raw = start_position - dx / page_width;
     if raw < 0.0 {
-        raw * 0.2
+        -give(-raw)
     } else if raw > last {
-        last + (raw - last) * 0.2
+        last + give(raw - last)
     } else {
         raw
     }
@@ -360,9 +425,7 @@ fn set_page_now(ui: &GlanceApp, state: &mut AppState, page: Page) {
     state.page = page;
     let slot = state.page_slots[dot_index(page)].max(0);
     state.highlighted_dot = slot;
-    ui.set_page_dragging(true);
-    ui.set_page_position(slot as f32);
-    ui.set_page_dragging(false);
+    ui.invoke_page_jump(slot as f32);
     ui.set_page_index(page_index(page));
     ui.set_highlighted_dot(slot);
 }
@@ -471,6 +534,13 @@ fn apply_settings(
     set_page_now(ui, state, page);
 }
 
+/// Redraws only the World page, once per frame while its dial turns.
+fn refresh_world(ui: &GlanceApp, state: &AppState) {
+    if let Some(render) = world_render(ui, state) {
+        world_page::apply_to_ui(ui, &render);
+    }
+}
+
 fn refresh_all(ui: &GlanceApp, state: &AppState) {
     let now_seconds = now_secs(state);
     if let Ok(clock) = home_clock(state) {
@@ -522,9 +592,7 @@ fn refresh_all(ui: &GlanceApp, state: &AppState) {
             state.theme_phase.unwrap_or(clock.phase.as_str()),
         ));
     }
-    if let Some(render) = world_render(ui, state) {
-        world_page::apply_to_ui(ui, &render);
-    }
+    refresh_world(ui, state);
     let phase = state.theme_phase.map_or_else(
         || home_clock(state).map_or_else(|_| "day".to_owned(), |clock| clock.phase),
         str::to_owned,
@@ -717,7 +785,7 @@ fn ensure_world_timer(
                 crate::android_bridge::haptic(kind);
             }
             if changed && let Ok(state_ref) = state.try_borrow() {
-                refresh_all(&ui, &state_ref);
+                refresh_world(&ui, &state_ref);
             }
             if !still && let Some(timer) = timer_weak.upgrade() {
                 timer.stop();
@@ -750,9 +818,7 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
 
     ui.set_extra_inset_left(options.insets.left);
     ui.set_extra_inset_right(options.insets.right);
-    ui.set_page_dragging(true);
-    ui.set_page_position(page_index(options.page) as f32);
-    ui.set_page_dragging(false);
+    ui.invoke_page_jump(page_index(options.page) as f32);
     ui.set_calendar_accounts_open(options.calendar_accounts);
     let accounts_runtime = crate::accounts::attach(ui, options);
     crate::permissions_ui::attach(ui);
@@ -968,8 +1034,7 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
                 }
                 state_ref.highlighted_dot = state_ref.page_slots[dot_index(state_ref.page)].max(0);
                 ui.set_highlighted_dot(state_ref.highlighted_dot);
-                ui.set_page_dragging(false);
-                ui.set_page_position(state_ref.highlighted_dot as f32);
+                ui.invoke_page_settle(state_ref.highlighted_dot as f32, 0.0);
             }
         });
     }
@@ -1341,7 +1406,6 @@ fn handle_down(ui: &GlanceApp, state: &mut AppState, x: f32, y: f32) {
     state.gesture = Gesture::None;
     state.highlighted_dot = state.page_slots[dot_index(state.page)].max(0);
     ui.set_highlighted_dot(state.highlighted_dot);
-    ui.set_page_dragging(false);
     // A touch on AI Usages restarts the pin timeout.
     if state.page == Page::Claude {
         let now = now_instant(state);
@@ -1362,10 +1426,18 @@ fn handle_down(ui: &GlanceApp, state: &mut AppState, x: f32, y: f32) {
             return;
         }
     }
+    // A page still on its way is caught where it is.
+    let position = ui.get_page_position();
+    if (position - state.highlighted_dot as f32).abs() > 0.001 {
+        ui.set_page_drag(position);
+        ui.set_page_dragging(true);
+    }
     state.gesture = Gesture::Swipe {
         start_x: x,
         start_y: y,
-        start_position: ui.get_page_position(),
+        grab_x: x,
+        grab_position: position,
+        speed: Speed::new(x, mono_ms(state)),
         decision: Decision::Pending,
     };
 }
@@ -1382,16 +1454,19 @@ fn handle_move(ui: &GlanceApp, state: &mut AppState, x: f32, y: f32) {
                     crate::android_bridge::haptic(kind);
                 }
                 if step.changed {
-                    refresh_all(ui, state);
+                    refresh_world(ui, state);
                 }
             }
         }
         Gesture::Swipe {
             start_x,
             start_y,
-            start_position,
+            mut grab_x,
+            mut grab_position,
+            mut speed,
             mut decision,
         } => {
+            speed.moved(x, mono_ms(state));
             let dx = x - start_x;
             let dy = y - start_y;
             if decision == Decision::Pending {
@@ -1403,14 +1478,16 @@ fn handle_move(ui: &GlanceApp, state: &mut AppState, x: f32, y: f32) {
                 } else {
                     Decision::Ignored
                 };
+                // The page starts to follow from here, so it does not jump by the distance the
+                // finger needed to show its direction.
+                grab_x = x;
+                grab_position = ui.get_page_position();
             }
             if decision == Decision::Horizontal {
-                ui.set_page_dragging(true);
                 let last = visible_count(&state.hidden_pages).saturating_sub(1) as f32;
-                let position = drag_page_position(start_position, dx, g.page_width, last);
-                if (position - ui.get_page_position()).abs() > f32::EPSILON {
-                    ui.set_page_position(position);
-                }
+                let position = drag_page_position(grab_position, x - grab_x, g.page_width, last);
+                ui.set_page_drag(position);
+                ui.set_page_dragging(true);
                 let target = swipe_target(state.page, dx, g.swipe_commit, &state.hidden_pages);
                 state.highlighted_dot = target
                     .map_or(state.page_slots[dot_index(state.page)], |page| {
@@ -1421,7 +1498,9 @@ fn handle_move(ui: &GlanceApp, state: &mut AppState, x: f32, y: f32) {
             state.gesture = Gesture::Swipe {
                 start_x,
                 start_y,
-                start_position,
+                grab_x,
+                grab_position,
+                speed,
                 decision,
             };
         }
@@ -1456,8 +1535,9 @@ fn handle_up(ui: &GlanceApp, state: &mut AppState, x: f32, y: f32) {
         Gesture::Swipe {
             start_x,
             start_y,
-            start_position: _,
+            speed,
             decision,
+            ..
         } => {
             let dx = x - start_x;
             let dy = y - start_y;
@@ -1474,8 +1554,9 @@ fn handle_up(ui: &GlanceApp, state: &mut AppState, x: f32, y: f32) {
             {
                 handle_focus_tap(ui, state, x, y, &g);
             } else if decision == Decision::Horizontal {
+                let speed = speed.at_release(mono_ms(state));
                 if let Some(page) =
-                    swipe_target(state.page, dx, g.swipe_commit, &state.hidden_pages)
+                    release_target(state.page, dx, speed, g.swipe_commit, &state.hidden_pages)
                 {
                     state.page = page;
                 }
@@ -1484,10 +1565,14 @@ fn handle_up(ui: &GlanceApp, state: &mut AppState, x: f32, y: f32) {
                 state.highlighted_dot = slot;
                 ui.set_page_index(index);
                 ui.set_highlighted_dot(slot);
-                ui.set_page_dragging(false);
-                ui.set_page_position(slot as f32);
-            } else {
-                ui.set_page_dragging(false);
+                ui.invoke_page_settle(slot as f32, -speed * 1000.0 / g.page_width.max(1.0));
+                // Every page is up to date already; refreshing them all here would cost the
+                // settling page its first frames.
+                state.gesture = Gesture::None;
+                return;
+            }
+            if ui.get_page_dragging() {
+                ui.invoke_page_settle(state.page_slots[dot_index(state.page)].max(0) as f32, 0.0);
             }
             state.gesture = Gesture::None;
             state.highlighted_dot = state.page_slots[dot_index(state.page)].max(0);
@@ -1551,11 +1636,64 @@ mod tests {
     }
 
     #[test]
+    fn a_flick_turns_the_page_and_a_flick_back_keeps_it() {
+        let hidden = [false; 10];
+        let target = |dx, speed| release_target(Page::Calendar, dx, speed, 100.0, &hidden);
+        assert_eq!(target(-30.0, -0.5), Some(Page::World));
+        assert_eq!(target(30.0, 0.5), Some(Page::Home));
+        assert_eq!(target(-30.0, 0.0), None);
+        assert_eq!(target(-150.0, 0.0), Some(Page::World));
+        assert_eq!(target(-150.0, 0.5), None);
+        assert_eq!(release_target(Page::Home, 30.0, 0.5, 100.0, &hidden), None);
+    }
+
+    #[test]
+    fn speed_follows_the_last_moves_and_a_resting_finger_has_none() {
+        let mut speed = Speed::new(0.0, 0.0);
+        speed.moved(-16.0, 16.0);
+        speed.moved(-32.0, 32.0);
+        assert!((speed.at_release(40.0) + 0.91).abs() < 0.01);
+        // Lifting repeats the last place, which is not a stop.
+        speed.moved(-32.0, 45.0);
+        assert!(speed.at_release(45.0) < -0.9);
+        assert!(speed.at_release(90.0).abs() < f32::EPSILON);
+        speed.moved(-20.0, 48.0);
+        assert!(speed.at_release(48.0) > 0.0, "turned around");
+    }
+
+    #[test]
+    fn a_released_page_keeps_its_speed_settles_and_can_be_caught() {
+        let ui = crate::test_platform::test_ui();
+        ui.set_page_drag(1.4);
+        ui.set_page_dragging(true);
+        ui.invoke_page_settle(2.0, 2.0);
+        assert!((ui.get_page_position() - 1.4).abs() < 0.05);
+        let mut before = 1.4;
+        for _ in 0..12 {
+            std::thread::sleep(Duration::from_millis(20));
+            slint::platform::update_timers_and_animations();
+            let now = ui.get_page_position();
+            assert!(now >= before && now <= 2.0, "{before} then {now}");
+            before = now;
+        }
+        // Caught and let go on the way: no jump.
+        ui.invoke_page_settle(1.0, 0.0);
+        assert!((ui.get_page_position() - before).abs() < 0.05);
+        std::thread::sleep(Duration::from_millis(700));
+        slint::platform::update_timers_and_animations();
+        assert!((ui.get_page_position() - 1.0).abs() < 0.001);
+    }
+
+    #[test]
     fn drag_page_position_tracks_and_rubber_bands_at_ends() {
         let last = crate::CUSTOM_PAGE_INDEX as f32;
         assert!((drag_page_position(2.0, -400.0, 800.0, last) - 2.5).abs() < 1e-5);
-        assert!((drag_page_position(0.0, 80.0, 800.0, last) - (-0.02)).abs() < 1e-5);
-        assert!((drag_page_position(last, -80.0, 800.0, last) - (last + 0.02)).abs() < 1e-5);
+        assert!((drag_page_position(0.0, 80.0, 800.0, last) - (-0.055 / 1.055)).abs() < 1e-5);
+        assert!(
+            (drag_page_position(last, -80.0, 800.0, last) - (last + 0.055 / 1.055)).abs() < 1e-5
+        );
+        // Twice as far gives less than twice as much.
+        assert!(drag_page_position(0.0, 160.0, 800.0, last) > -2.0 * 0.055 / 1.055);
         assert!((drag_page_position(1.0, 0.0, 0.0, last) - 1.0).abs() < 1e-5);
     }
 

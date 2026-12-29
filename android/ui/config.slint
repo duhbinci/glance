@@ -28,12 +28,12 @@ component ConfigButton inherits Rectangle {
             ? (root.primary ? #ffffffcc : #ffffff33)
             : (root.primary ? #ffffffee : #ffffff1f));
     transform-scale: touch.pressed && root.active ? 1.05 : 1.0;
-    animate transform-scale { duration: 180ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+    animate transform-scale { duration: Tokens.press; easing: Tokens.ease-out; }
     // Pill buttons, like tvOS.
     border-radius: self.height / 2;
     border-width: 1px;
     border-color: root.active ? #ffffff2e : #ffffff14;
-    animate background { duration: 120ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+    animate background { duration: Tokens.quick; easing: Tokens.ease-out; }
 
     label-text := Text {
         x: 4px * root.s;

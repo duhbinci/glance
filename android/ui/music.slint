@@ -84,7 +84,7 @@ component RoundButton inherits Rectangle {
     background: root.fill-color;
     opacity: !root.enabled ? 0.35 : 1.0;
     transform-scale: ta.pressed && root.enabled ? 1.1 : 1.0;
-    animate opacity, transform-scale { duration: 180ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+    animate opacity, transform-scale { duration: Tokens.press; easing: Tokens.ease-out; }
 
     TransportIcon {
         x: (root.width - self.width) / 2;
@@ -109,7 +109,7 @@ component VolumeButton inherits Rectangle {
 
     background: transparent;
     transform-scale: ta.pressed ? 1.1 : 1.0;
-    animate transform-scale { duration: 160ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+    animate transform-scale { duration: Tokens.press; easing: Tokens.ease-out; }
 
     Rectangle {
         x: (parent.width - self.width) / 2;
@@ -432,7 +432,7 @@ export component MusicPage inherits Rectangle {
     private property <bool> leaving: false;
     private property <float> words: 1;
     private property <duration> words-time: 0ms;
-    animate words { duration: root.words-time; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+    animate words { duration: root.words-time; easing: Tokens.ease-out; }
     private property <string> shown-title: root.leaving ? root.held-title : root.title;
     private property <string> shown-byline: root.leaving ? root.held-byline : root.byline;
     private property <int> title-len: root.shown-title.character-count;
@@ -763,9 +763,9 @@ export component MusicPage inherits Rectangle {
         background: refresh-touch.pressed ? #ffffff3d : #ffffff24;
         border-width: 1px;
         border-color: #ffffff33;
-        animate background { duration: 120ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+        animate background { duration: Tokens.quick; easing: Tokens.ease-out; }
         transform-scale: refresh-touch.pressed ? 0.97 : 1.0;
-        animate transform-scale { duration: 160ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+        animate transform-scale { duration: Tokens.press; easing: Tokens.ease-out; }
 
         Text {
             width: 100%;

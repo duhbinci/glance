@@ -307,6 +307,9 @@ pub fn read_device_snapshot(now: Timestamp, force_sample: bool) -> DeviceSnapsho
         }
     }
     let _ = force_sample;
+    if std::env::var("GLANCE_PREVIEW_STATE").is_ok_and(|states| states.contains("worst")) {
+        return crate::worst::calendar(now);
+    }
     sample_snapshot(now)
 }
 

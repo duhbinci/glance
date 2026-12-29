@@ -197,7 +197,7 @@ export component TvListCard inherits GlassCard {
         Marquee {
             x: root.dot * 2;
             y: 0;
-            width: (parent.width - root.dot * 2) * 0.62;
+            width: (place.visible ? place.x : moment.x) - self.x - Tokens.cqh(root.unit, 2.0);
             height: root.row-h;
             text: item.title;
             font-size: root.row-size;
@@ -205,19 +205,41 @@ export component TvListCard inherits GlassCard {
             text-color: #ffffff;
             active: true;
         }
-        Text {
-            x: root.dot * 2 + (parent.width - root.dot * 2) * 0.64;
+        title-measure := Text {
+            visible: false;
+            text: item.title;
+            font-family: Tokens.font-sans;
+            font-size: root.row-size;
+            font-weight: 500;
+            wrap: no-wrap;
+        }
+        // The time always shows whole; the place only when the title leaves room for it.
+        place := Text {
+            visible: item.source != "" && root.dot * 2 + title-measure.preferred-width + self.width
+                + moment.width + Tokens.cqh(root.unit, 4.0) <= parent.width;
+            x: moment.x - self.width - Tokens.cqh(root.unit, 2.0);
             y: 0;
-            width: (parent.width - root.dot * 2) * 0.36;
+            width: self.preferred-width;
             height: root.row-h;
-            text: item.subtitle;
+            text: item.source;
             font-family: Tokens.font-sans;
             font-size: root.row-size;
             color: #ffffffa6;
-            horizontal-alignment: right;
             vertical-alignment: center;
             wrap: no-wrap;
             overflow: elide;
+        }
+        moment := Text {
+            x: parent.width - self.width;
+            y: 0;
+            width: self.preferred-width;
+            height: root.row-h;
+            text: item.moment;
+            font-family: Tokens.font-sans;
+            font-size: root.row-size;
+            color: #ffffffa6;
+            vertical-alignment: center;
+            wrap: no-wrap;
         }
     }
 }
@@ -232,7 +254,12 @@ export component TvStatCard inherits GlassCard {
     in property <length> unit: 360px;
 
     private property <length> pad: Tokens.cqh(root.unit, 3.6);
-    private property <length> big: Tokens.cqh(root.unit, root.value == "–" ? 7.0 : 10.0);
+    private property <length> unit-gap: Tokens.cqh(root.unit, 0.6);
+    // A wide figure such as 1023.9 MB/s shrinks to stay inside the card.
+    private property <length> room: root.width - root.pad * 2
+        - (root.value-unit == "" ? 0px : unit-measure.preferred-width + root.unit-gap);
+    private property <length> big: root.value == "–" ? Tokens.cqh(root.unit, 7.0)
+        : Tokens.cqh(root.unit, 10.0) * min(1.0, root.room / max(1px, value-measure.preferred-width));
     private property <bool> has-bar: root.bar >= 0;
 
     Text {
@@ -249,6 +276,22 @@ export component TvStatCard inherits GlassCard {
         wrap: no-wrap;
         overflow: elide;
     }
+    value-measure := Text {
+        visible: false;
+        text: root.value;
+        font-family: Tokens.font-sans;
+        font-size: Tokens.cqh(root.unit, 10.0);
+        font-weight: 600;
+        wrap: no-wrap;
+    }
+    unit-measure := Text {
+        visible: false;
+        text: root.value-unit;
+        font-family: Tokens.font-sans;
+        font-size: Tokens.cqh(root.unit, 4.8);
+        font-weight: 600;
+        wrap: no-wrap;
+    }
     value-text := Text {
         x: root.pad;
         y: root.pad + Tokens.cqh(root.unit, 5.6);
@@ -263,7 +306,7 @@ export component TvStatCard inherits GlassCard {
         wrap: no-wrap;
     }
     if root.value != "–" && root.value-unit != "" : Text {
-        x: value-text.x + value-text.preferred-width + Tokens.cqh(root.unit, 0.6);
+        x: value-text.x + value-text.preferred-width + root.unit-gap;
         y: value-text.y + Tokens.cqh(root.unit, 1.6);
         height: Tokens.cqh(root.unit, 9.0);
         text: root.value-unit;
@@ -321,7 +364,7 @@ export component TvPill inherits Rectangle {
     transform-scale: touch.pressed ? 1.06 : 1.0;
     animate transform-scale, drop-shadow-blur, drop-shadow-offset-y, background {
         duration: 200ms;
-        easing: cubic-bezier(0.2, 0.8, 0.2, 1);
+        easing: Tokens.ease-out;
     }
 
     Text {

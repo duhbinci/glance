@@ -12,6 +12,11 @@ import "fonts/Mukta-Medium.ttf";
 import "fonts/Mukta-Bold.ttf";
 
 export global Tokens {
+    // Motion. Everything answers a touch at once and settles softly; pages and the dial use springs.
+    out property <easing> ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    out property <duration> quick: 120ms;
+    out property <duration> press: 160ms;
+
     out property <color> sky-1: #6fa5df;
     out property <color> sky-2: #cfe3f5;
     out property <color> ink: #141414;

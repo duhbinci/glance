@@ -45,7 +45,7 @@ export component Switch inherits Rectangle {
         border-radius: self.height / 2;
         opacity: root.active ? 1.0 : 0.35;
         background: root.on ? #ffffffee : #ffffff24;
-        animate background { duration: 160ms; }
+        animate background { duration: Tokens.press; easing: Tokens.ease-out; }
         Rectangle {
             x: root.on ? parent.width - self.width - 3px * root.s : 3px * root.s;
             y: 3px * root.s;
@@ -53,7 +53,7 @@ export component Switch inherits Rectangle {
             height: 20px * root.s;
             border-radius: self.height / 2;
             background: root.on ? #0d1220 : #eef2f8;
-            animate x { duration: 160ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+            animate x { duration: Tokens.press; easing: Tokens.ease-out; }
         }
     }
     TouchArea {

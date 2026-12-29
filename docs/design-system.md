@@ -74,10 +74,11 @@ Reconciles:
     "easeOut": [0.23, 1.0, 0.32, 1.0],
     "pressDurationMs": 160,
     "pressScale": 0.97,
+    "pageSpring": { "damping": 1.0, "responseSec": 0.35, "startsAtFingerSpeed": true },
     "enterDurationMs": 240,
     "enterMaxDurationMs": 420,
     "staggerMs": 40,
-    "dialSnapDurationMs": 250,
+    "dialSettleDurationMs": [480, 700],
     "marquee": {
       "dwellMs": 2000,
       "speedDpPerSec": 40,

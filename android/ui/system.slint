@@ -13,15 +13,36 @@ component MetricValue inherits Rectangle {
 
     background: transparent;
 
+    // Figures too wide for their column shrink together with their unit.
+    private property <float> fit: min(1.0, root.width
+        / max(1px, value_measure.preferred-width + unit_measure.preferred-width));
+
+    value_measure := Text {
+        visible: false;
+        text: root.value;
+        font-family: Tokens.font-sans;
+        font-size: root.value-size;
+        font-weight: 600;
+        letter-spacing: -root.value-size * 0.04;
+        wrap: no-wrap;
+    }
+    unit_measure := Text {
+        visible: false;
+        text: root.unit;
+        font-family: Tokens.font-sans;
+        font-size: root.unit-size;
+        font-weight: 600;
+        wrap: no-wrap;
+    }
     value_text := Text {
         x: 0;
         y: 0;
         height: root.height;
         text: root.value;
         font-family: Tokens.font-sans;
-        font-size: root.value == "–" ? root.value-size * 0.6 : root.value-size;
+        font-size: root.value == "–" ? root.value-size * 0.6 : root.value-size * root.fit;
         font-weight: root.value == "–" ? 400 : 600;
-        letter-spacing: -root.value-size * 0.04;
+        letter-spacing: -root.value-size * root.fit * 0.04;
         color: root.value == "–" ? #14141488 : root.value-color;
         vertical-alignment: bottom;
         wrap: no-wrap;
@@ -33,7 +54,7 @@ component MetricValue inherits Rectangle {
         visible: root.value != "–";
         text: root.unit;
         font-family: Tokens.font-sans;
-        font-size: root.unit-size;
+        font-size: root.unit-size * root.fit;
         font-weight: 600;
         color: root.value-color;
         vertical-alignment: bottom;
@@ -448,9 +469,9 @@ export component SystemPage inherits Rectangle {
             : root.ink.with-alpha(0.08);
         border-width: 1px;
         border-color: root.ink.with-alpha(0.30);
-        animate background { duration: 120ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+        animate background { duration: Tokens.quick; easing: Tokens.ease-out; }
         transform-scale: refresh-touch.pressed ? 1.06 : 1.0;
-        animate transform-scale { duration: 160ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+        animate transform-scale { duration: Tokens.press; easing: Tokens.ease-out; }
 
         Text {
             width: 100%;

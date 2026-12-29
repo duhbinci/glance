@@ -8,6 +8,8 @@ export component GlassCard inherits Rectangle {
     in property <string> phase: "day";
     in property <length> radius: 28px;
     in property <bool> lifted: false;
+    // Under a finger the card sinks a little, at once.
+    in property <bool> pressed: false;
     // Solid white "focused" fill, used for the selected settings row and primary buttons.
     in property <bool> solid: false;
     // Frosted glass: a pre-blurred copy of the page art, drawn at page coordinates and
@@ -41,10 +43,10 @@ export component GlassCard inherits Rectangle {
     drop-shadow-color: root.lifted ? #00000073 : #00000047;
     drop-shadow-blur: root.lifted ? root.radius * 2.2 : root.radius * 1.4;
     drop-shadow-offset-y: root.lifted ? root.radius * 1.2 : root.radius * 0.7;
-    transform-scale: root.lifted ? 1.06 : 1.0;
+    transform-scale: root.pressed ? 0.97 : root.lifted ? 1.06 : 1.0;
     animate transform-scale, drop-shadow-blur, drop-shadow-offset-y, drop-shadow-color {
-        duration: 260ms;
-        easing: cubic-bezier(0.2, 0.8, 0.2, 1);
+        duration: root.pressed ? Tokens.quick : 240ms;
+        easing: Tokens.ease-out;
     }
 
     // Faint top highlight, like light catching the glass edge.

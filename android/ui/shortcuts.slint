@@ -146,9 +146,9 @@ component ShortcutTile inherits GlassCard {
     private property <length> pad-x: root.portrait ? root.unit * 0.014 : root.unit * 0.0278;
 
     radius: root.unit * 0.034;
-    lifted: ta.pressed;
+    pressed: ta.pressed;
     opacity: root.done ? 0.6 : 1.0;
-    animate opacity { duration: 120ms; }
+    animate opacity { duration: Tokens.quick; easing: Tokens.ease-out; }
 
     ta := TouchArea {
         width: 100%;
@@ -375,7 +375,7 @@ export component ShortcutsPage inherits Rectangle {
             }
         }
         opacity: all_ta.pressed ? 0.7 : 1.0;
-        animate opacity { duration: 160ms; }
+        animate opacity { duration: Tokens.press; easing: Tokens.ease-out; }
 
         HorizontalLayout {
             x: 0;

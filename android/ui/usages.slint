@@ -608,7 +608,7 @@ export component UsagesPage inherits Rectangle {
     out property <float> settle: 1.0;
     private property <duration> settle-time: 0ms;
     private property <string> shown-key: "";
-    animate settle { duration: root.settle-time; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+    animate settle { duration: root.settle-time; easing: Tokens.ease-out; }
     changed featured-key => {
         if (root.shown-key != "") {
             root.settle-time = 0ms;
@@ -633,14 +633,26 @@ export component UsagesPage inherits Rectangle {
         height: root.height;
     }
 
-    if root.portrait || !root.solo : Label {
+    heading := Label {
+        visible: root.portrait || !root.solo;
         x: root.left;
         y: root.top + (root.refresh-size - self.height) / 2;
-        width: root.wide * 0.55;
+        width: root.portrait ? self.preferred-width : root.wide * 0.55;
         size: (root.portrait ? 26px : 22px) * root.s;
         font-weight: 600;
         color: root.portrait ? root.ink : #ffffff;
-        text: "AI Usages" + root.running;
+        text: "AI Usages" + (root.portrait ? "" : root.running);
+    }
+    // Upright there is only room for the short form.
+    if root.portrait && root.running != "" : Label {
+        x: heading.x + heading.width + 10px * root.s;
+        y: heading.y;
+        width: root.wide - heading.width - root.refresh-size - 20px * root.s;
+        height: heading.height;
+        size: 15px * root.s;
+        font-weight: 500;
+        color: root.ink;
+        text: root.working + " running";
     }
 
     if root.count == 0 && !root.rich : Label {
@@ -822,7 +834,7 @@ export component UsagesPage inherits Rectangle {
             border-width: 1px;
             border-color: #ffffff59;
             transform-scale: pill-touch.pressed ? 0.97 : 1.0;
-            animate transform-scale { duration: 140ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+            animate transform-scale { duration: Tokens.quick; easing: Tokens.ease-out; }
 
             Text {
                 width: 100%;
@@ -851,9 +863,9 @@ export component UsagesPage inherits Rectangle {
         background: refresh-touch.pressed ? root.ink.with-alpha(0.16) : root.ink.with-alpha(0.08);
         border-width: 1px;
         border-color: root.ink.with-alpha(0.30);
-        animate background { duration: 120ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+        animate background { duration: Tokens.quick; easing: Tokens.ease-out; }
         transform-scale: refresh-touch.pressed ? 0.97 : 1.0;
-        animate transform-scale { duration: 160ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+        animate transform-scale { duration: Tokens.press; easing: Tokens.ease-out; }
 
         Text {
             width: 100%;

@@ -19,9 +19,9 @@ pub const HAPTIC_STEP: i32 = 0;
 /// Haptic kind for selecting a new city.
 pub const HAPTIC_SELECT: i32 = 2;
 /// Short settle or tap turn, in milliseconds.
-pub const SETTLE_MS: f64 = 240.0;
+pub const SETTLE_MS: f64 = 480.0;
 /// Long settle turn for more than 1.5 hours of dial arc, in milliseconds.
-pub const SETTLE_LONG_MS: f64 = 420.0;
+pub const SETTLE_LONG_MS: f64 = 700.0;
 /// Dial arc turn in hours that switches to the long settle.
 pub const LONG_TURN_HOURS: f64 = 1.5;
 /// A drag starts after this many logical pixels.
@@ -989,13 +989,15 @@ pub fn closest(cities: &[DialCity], pos: f64) -> usize {
     best
 }
 
-/// Quartic ease-out, `t` runs 0..=1.
-pub fn ease_out_quartic(t: f64) -> f64 {
-    let t = t.clamp(0.0, 1.0);
-    1.0 - (1.0 - t).powi(4)
+/// A critically damped spring that starts `offset` from its rest at `speed` per millisecond and
+/// has settled after `duration_ms`.
+pub fn spring(offset: f64, speed: f64, duration_ms: f64, elapsed_ms: f64) -> f64 {
+    // What is left after this many time constants is far below a pixel.
+    let stiffness = 10.0 / duration_ms;
+    (offset + (speed + stiffness * offset) * elapsed_ms) * (-stiffness * elapsed_ms).exp()
 }
 
-/// Settle duration: 420 ms for turns over 1.5 hours of dial, else 240 ms.
+/// Settle duration: longer for turns over 1.5 hours of dial.
 pub fn settle_duration(from: f64, to: f64) -> f64 {
     if (to - from).abs() > LONG_TURN_HOURS {
         SETTLE_LONG_MS
@@ -1052,6 +1054,8 @@ struct DragState {
 struct GlideState {
     from: f64,
     to: f64,
+    /// Dial speed at the start, per millisecond.
+    speed: f64,
     start_ms: f64,
     duration_ms: f64,
 }
@@ -1061,11 +1065,11 @@ impl GlideState {
         if self.duration_ms <= 0.0 {
             return self.to;
         }
-        let k = ((now_ms - self.start_ms) / self.duration_ms).clamp(0.0, 1.0);
-        if k >= 1.0 {
+        if self.done(now_ms) {
             self.to
         } else {
-            self.from + (self.to - self.from) * ease_out_quartic(k)
+            let elapsed = (now_ms - self.start_ms).max(0.0);
+            self.to + spring(self.from - self.to, self.speed, self.duration_ms, elapsed)
         }
     }
 
@@ -1208,7 +1212,7 @@ impl DialSession {
         let target = closest(&track.cities, self.pos + v * FLICK_MS);
         let to = track.cities.get(target).map_or(0.0, |city| city.stop);
         let duration = settle_duration(self.pos, to);
-        self.start_glide(to, now_ms, duration);
+        self.start_glide(to, v, now_ms, duration);
         UpResult {
             dragged: true,
             glide_started: true,
@@ -1222,34 +1226,35 @@ impl DialSession {
         self.idle_deadline_ms = Some(now_ms + IDLE_RETURN_MS);
     }
 
-    fn start_glide(&mut self, to: f64, now_ms: f64, duration_ms: f64) {
+    fn start_glide(&mut self, to: f64, speed: f64, now_ms: f64, duration_ms: f64) {
         let from = self.current_pos(now_ms);
         self.pos = from;
         self.glide = Some(GlideState {
             from,
             to,
+            speed,
             start_ms: now_ms,
             duration_ms,
         });
     }
 
-    /// Tapping a label turns that city to the pointer in 240 ms.
+    /// Tapping a label turns that city to the pointer.
     pub fn tap_city(&mut self, city_index: usize, now_ms: f64, track: &DialTrack) {
         let to = track.cities.get(city_index).map_or(0.0, |city| city.stop);
         let from = self.current_pos(now_ms);
         self.pos = from;
         self.glide = None;
-        self.start_glide(to, now_ms, SETTLE_MS);
+        self.start_glide(to, 0.0, now_ms, SETTLE_MS);
         self.idle_deadline_ms = Some(now_ms + IDLE_RETURN_MS);
     }
 
-    /// Tapping the readout returns to Home in 240 ms.
+    /// Tapping the readout returns to Home.
     pub fn tap_home(&mut self, now_ms: f64, track: &DialTrack) {
         let to = track.home_stop();
         let from = self.current_pos(now_ms);
         self.pos = from;
         self.glide = None;
-        self.start_glide(to, now_ms, SETTLE_MS);
+        self.start_glide(to, 0.0, now_ms, SETTLE_MS);
         self.idle_deadline_ms = Some(now_ms + IDLE_RETURN_MS);
     }
 
@@ -1278,7 +1283,7 @@ impl DialSession {
             self.idle_deadline_ms = None;
             let home = track.home_stop();
             if (self.pos - home).abs() > f64::EPSILON {
-                self.start_glide(home, now_ms, SETTLE_MS);
+                self.start_glide(home, 0.0, now_ms, SETTLE_MS);
             }
         }
         result
@@ -1596,12 +1601,13 @@ mod tests {
     }
 
     #[test]
-    fn glide_is_quartic_ease_out_and_duration_switches_at_one_and_a_half_hours() {
-        assert_eq!(ease_out_quartic(0.0), 0.0);
-        assert!((ease_out_quartic(0.5) - 0.9375).abs() < 1e-12);
-        assert_eq!(ease_out_quartic(1.0), 1.0);
-        assert_eq!(settle_duration(0.0, 1.5), 240.0);
-        assert_eq!(settle_duration(0.0, -1.51), 420.0);
+    fn glide_is_a_spring_at_the_finger_speed_and_long_turns_take_longer() {
+        assert_eq!(spring(-2.0, 0.01, 480.0, 0.0), -2.0);
+        let speed = spring(-2.0, 0.01, 480.0, 0.1) - spring(-2.0, 0.01, 480.0, 0.0);
+        assert!((speed / 0.1 - 0.01).abs() < 1e-4, "starts at {speed}");
+        assert!(spring(-2.0, 0.01, 480.0, 480.0).abs() < 0.002);
+        assert_eq!(settle_duration(0.0, 1.5), SETTLE_MS);
+        assert_eq!(settle_duration(0.0, -1.51), SETTLE_LONG_MS);
     }
 
     #[test]
@@ -1648,7 +1654,7 @@ mod tests {
         assert!(up.dragged && up.glide_started);
         // Settle length is short for a nearby city, long for a long turn.
         let render_before = session.copy_glide_duration();
-        assert_eq!(render_before, Some(240.0));
+        assert_eq!(render_before, Some(SETTLE_MS));
         // A long flick from Home to Sydney uses 420 ms.
         let mut flick = DialSession::new(0.0);
         flick.touch_down(400.0, 0.0);
@@ -1656,7 +1662,7 @@ mod tests {
         flick.drag_to(350.0, 20.0, &track);
         let up = flick.touch_up(30.0, &track);
         assert!(up.dragged);
-        assert_eq!(flick.copy_glide_duration(), Some(420.0));
+        assert_eq!(flick.copy_glide_duration(), Some(SETTLE_LONG_MS));
     }
 
     #[test]
@@ -1676,7 +1682,7 @@ mod tests {
             target > after_first,
             "flick should carry past {after_first} to a later city, got {target}"
         );
-        assert_eq!(duration, 420.0);
+        assert_eq!(duration, SETTLE_LONG_MS);
         // It settles exactly on a stop.
         assert!(
             track
@@ -1772,7 +1778,7 @@ mod tests {
         // At 60 seconds it starts returning Home, then settles there.
         session.advance(61_000.0, &track);
         assert!(session.is_gliding());
-        let done = session.advance(61_240.0, &track);
+        let done = session.advance(61_000.0 + SETTLE_MS, &track);
         assert!(done.finished_glide);
         assert!((session.pos - track.home_stop()).abs() < 1e-9);
     }
@@ -1802,7 +1808,7 @@ mod tests {
 
         let mut session = DialSession::new(track.pos_for_code("SYD").unwrap());
         session.tap_home(0.0, &track);
-        session.advance(240.0, &track);
+        session.advance(SETTLE_MS, &track);
         assert!((session.pos - track.home_stop()).abs() < 1e-9);
     }
 

@@ -22,7 +22,7 @@ component WorldAction inherits Rectangle {
         border-radius: self.width / 2;
         background: root.ink.with-alpha(touch.pressed ? 0.20 : 0.10);
         transform-scale: touch.pressed ? 0.97 : 1.0;
-        animate transform-scale { duration: 160ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+        animate transform-scale { duration: Tokens.press; easing: Tokens.ease-out; }
 
         // Drawn as bars: font glyphs sit off centre.
         if root.plus : Rectangle {
@@ -382,6 +382,8 @@ export component WorldPage inherits Rectangle {
             ? 468px * root.s
             : root.info-top + root.clock-stack + 6px * root.s;
         text: root.world-city;
+        // A long name gives way to the buttons behind it.
+        width: min(self.preferred-width, root.width - root.inset-right - 2 * root.refresh-size - self.x);
         height: (root.portrait ? 36px : 32px) * root.ts;
         vertical-alignment: center;
         font-family: Tokens.font-deva;
@@ -389,7 +391,7 @@ export component WorldPage inherits Rectangle {
         font-weight: 700;
         color: root.info-ink;
         wrap: no-wrap;
-        overflow: clip;
+        overflow: elide;
     }
 
     // Beside the city name, so nothing covers the skyline.

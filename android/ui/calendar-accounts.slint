@@ -41,7 +41,7 @@ component Pill inherits Rectangle {
         : (touch.pressed
             ? (root.primary ? #ffffffcc : #ffffff33)
             : (root.primary ? #ffffffee : #ffffff1f));
-    animate background { duration: 120ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+    animate background { duration: Tokens.quick; easing: Tokens.ease-out; }
 
     label-text := Text {
         x: 4px * root.s;
@@ -167,7 +167,7 @@ component Segment inherits Rectangle {
     horizontal-stretch: 1;
     border-radius: self.height / 2;
     background: root.selected ? #ffffffee : touch.pressed ? #ffffff1f : transparent;
-    animate background { duration: 140ms; }
+    animate background { duration: Tokens.quick; easing: Tokens.ease-out; }
     Text {
         x: 4px;
         width: parent.width - 8px;

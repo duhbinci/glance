@@ -607,6 +607,17 @@ export component FocusPage inherits Rectangle {
     private property <length> row-height: root.row-title * 1.25 + root.row-note * 1.3;
     private property <length> list-h: root.dh - root.inset-bottom - root.list-y - Tokens.cqw(root.dw, 24.0);
 
+    // Keeps the list readable over the dark hills.
+    if root.portrait && root.show-art : Rectangle {
+        x: root.side-x - Tokens.cqw(root.dw, 2.0);
+        y: root.today-y - Tokens.cqw(root.dw, 1.5);
+        width: root.side-w + Tokens.cqw(root.dw, 4.0);
+        height: root.list-y - self.y + Tokens.cqw(root.dw, 3.0)
+            + (root.focus-sessions.length == 0 ? root.row-title * 1.3
+                : min(max(0px, root.list-h), root.focus-sessions.length * (root.row-height + root.row-gap)));
+        border-radius: Tokens.cqw(root.dw, 3.0);
+        background: root.phase == "night" ? #0a1020a6 : #ffffffa6;
+    }
     if root.portrait : Text {
         x: root.side-x;
         y: root.today-y;

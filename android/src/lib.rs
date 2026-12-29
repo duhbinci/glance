@@ -44,6 +44,7 @@ pub mod weather;
 pub mod work;
 pub mod world_dial;
 pub mod world_page;
+mod worst;
 
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 pub mod ui {

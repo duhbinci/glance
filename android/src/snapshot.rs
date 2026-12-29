@@ -202,6 +202,8 @@ pub fn render_to_png(path: &Path, options: &Options) -> Result<(), SnapshotError
 /// sample OpenCode Go usage on the AI Usages page, `usages-one`, `usages-two`
 /// and `usages-pinned` show three sample providers there (all but the first with a sample week of
 /// activity, `usages-activity` only that), `system` shows sample helper figures,
+/// `worst` fills every page with the longest, shortest and largest data that can arrive
+/// (`worst-server` the server screen), `one` with single items,
 /// `sessions` and `ship` fill those pages with sample GitHub data, `keys` opens
 /// Settings > API keys, `overcast` gives Home an overcast sky, `provision` opens the "Save a secret?" confirmation with sample values.
 fn preview_hook(ui: &GlanceApp, at: Option<glance_core::Timestamp>) {
@@ -213,6 +215,12 @@ fn preview_hook(ui: &GlanceApp, at: Option<glance_core::Timestamp>) {
 
 fn preview_states(ui: &GlanceApp, states: &str, now: glance_core::Timestamp) {
     for state in states.split(',') {
+        match state.trim() {
+            "worst" => crate::worst::apply(ui, now),
+            "worst-server" => crate::worst::apply_server(ui),
+            "one" => crate::worst::apply_one(ui, now),
+            _ => {}
+        }
         if state.trim() == "keys" {
             ui.set_keys_open(true);
         }
@@ -524,6 +532,19 @@ mod tests {
         assert_eq!(component.get_usage_featured().row_count(), 1);
         assert_eq!(component.get_music_title().as_str(), "Blue in Green");
         assert!(component.get_keys_open());
+    }
+
+    #[test]
+    fn the_worst_data_keeps_its_figures_readable() {
+        let ui = crate::test_platform::test_ui();
+        preview_states(&ui, "worst,worst-server", glance_core::Timestamp::now());
+        let row = ui.get_ship_shipped().row_data(1).unwrap();
+        assert_eq!(row.subtitle.as_str(), "x #1 \u{b7} 1 min ago");
+        let row = ui.get_ship_shipped().row_data(0).unwrap();
+        assert!(row.source.ends_with("\u{2026} #184213"), "{}", row.source);
+        assert_eq!(ui.get_ship_shipped().row_count(), 4);
+        preview_states(&ui, "one", glance_core::Timestamp::now());
+        assert_eq!(ui.get_ship_failed().row_count(), 1);
     }
 
     #[test]

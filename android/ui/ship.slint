@@ -224,7 +224,7 @@ export component ShipPage inherits Rectangle {
         page-h: root.height;
         unit: root.dh;
         title: "Shipped";
-        count: root.shipped.length > 0 ? "\{root.shipped.length}" : "";
+        // Only the latest few are listed, so the card has no count; the big figure is today's.
         items: root.shipped;
         empty-text: "Nothing merged yet";
     }
@@ -256,7 +256,7 @@ export component ShipPage inherits Rectangle {
         unit: root.dh;
         // With nothing broken, this card shows the review queue instead.
         title: root.show-queue ? "On GitHub" : "Failed actions";
-        count: root.show-queue ? "\{root.queue.length}" : root.failed.length > 0 ? "\{root.failed.length}" : "";
+        count: "";
         items: root.show-queue ? root.queue : root.failed;
         empty-text: "All green";
     }
@@ -274,9 +274,9 @@ export component ShipPage inherits Rectangle {
             : root.ink.with-alpha(0.08);
         border-width: 1px;
         border-color: root.ink.with-alpha(0.30);
-        animate background { duration: 120ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+        animate background { duration: Tokens.quick; easing: Tokens.ease-out; }
         transform-scale: refresh-touch.pressed ? 1.06 : 1.0;
-        animate transform-scale { duration: 160ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+        animate transform-scale { duration: Tokens.press; easing: Tokens.ease-out; }
 
         Text {
             width: 100%;
