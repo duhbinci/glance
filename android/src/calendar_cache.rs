@@ -153,7 +153,6 @@ fn hex_to_u32(text: &str) -> Option<u32> {
 fn provider_for_kind(kind: ProviderKind) -> Provider {
     match kind {
         ProviderKind::Device => Provider::Phone,
-        ProviderKind::Microsoft => Provider::Microsoft,
         ProviderKind::CalDav => Provider::ICloud,
         ProviderKind::Ics => Provider::Ics,
     }
@@ -162,7 +161,6 @@ fn provider_for_kind(kind: ProviderKind) -> Provider {
 fn default_color(kind: ProviderKind) -> u32 {
     match kind {
         ProviderKind::Device => 0x25_63_eb,
-        ProviderKind::Microsoft => 0x0f_6c_bd,
         ProviderKind::CalDav => 0x16_a3_4a,
         ProviderKind::Ics => 0xd9_77_06,
     }
@@ -411,7 +409,8 @@ mod tests {
 
     #[test]
     fn direct_provider_events_and_colours_reach_calendar_and_home() {
-        let mut account = AccountSettings::microsoft("Work", None).unwrap();
+        let mut account =
+            AccountSettings::caldav("Work", "https://dav.example.test/", "me").unwrap();
         account
             .set_calendar_prefs("cal-1", "Work", Some("#112233".to_owned()), false, true)
             .unwrap();
@@ -433,7 +432,7 @@ mod tests {
         merge_snapshot(&mut snapshot, &data);
 
         assert_eq!(snapshot.accounts.len(), 1);
-        assert_eq!(snapshot.accounts[0].provider, Provider::Microsoft);
+        assert_eq!(snapshot.accounts[0].provider, Provider::ICloud);
         assert_eq!(snapshot.accounts[0].state, SignInState::Connected);
         assert_eq!(snapshot.calendars.len(), 1);
         assert_eq!(snapshot.calendars[0].name, "Work");

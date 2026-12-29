@@ -387,7 +387,7 @@ export component CalendarPage inherits Rectangle {
             height: Tokens.cqh(root.unit, 16.0);
             text: root.permission-needed
                 ? "Allow calendar access, then add a Google account in Android's own account screen."
-                : "Tap Accounts / sign in to add a Google account on the phone or sign in directly to Microsoft, iCloud, CalDAV or ICS.";
+                : "Tap Accounts / sign in to add a Google account on the phone or add iCloud, CalDAV or an ICS link.";
             font-family: Tokens.font-sans;
             font-size: Tokens.text-small(root.unit);
             font-weight: 500;
@@ -573,7 +573,7 @@ export component CalendarPage inherits Rectangle {
         height: Tokens.cqh(root.dh, 12.0);
         text: root.permission-needed
             ? "Allow calendar access, then add a Google account in Android's own account screen."
-            : "Add a Google account on the phone, or sign in to Microsoft, iCloud, CalDAV or ICS.";
+            : "Add a Google account on the phone, or add iCloud, CalDAV or an ICS link.";
         font-family: Tokens.font-sans;
         font-size: Tokens.cqh(root.dh, 4.0);
         color: #ffffffa6;

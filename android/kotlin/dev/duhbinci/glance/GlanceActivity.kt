@@ -74,7 +74,7 @@ class GlanceActivity : NativeActivity() {
         init {
             // NativeActivity opens the library itself, which does not register its JNI methods with the
             // app class loader. Loading it here lets the `external fun` calls (permission, location and
-            // OAuth results) find their Rust implementations instead of throwing UnsatisfiedLinkError.
+            // scan results) find their Rust implementations instead of throwing UnsatisfiedLinkError.
             try {
                 System.loadLibrary("glance_android")
             } catch (_: UnsatisfiedLinkError) {
@@ -175,23 +175,6 @@ class GlanceActivity : NativeActivity() {
                 if (!activity.isFinishing && !activity.isDestroyed) {
                     activity.showAppDrawer()
                 }
-            }
-        }
-
-        /** Opens the browser for a calendar sign-in URL. */
-        @JvmStatic
-        fun openSignIn(urlText: String): Boolean {
-            val activity = instance ?: return false
-            if (activity.isFinishing || activity.isDestroyed) return false
-            return try {
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(urlText)).apply {
-                    addCategory(Intent.CATEGORY_BROWSABLE)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                activity.startActivity(intent)
-                true
-            } catch (_: Exception) {
-                false
             }
         }
 
@@ -459,7 +442,6 @@ class GlanceActivity : NativeActivity() {
         }
         installReceiverRegistered = true
         SystemUi.configure(window)
-        handleOAuthRedirect(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -468,18 +450,6 @@ class GlanceActivity : NativeActivity() {
         recordLaunch(intent)
         if (isHomeIntent(intent)) {
             closeDrawer()
-        }
-        handleOAuthRedirect(intent)
-    }
-
-    private fun handleOAuthRedirect(intent: Intent?) {
-        val data = intent?.data ?: return
-        if (data.scheme == "glance" && data.host == "oauth") {
-            try {
-                nativeOnOAuthRedirect(data.toString())
-            } catch (_: Throwable) {
-                // The Rust side may not be loaded yet; the redirect can be retried manually.
-            }
         }
     }
 
@@ -528,8 +498,6 @@ class GlanceActivity : NativeActivity() {
         }
         super.onDestroy()
     }
-
-    private external fun nativeOnOAuthRedirect(url: String)
 
     private external fun nativeOnPermissionResult(requestId: Int, granted: Boolean)
 

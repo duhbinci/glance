@@ -12,8 +12,6 @@ pub const MAX_RANGE_DAYS: i64 = 3660;
 pub enum ProviderKind {
     /// Google accounts read through Android's system calendar.
     Device,
-    /// Outlook.com and Microsoft 365 through Microsoft Graph.
-    Microsoft,
     /// iCloud, Nextcloud, Fastmail and other CalDAV servers.
     CalDav,
     /// A read-only ICS link kept as a fallback.
@@ -25,7 +23,6 @@ impl ProviderKind {
     pub fn label(self) -> &'static str {
         match self {
             Self::Device => "System calendar",
-            Self::Microsoft => "Microsoft",
             Self::CalDav => "CalDAV",
             Self::Ics => "ICS link",
         }
@@ -352,7 +349,6 @@ mod tests {
     #[test]
     fn provider_labels_and_status_visibility() {
         assert_eq!(ProviderKind::Device.label(), "System calendar");
-        assert_eq!(ProviderKind::Microsoft.label(), "Microsoft");
         assert_eq!(ProviderKind::CalDav.label(), "CalDAV");
         assert_eq!(ProviderKind::Ics.label(), "ICS link");
         assert_eq!(EventStatus::default(), EventStatus::Accepted);

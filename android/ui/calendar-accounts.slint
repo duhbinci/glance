@@ -1,4 +1,4 @@
-// Calendar accounts screen: Google/phone accounts, Microsoft, iCloud/CalDAV and ICS links.
+// Calendar accounts screen: Google/phone accounts, iCloud/CalDAV and ICS links.
 // Same tvOS look as Settings: title column with Done on the left, frosted cards on the right.
 
 import { Tokens } from "tokens.slint";
@@ -9,7 +9,6 @@ export struct AccountRowData {
     label: string,
     provider: string,
     status: string,
-    needs-sign-in: bool,
     enabled: bool,
 }
 
@@ -199,30 +198,20 @@ export component CalendarAccountsPage inherits Rectangle {
     in property <[CalendarRowData]> calendars: [];
     in property <string> selected-account: "";
     in property <string> status-message: "";
-    in property <string> empty-hint: "Add Microsoft, iCloud/CalDAV or an ICS link.";
+    in property <string> empty-hint: "Add iCloud/CalDAV or an ICS link.";
     in property <bool> busy: false;
-    in property <bool> sign-in-pending: false;
-    in property <string> sign-in-url: "";
-    in property <string> microsoft-client-id: "";
-    in-out property <string> add-mode: "microsoft";
+    in-out property <string> add-mode: "caldav";
     in-out property <string> add-label;
-    in-out property <string> add-tenant: "common";
     in-out property <string> add-server: "https://caldav.icloud.com/";
     in-out property <string> add-username;
     in-out property <string> add-password;
     in-out property <string> add-url;
-    in-out property <string> redirect-url;
-    in-out property <string> client-id-input: "";
 
     callback close-requested();
     callback select-account(string);
     callback remove-account(string);
-    callback begin-sign-in(string);
-    callback complete-sign-in(string);
-    callback add-microsoft(string, string);
     callback add-caldav(string, string, string, string);
     callback add-ics(string, string);
-    callback save-microsoft-client-id(string);
     callback toggle-hidden(string, string);
     callback toggle-home(string, string);
     callback cycle-color(string, string);
@@ -246,7 +235,6 @@ export component CalendarAccountsPage inherits Rectangle {
     private property <length> list-y: root.inset-top + root.header-h;
     private property <length> gap: 12px * root.s;
     private property <length> side-x: root.inset-left + root.gutter;
-    private property <bool> advanced: false;
 
     Image {
         width: 100%;
@@ -436,14 +424,9 @@ export component CalendarAccountsPage inherits Rectangle {
                         Pill {
                             s: root.s;
                             max-height: Tokens.touch-size(root.s);
-                            label: account.needs-sign-in ? "Sign in" : "Remove";
-                            primary: account.needs-sign-in;
+                            label: "Remove";
                             clicked => {
-                                if (account.needs-sign-in) {
-                                    root.begin-sign-in(account.id);
-                                } else {
-                                    root.remove-account(account.id);
-                                }
+                                root.remove-account(account.id);
                             }
                         }
                     }
@@ -529,7 +512,7 @@ export component CalendarAccountsPage inherits Rectangle {
                 }
             }
 
-            // Microsoft, iCloud/CalDAV and ICS links.
+            // iCloud/CalDAV and ICS links.
             Card {
                 s: root.s;
                 title: "OTHER ACCOUNTS";
@@ -539,12 +522,6 @@ export component CalendarAccountsPage inherits Rectangle {
                     HorizontalLayout {
                         padding: 4px * root.s;
                         spacing: 4px * root.s;
-                        Segment {
-                            s: root.s;
-                            label: "Microsoft";
-                            selected: root.add-mode == "microsoft";
-                            clicked => { root.set-add-mode("microsoft"); }
-                        }
                         Segment {
                             s: root.s;
                             label: root.wide ? "iCloud · CalDAV" : "iCloud";
@@ -565,38 +542,6 @@ export component CalendarAccountsPage inherits Rectangle {
                     label: "Name";
                     placeholder: "For example Work";
                     text <=> root.add-label;
-                }
-
-                if root.add-mode == "microsoft" : VerticalLayout {
-                    spacing: 10px * root.s;
-                    Field {
-                        s: root.s;
-                        label: "Organisation";
-                        placeholder: "common, or your company domain";
-                        text <=> root.add-tenant;
-                    }
-                    Body {
-                        s: root.s;
-                        muted: true;
-                        text: "Signs in through your browser. Glance only reads your calendar.";
-                    }
-                    HorizontalLayout {
-                        spacing: 8px * root.s;
-                        alignment: start;
-                        Pill {
-                            s: root.s;
-                            label: "Sign in";
-                            primary: true;
-                            active: !root.busy;
-                            clicked => { root.add-microsoft(root.add-label, root.add-tenant); }
-                        }
-                        if root.sign-in-pending : Pill {
-                            s: root.s;
-                            label: "Open sign-in page again";
-                            active: !root.busy;
-                            clicked => { root.begin-sign-in(root.selected-account); }
-                        }
-                    }
                 }
 
                 if root.add-mode == "caldav" : VerticalLayout {
@@ -643,7 +588,7 @@ export component CalendarAccountsPage inherits Rectangle {
                     Body {
                         s: root.s;
                         muted: true;
-                        text: "Useful when your company blocks Microsoft sign-in.";
+                        text: "For Outlook, Microsoft 365 and any other calendar that can publish an ICS link.";
                     }
                     HorizontalLayout {
                         alignment: start;
@@ -653,82 +598,6 @@ export component CalendarAccountsPage inherits Rectangle {
                             primary: true;
                             active: !root.busy;
                             clicked => { root.add-ics(root.add-label, root.add-url); }
-                        }
-                    }
-                }
-
-                // Advanced: manual redirect paste and custom Microsoft app id.
-                if root.add-mode == "microsoft" : Rectangle {
-                    min-height: Tokens.touch-size(root.s);
-                    HorizontalLayout {
-                        spacing: 8px * root.s;
-                        Text {
-                            text: "Advanced";
-                            font-family: Tokens.font-sans;
-                            font-size: 14px * root.s;
-                            font-weight: 600;
-                            color: #aab4c0;
-                            vertical-alignment: center;
-                            horizontal-stretch: 0;
-                        }
-                        Rectangle {
-                          width: 12px * root.s;
-                          horizontal-stretch: 0;
-                          Path {
-                            width: 12px * root.s;
-                            height: 12px * root.s;
-                            viewbox-width: 10;
-                            viewbox-height: 10;
-                            fill: transparent;
-                            stroke: #aab4c0;
-                            stroke-width: 1.8px * root.s;
-                            stroke-line-cap: round;
-                            stroke-line-join: round;
-                            commands: root.advanced ? "M1 3 L5 7 L9 3" : "M3 1 L7 5 L3 9";
-                          }
-                        }
-                        Rectangle { horizontal-stretch: 1; }
-                    }
-                    TouchArea {
-                        clicked => { root.advanced = !root.advanced; }
-                    }
-                }
-                if root.add-mode == "microsoft" && root.advanced : VerticalLayout {
-                    spacing: 10px * root.s;
-                    if root.sign-in-pending : Body {
-                        s: root.s;
-                        muted: true;
-                        text: root.sign-in-url;
-                        wrap: word-wrap;
-                        max-lines: 2;
-                    }
-                    Field {
-                        s: root.s;
-                        label: "Redirect address";
-                        placeholder: "Paste it here if the browser did not come back";
-                        text <=> root.redirect-url;
-                    }
-                    HorizontalLayout {
-                        alignment: start;
-                        Pill {
-                            s: root.s;
-                            label: "Complete sign-in";
-                            active: root.sign-in-pending && !root.busy;
-                            clicked => { root.complete-sign-in(root.redirect-url); }
-                        }
-                    }
-                    Field {
-                        s: root.s;
-                        label: "Company app id";
-                        placeholder: "Only if your IT team gave you one";
-                        text <=> root.client-id-input;
-                    }
-                    HorizontalLayout {
-                        alignment: start;
-                        Pill {
-                            s: root.s;
-                            label: "Save app id";
-                            clicked => { root.save-microsoft-client-id(root.client-id-input); }
                         }
                     }
                 }

@@ -242,7 +242,7 @@ Starts once GL-17 and GL-18 are verified working on the phone.
 
 Deferred findings from the similar-bug scan; fix after GL-17/GL-18 are verified.
 
-- [x] Microsoft sign-in token exchange off the UI thread (`accounts.rs::complete_microsoft_redirect`)
+- [x] Microsoft sign-in removed; Outlook and Microsoft 365 use an ICS link. A saved Microsoft account and its login are cleaned up on the first start
 - [x] `add_provisioned` no longer builds a blocking client on the UI thread
 - [x] Device-calendar snapshot fetched off the UI thread (1 s ticker path)
 - [x] Calendar cache JSON (≤ 4 MB) load/save off the UI thread

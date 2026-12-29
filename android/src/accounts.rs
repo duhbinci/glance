@@ -1,16 +1,16 @@
-//! Calendar account settings screen, encrypted credential vault and sign-in flows.
+//! Calendar account settings screen and encrypted credential vault.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use glance_calendar::{
-    AccountRow, AppSettings, CalendarError, CalendarRow, CredentialVault, MicrosoftSignInStart,
-    SecretString, SettingsView, SyncReport, TimeRange, add_caldav_account_checked, add_ics_account,
-    add_microsoft_account, begin_microsoft_sign_in, remove_account, set_calendar_prefs, sync_all,
+    AccountRow, AppSettings, CalendarError, CalendarRow, CredentialVault, SecretString,
+    SettingsView, SyncReport, TimeRange, add_caldav_account_checked, add_ics_account,
+    remove_account, set_calendar_prefs, sync_all,
 };
 use glance_core::Timestamp;
 use slint::{Color, ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
@@ -24,81 +24,6 @@ use crate::ui::{AccountRowData, CalendarRowData};
 const ACCOUNT_FILE: &str = "calendar-accounts.json";
 const VAULT_DIR: &str = "calendar-vault";
 const CALENDAR_SYNC_DAYS: i64 = 30;
-const SIGN_IN_TIMEOUT_SECONDS: i64 = 600;
-
-static OAUTH_REDIRECT: OnceLock<Mutex<Option<String>>> = OnceLock::new();
-
-fn pending_redirect_slot() -> &'static Mutex<Option<String>> {
-    OAUTH_REDIRECT.get_or_init(|| Mutex::new(None))
-}
-
-/// Stores an OAuth redirect received by the Android activity. Bounded and never logged.
-pub fn store_oauth_redirect(url: &str) -> bool {
-    if url.len() > 8192 || !url.starts_with("glance://oauth/") || url.chars().any(char::is_control)
-    {
-        return false;
-    }
-    let slot = pending_redirect_slot();
-    let mut guard = slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    *guard = Some(url.to_owned());
-    true
-}
-
-fn take_oauth_redirect() -> Option<String> {
-    let slot = pending_redirect_slot();
-    let mut guard = slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    guard.take()
-}
-
-#[cfg(target_os = "android")]
-#[allow(unsafe_code)]
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_duhbinci_glance_GlanceActivity_nativeOnOAuthRedirect<'local>(
-    mut unowned_env: jni::EnvUnowned<'local>,
-    _activity: jni::objects::JObject<'local>,
-    url: jni::objects::JString<'local>,
-) {
-    unowned_env
-        .with_env(|env| -> jni::errors::Result<()> {
-            let text = url.try_to_string(env)?;
-            let _ = store_oauth_redirect(&text);
-            Ok(())
-        })
-        .resolve::<jni::errors::ThrowRuntimeExAndDefault>();
-}
-
-#[cfg(target_os = "android")]
-fn open_browser(url: &str) -> bool {
-    if url.len() > 8192 || url.chars().any(char::is_control) {
-        return false;
-    }
-    let Ok(vm) = jni::JavaVM::singleton() else {
-        return false;
-    };
-    let result = vm.attach_current_thread(|env| -> jni::errors::Result<bool> {
-        let string = env.new_string(url)?;
-        let class = crate::android_bridge::activity_class_for(env)?;
-        let value = env.call_static_method(
-            class,
-            jni::jni_str!("openSignIn"),
-            jni::jni_sig!("(Ljava/lang/String;)Z"),
-            &[jni::JValue::Object(&string)],
-        )?;
-        value.z()
-    });
-    match result {
-        Ok(launched) => launched,
-        Err(error) => {
-            eprintln!("Glance: browser sign-in bridge failed: {error}");
-            false
-        }
-    }
-}
-
-#[cfg(not(target_os = "android"))]
-fn open_browser(_url: &str) -> bool {
-    false
-}
 
 /// Credential vault backed by the platform SecretStore file, one encrypted map for all calendars.
 ///
@@ -284,21 +209,6 @@ struct PendingCaldav {
     receiver: std::sync::mpsc::Receiver<Result<Vec<glance_calendar::CalendarInfo>, String>>,
 }
 
-/// Outcome of a Microsoft token exchange run on a worker thread, delivered to the UI thread.
-enum TokenExchange {
-    /// The blocking HTTPS client could not be built.
-    Unavailable(glance_calendar::HttpError),
-    /// The exchange or token encoding failed.
-    Failed(CalendarError),
-    /// Serialized OAuth tokens ready to store in the vault.
-    Tokens(String),
-}
-
-struct PendingSignIn {
-    start: MicrosoftSignInStart,
-    receiver: std::sync::mpsc::Receiver<TokenExchange>,
-}
-
 struct AccountState {
     path: PathBuf,
     settings: AppSettings,
@@ -306,13 +216,9 @@ struct AccountState {
     adding: bool,
     selected_account: String,
     message: String,
-    pending: Option<MicrosoftSignInStart>,
-    pending_until: Option<i64>,
-    pending_sign_in: Option<PendingSignIn>,
     pending_caldav: Option<PendingCaldav>,
     pending_sync:
         Option<std::sync::mpsc::Receiver<(AppSettings, Result<SyncReport, CalendarError>)>>,
-    sign_in_url: String,
     read_only: bool,
     busy: bool,
     events: Vec<glance_calendar::Event>,
@@ -379,7 +285,6 @@ fn account_rows(view: &SettingsView) -> Vec<AccountRowData> {
             label: SharedString::from(row.label.as_str()),
             provider: SharedString::from(row.provider.as_str()),
             status: SharedString::from(row.status.as_str()),
-            needs_sign_in: row.needs_sign_in,
             enabled: row.enabled,
         })
         .collect()
@@ -428,10 +333,7 @@ fn apply_to_ui(ui: &GlanceApp, state: &AccountState) {
     ui.set_empty_hint(SharedString::from(
         "Tap Add Google account (Android's own screen), or sign in below.",
     ));
-    ui.set_sign_in_pending(state.pending.is_some());
-    ui.set_sign_in_url(SharedString::from(state.sign_in_url.as_str()));
     ui.set_busy(state.busy);
-    ui.set_microsoft_client_id(SharedString::from(view.microsoft_client_id.as_str()));
 }
 
 fn message_for_error(error: &CalendarError) -> String {
@@ -727,256 +629,6 @@ fn finish_sync(
     apply_to_ui(ui, guard);
 }
 
-fn microsoft_exchange_config(
-    settings: &AppSettings,
-    account: &glance_calendar::AccountSettings,
-) -> Result<glance_calendar::MicrosoftConfig, CalendarError> {
-    match &account.config {
-        glance_calendar::ProviderConfig::Microsoft {
-            tenant,
-            redirect_uri,
-            ..
-        } => glance_calendar::MicrosoftConfig::new(
-            settings.microsoft_client_id(),
-            if tenant.trim().is_empty() {
-                glance_calendar::DEFAULT_MICROSOFT_TENANT.to_owned()
-            } else {
-                tenant.clone()
-            },
-            if redirect_uri.trim().is_empty() {
-                glance_calendar::DEFAULT_MICROSOFT_REDIRECT_URI.to_owned()
-            } else {
-                redirect_uri.clone()
-            },
-        ),
-        _ => Err(CalendarError::Storage(
-            "account is not a Microsoft account".to_owned(),
-        )),
-    }
-}
-
-/// Network half of [`glance_calendar::complete_microsoft_sign_in`], run on a worker thread with
-/// plain-data snapshots so the UI thread never blocks or shares the vault.
-fn exchange_microsoft_tokens(
-    client: &glance_calendar::BlockingHttpClient,
-    settings: &AppSettings,
-    pending: &MicrosoftSignInStart,
-    redirect_url: &str,
-    now: Timestamp,
-) -> Result<String, CalendarError> {
-    let account = settings
-        .account(&pending.account_id)
-        .cloned()
-        .ok_or_else(|| CalendarError::Storage("account was not found".to_owned()))?;
-    let config = microsoft_exchange_config(settings, &account)?;
-    let code = glance_calendar::parse_redirect(redirect_url, pending.pkce.state())?;
-    let tokens =
-        glance_calendar::exchange_code(client, &config, &pending.pkce, code.code.as_str(), now)?;
-    tokens.to_vault_json()
-}
-
-/// Applies a finished token exchange to the account screen. Tokens are stored first, off the UI
-/// thread.
-fn finish_microsoft_redirect(
-    ui: &GlanceApp,
-    state: &Rc<RefCell<AccountState>>,
-    pending: MicrosoftSignInStart,
-    outcome: TokenExchange,
-) {
-    let error = match outcome {
-        TokenExchange::Unavailable(error) => {
-            let message = message_for_error(&CalendarError::Http(error));
-            crate::logs::record("calendar", &message);
-            let mut guard = state.borrow_mut();
-            guard.message = message;
-            apply_to_ui(ui, &guard);
-            return;
-        }
-        TokenExchange::Failed(error) => error,
-        TokenExchange::Tokens(serialized) => {
-            let id = pending.account_id;
-            let job_id = id.clone();
-            let state = state.clone();
-            let handle = state.clone();
-            with_vault(
-                ui,
-                &handle,
-                move |_, vault| vault.store(&job_id, &SecretString::new(serialized)),
-                move |ui, stored| {
-                    let stored = stored.unwrap_or_else(|| {
-                        Err(CalendarError::Storage("secret storage stopped".to_owned()))
-                    });
-                    match stored {
-                        Ok(()) => finish_sign_in(ui, &mut state.borrow_mut(), &id),
-                        Err(error) => fail_sign_in(ui, &mut state.borrow_mut(), &error),
-                    }
-                },
-            );
-            return;
-        }
-    };
-    fail_sign_in(ui, &mut state.borrow_mut(), &error);
-}
-
-fn finish_sign_in(ui: &GlanceApp, guard: &mut AccountState, account_id: &str) {
-    if let Some(account) = guard.settings.account_mut(account_id) {
-        account.status = glance_calendar::AccountStatus::Ready { last_sync: None };
-    }
-    guard.pending = None;
-    guard.pending_until = None;
-    guard.sign_in_url.clear();
-    guard.message = "Microsoft account signed in".to_owned();
-    guard.selected_account = account_id.to_owned();
-    guard.persist();
-    guard.select_default();
-    apply_to_ui(ui, guard);
-}
-
-fn fail_sign_in(ui: &GlanceApp, guard: &mut AccountState, error: &CalendarError) {
-    guard.pending = None;
-    guard.pending_until = None;
-    let message = message_for_error(error);
-    crate::logs::record("calendar", &message);
-    guard.message = message;
-    guard.select_default();
-    apply_to_ui(ui, guard);
-}
-
-fn complete_microsoft_redirect(
-    ui: &GlanceApp,
-    state: &Rc<RefCell<AccountState>>,
-    timer: &Rc<Timer>,
-    redirect_url: &str,
-) {
-    let (pending, settings, in_flight) = {
-        let Ok(guard) = state.try_borrow() else {
-            return;
-        };
-        (
-            guard.pending.clone(),
-            guard.settings.clone(),
-            guard.pending_sign_in.is_some(),
-        )
-    };
-    let Some(pending) = pending else {
-        if let Ok(mut guard) = state.try_borrow_mut() {
-            crate::logs::record("calendar", "No Microsoft sign-in is waiting");
-            guard.message = "No Microsoft sign-in is waiting".to_owned();
-            apply_to_ui(ui, &guard);
-        }
-        return;
-    };
-    if in_flight {
-        return;
-    }
-    let redirect_url = redirect_url.to_owned();
-    let now = Timestamp::now();
-    let worker_pending = pending.clone();
-    let (sender, receiver) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let outcome = match glance_calendar::BlockingHttpClient::new() {
-            Ok(client) => match exchange_microsoft_tokens(
-                &client,
-                &settings,
-                &worker_pending,
-                &redirect_url,
-                now,
-            ) {
-                Ok(tokens) => TokenExchange::Tokens(tokens),
-                Err(error) => TokenExchange::Failed(error),
-            },
-            Err(error) => TokenExchange::Unavailable(error),
-        };
-        let _ = sender.send(outcome);
-    });
-    if let Ok(mut guard) = state.try_borrow_mut() {
-        guard.pending_sign_in = Some(PendingSignIn {
-            start: pending,
-            receiver,
-        });
-    }
-    let timer_weak = Rc::downgrade(timer);
-    let state = state.clone();
-    let weak = ui.as_weak();
-    timer.start(TimerMode::Repeated, Duration::from_millis(150), move || {
-        let Some(ui) = weak.upgrade() else {
-            if let Some(timer) = timer_weak.upgrade() {
-                timer.stop();
-            }
-            return;
-        };
-        let Ok(mut guard) = state.try_borrow_mut() else {
-            return;
-        };
-        let Some(pending) = guard.pending_sign_in.as_ref() else {
-            if let Some(timer) = timer_weak.upgrade() {
-                timer.stop();
-            }
-            return;
-        };
-        let outcome = match pending.receiver.try_recv() {
-            Ok(outcome) => outcome,
-            Err(std::sync::mpsc::TryRecvError::Empty) => return,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => TokenExchange::Failed(
-                CalendarError::SignInFailed("token exchange stopped".to_owned()),
-            ),
-        };
-        let Some(pending) = guard.pending_sign_in.take() else {
-            return;
-        };
-        drop(guard);
-        finish_microsoft_redirect(&ui, &state, pending.start, outcome);
-        if let Some(timer) = timer_weak.upgrade() {
-            timer.stop();
-        }
-    });
-}
-
-fn start_poll(
-    ui: &GlanceApp,
-    state: Rc<RefCell<AccountState>>,
-    timer: Rc<Timer>,
-    sign_in_timer: Rc<Timer>,
-) {
-    let weak = ui.as_weak();
-    let timer_handle = timer.clone();
-    timer.start(TimerMode::Repeated, Duration::from_millis(500), move || {
-        let Some(ui) = weak.upgrade() else {
-            timer_handle.stop();
-            return;
-        };
-        let Ok(guard) = state.try_borrow() else {
-            // A sign-in or sync is using the state; retry on the next tick instead of losing the redirect.
-            return;
-        };
-        let pending_until = guard.pending_until;
-        let pending = guard.pending.is_some();
-        drop(guard);
-        if !pending {
-            let _ = take_oauth_redirect();
-            timer_handle.stop();
-            return;
-        }
-        if pending_until.is_some_and(|until| Timestamp::now().as_second() > until) {
-            let _ = take_oauth_redirect();
-            if let Ok(mut guard) = state.try_borrow_mut() {
-                guard.pending = None;
-                guard.pending_until = None;
-                guard.sign_in_url.clear();
-                crate::logs::record("calendar", "Sign-in timed out; start again");
-                guard.message = "Sign-in timed out; start again".to_owned();
-                apply_to_ui(&ui, &guard);
-            }
-            timer_handle.stop();
-            return;
-        }
-        if let Some(redirect) = take_oauth_redirect() {
-            complete_microsoft_redirect(&ui, &state, &sign_in_timer, &redirect);
-            timer_handle.stop();
-        }
-    });
-}
-
 /// Checks a CalDAV login and adds the account, both off the UI thread.
 fn start_caldav_add(
     ui: &GlanceApp,
@@ -1083,8 +735,6 @@ fn start_caldav_add(
 #[derive(Clone)]
 pub struct AccountRuntime {
     _state: Rc<RefCell<AccountState>>,
-    _timer: Rc<Timer>,
-    _sign_in_timer: Rc<Timer>,
     _caldav_timer: Rc<Timer>,
     _sync_timer: Rc<Timer>,
     _phone_timer: Rc<Timer>,
@@ -1236,32 +886,38 @@ impl AccountRuntime {
     }
 }
 
-/// Moves ICS links that an older version kept in the settings file into the vault.
-fn migrate_links(ui: &GlanceApp, state: &Rc<RefCell<AccountState>>) {
+/// Moves ICS links that an older version kept in the settings file into the vault, and removes the
+/// credentials of `retired` accounts, whose provider is no longer supported.
+fn migrate_vault(ui: &GlanceApp, state: &Rc<RefCell<AccountState>>, retired: Vec<String>) {
     let old = state.borrow().settings.accounts.iter().any(|account| {
         matches!(
             account.config,
             glance_calendar::ProviderConfig::Ics { url: Some(_) }
         )
     });
-    if !old {
+    if !old && retired.is_empty() {
         return;
     }
     let done_state = state.clone();
     with_vault(
         ui,
         state,
-        |settings, vault| glance_calendar::migrate_ics_urls(settings, vault),
+        move |settings, vault| {
+            for id in &retired {
+                vault.remove(id)?;
+            }
+            glance_calendar::migrate_ics_urls(settings, vault)
+        },
         move |_, moved| match moved {
             Some(Ok(_)) => done_state.borrow_mut().persist(),
             Some(Err(error)) => {
                 crate::logs::record(
                     "calendar",
-                    format!("Could not move ICS links into the vault: {error}"),
+                    format!("Could not update the calendar vault: {error}"),
                 );
-                eprintln!("Glance: could not move ICS links into the vault: {error}");
+                eprintln!("Glance: could not update the calendar vault: {error}");
             }
-            None => crate::logs::record("calendar", "Could not move ICS links into the vault"),
+            None => crate::logs::record("calendar", "Could not update the calendar vault"),
         },
     );
 }
@@ -1274,15 +930,15 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
         .or_else(crate::storage::app_data_dir)
         .unwrap_or_else(|| std::env::temp_dir().join("glance-calendar-data"));
     let path = data_dir.join(ACCOUNT_FILE);
-    let settings = match AppSettings::load(&path) {
-        Ok(settings) => settings,
+    let (settings, retired) = match AppSettings::load_with_retired(&path) {
+        Ok(loaded) => loaded,
         Err(error) => {
             crate::logs::record(
                 "calendar",
                 format!("Using empty calendar accounts: {error}"),
             );
             eprintln!("Glance: using empty calendar accounts: {error}");
-            AppSettings::default()
+            (AppSettings::default(), Vec::new())
         }
     };
     if options.at.is_some() {
@@ -1297,12 +953,8 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
         adding: false,
         selected_account: String::new(),
         message: String::new(),
-        pending: None,
-        pending_until: None,
-        pending_sign_in: None,
         pending_caldav: None,
         pending_sync: None,
-        sign_in_url: String::new(),
         read_only: options.at.is_some(),
         busy: false,
         events: Vec::new(),
@@ -1311,12 +963,10 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
     {
         let mut guard = state.borrow_mut();
         guard.select_default();
-        let client_id = guard.settings.microsoft_client_id().to_owned();
-        ui.set_client_id_input(SharedString::from(client_id.as_str()));
         apply_to_ui(ui, &guard);
     }
     if !state.borrow().read_only {
-        migrate_links(ui, &state);
+        migrate_vault(ui, &state, retired);
     }
     let phone_timer = Rc::new(Timer::default());
     if !state.borrow().read_only && crate::calendar_source::reads_block() {
@@ -1333,8 +983,6 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
             }
         });
     }
-    let timer = Rc::new(Timer::default());
-    let sign_in_timer = Rc::new(Timer::default());
     let caldav_timer = Rc::new(Timer::default());
     let sync_timer = Rc::new(Timer::default());
     let weak = ui.as_weak();
@@ -1347,7 +995,6 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
 
     {
         let state = state.clone();
-        let timer = timer.clone();
         let weak = ui.as_weak();
         ui.on_select_account(move |id| {
             let Some(ui) = weak.upgrade() else {
@@ -1358,7 +1005,6 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
                 apply_to_ui(&ui, &guard);
             }
         });
-        let _ = timer;
     }
 
     {
@@ -1383,173 +1029,10 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
                 return;
             };
             let mode = mode.to_string();
-            if matches!(mode.as_str(), "microsoft" | "caldav" | "ics") {
+            if matches!(mode.as_str(), "caldav" | "ics") {
                 ui.set_add_mode(SharedString::from(mode.as_str()));
             }
             let _ = &state;
-        });
-    }
-
-    {
-        let state = state.clone();
-        let timer = timer.clone();
-        let sign_in_timer = sign_in_timer.clone();
-        let weak = ui.as_weak();
-        ui.on_add_microsoft(move |label, tenant| {
-            let Some(ui) = weak.upgrade() else {
-                return;
-            };
-            let mut guard = match state.try_borrow_mut() {
-                Ok(guard) => guard,
-                Err(_) => return,
-            };
-            let tenant = tenant.to_string();
-            let label = label.to_string();
-            let added = add_microsoft_account(
-                &mut guard.settings,
-                &label,
-                (!tenant.trim().is_empty()).then_some(tenant.as_str()),
-            );
-            let result = match added {
-                Ok(id) => match begin_microsoft_sign_in(&guard.settings, &id) {
-                    Ok(start) => Ok((id, start)),
-                    Err(error) => {
-                        // The placeholder account is useless without a sign-in URL; keep the list clean.
-                        guard.settings.remove_account(&id);
-                        Err(error)
-                    }
-                },
-                Err(error) => Err(error),
-            };
-            match result {
-                Ok((id, start)) => {
-                    guard.selected_account = id;
-                    guard.sign_in_url = start.authorize_url.clone();
-                    let opened = open_browser(&start.authorize_url);
-                    guard.pending = Some(start);
-                    guard.pending_until =
-                        Some(Timestamp::now().as_second() + SIGN_IN_TIMEOUT_SECONDS);
-                    guard.message = if opened {
-                        "Complete sign-in in the browser, then return to Glance".to_owned()
-                    } else {
-                        "Sign-in URL ready; paste the redirect URL below".to_owned()
-                    };
-                    guard.persist();
-                    drop(guard);
-                    if let Ok(guard) = state.try_borrow() {
-                        apply_to_ui(&ui, &guard);
-                    }
-                    start_poll(&ui, state.clone(), timer.clone(), sign_in_timer.clone());
-                }
-                Err(error) => {
-                    let message = message_for_error(&error);
-                    crate::logs::record("calendar", &message);
-                    guard.message = message;
-                    apply_to_ui(&ui, &guard);
-                }
-            }
-        });
-    }
-
-    {
-        let state = state.clone();
-        let timer = timer.clone();
-        let sign_in_timer = sign_in_timer.clone();
-        let weak = ui.as_weak();
-        ui.on_begin_sign_in(move |account_id| {
-            let Some(ui) = weak.upgrade() else {
-                return;
-            };
-            let account_id = account_id.to_string();
-            let mut guard = match state.try_borrow_mut() {
-                Ok(guard) => guard,
-                Err(_) => return,
-            };
-            match guard.settings.account(&account_id) {
-                None => {
-                    guard.message = "Select an account first".to_owned();
-                    apply_to_ui(&ui, &guard);
-                    return;
-                }
-                Some(account) if account.provider != glance_calendar::ProviderKind::Microsoft => {
-                    let message =
-                        "Only Microsoft accounts sign in here; remove and re-add this account"
-                            .to_owned();
-                    crate::logs::record("calendar", &message);
-                    guard.message = message;
-                    apply_to_ui(&ui, &guard);
-                    return;
-                }
-                Some(_) => {}
-            }
-            // Reopening the browser keeps the PKCE verifier the user may already have copied.
-            if let Some(existing) = guard
-                .pending
-                .clone()
-                .filter(|pending| pending.account_id == account_id)
-            {
-                guard.selected_account = account_id;
-                guard.sign_in_url = existing.authorize_url.clone();
-                let opened = open_browser(&existing.authorize_url);
-                guard.pending_until = Some(Timestamp::now().as_second() + SIGN_IN_TIMEOUT_SECONDS);
-                guard.message = if opened {
-                    "Complete sign-in in the browser, then return to Glance".to_owned()
-                } else {
-                    "Sign-in URL ready; paste the redirect URL below".to_owned()
-                };
-                drop(guard);
-                if let Ok(guard) = state.try_borrow() {
-                    apply_to_ui(&ui, &guard);
-                }
-                start_poll(&ui, state.clone(), timer.clone(), sign_in_timer.clone());
-                return;
-            }
-            match begin_microsoft_sign_in(&guard.settings, &account_id) {
-                Ok(start) => {
-                    guard.selected_account = account_id;
-                    guard.sign_in_url = start.authorize_url.clone();
-                    let opened = open_browser(&start.authorize_url);
-                    guard.pending = Some(start);
-                    guard.pending_until =
-                        Some(Timestamp::now().as_second() + SIGN_IN_TIMEOUT_SECONDS);
-                    guard.message = if opened {
-                        "Complete sign-in in the browser, then return to Glance".to_owned()
-                    } else {
-                        "Sign-in URL ready; paste the redirect URL below".to_owned()
-                    };
-                    drop(guard);
-                    if let Ok(guard) = state.try_borrow() {
-                        apply_to_ui(&ui, &guard);
-                    }
-                    start_poll(&ui, state.clone(), timer.clone(), sign_in_timer.clone());
-                }
-                Err(error) => {
-                    let message = message_for_error(&error);
-                    crate::logs::record("calendar", &message);
-                    guard.message = message;
-                    apply_to_ui(&ui, &guard);
-                }
-            }
-        });
-    }
-
-    {
-        let state = state.clone();
-        let sign_in_timer = sign_in_timer.clone();
-        let weak = ui.as_weak();
-        ui.on_complete_sign_in(move |redirect| {
-            let Some(ui) = weak.upgrade() else {
-                return;
-            };
-            let redirect = redirect.to_string();
-            if redirect.trim().is_empty() {
-                if let Ok(mut guard) = state.try_borrow_mut() {
-                    guard.message = "Paste the redirect URL from the browser first".to_owned();
-                    apply_to_ui(&ui, &guard);
-                }
-                return;
-            }
-            complete_microsoft_redirect(&ui, &state, &sign_in_timer, redirect.trim());
         });
     }
 
@@ -1609,34 +1092,6 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
                     finish_add(ui, &done_state, added, message);
                 },
             );
-        });
-    }
-
-    {
-        let state = state.clone();
-        let weak = ui.as_weak();
-        ui.on_save_microsoft_client_id(move |client_id| {
-            let Some(ui) = weak.upgrade() else {
-                return;
-            };
-            let client_id = client_id.to_string();
-            let mut guard = match state.try_borrow_mut() {
-                Ok(guard) => guard,
-                Err(_) => return,
-            };
-            let value = (!client_id.trim().is_empty()).then_some(client_id);
-            match guard.settings.set_microsoft_client_id(value) {
-                Ok(()) => {
-                    guard.message = "Microsoft app id saved".to_owned();
-                    guard.persist();
-                }
-                Err(error) => {
-                    let message = message_for_error(&error);
-                    crate::logs::record("calendar", &message);
-                    guard.message = message;
-                }
-            }
-            apply_to_ui(&ui, &guard);
         });
     }
 
@@ -1862,8 +1317,6 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
 
     AccountRuntime {
         _state: state,
-        _timer: timer,
-        _sign_in_timer: sign_in_timer,
         _caldav_timer: caldav_timer,
         _sync_timer: sync_timer,
         _phone_timer: phone_timer,
@@ -2001,20 +1454,6 @@ mod tests {
     }
 
     #[test]
-    fn oauth_redirect_store_is_bounded_and_only_accepts_app_scheme() {
-        assert!(!store_oauth_redirect("https://evil.example/redirect"));
-        assert!(!store_oauth_redirect("glance://oauth/microsoft?code=abc\n"));
-        assert!(store_oauth_redirect(
-            "glance://oauth/microsoft?code=abc&state=xyz"
-        ));
-        assert_eq!(
-            take_oauth_redirect().as_deref(),
-            Some("glance://oauth/microsoft?code=abc&state=xyz")
-        );
-        assert!(take_oauth_redirect().is_none());
-    }
-
-    #[test]
     fn vault_round_trips_through_secret_store_file() {
         let dir = std::env::temp_dir().join(format!(
             "glance-account-vault-test-{}-{}",
@@ -2114,6 +1553,42 @@ mod tests {
     }
 
     #[test]
+    fn a_retired_microsoft_account_loses_its_saved_login() {
+        let dir = temp_data_dir("retired");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(ACCOUNT_FILE);
+        std::fs::write(
+            &path,
+            r#"{"schema_version":1,"accounts":[{"id":"old","label":"Work","provider":"microsoft",
+                "enabled":true,"config":{"type":"microsoft","tenant":"common",
+                "redirect_uri":"glance://oauth/microsoft","client_id":null},"calendars":[],
+                "status":{"state":"ready","last_sync":null}}],"microsoft_client_id":null}"#,
+        )
+        .unwrap();
+        let mut vault = CalendarVault::open(&dir.join(VAULT_DIR));
+        vault.store("old", &SecretString::new("tokens")).unwrap();
+        vault.store("other", &SecretString::new("link")).unwrap();
+
+        let ui = test_ui();
+        let options = Options {
+            data_dir: Some(dir.clone()),
+            ..Options::default()
+        };
+        let runtime = attach(&ui, &options);
+        crate::secret_jobs::settle();
+        assert_eq!(ui.get_accounts().row_count(), 0);
+        assert!(vault.load("old").unwrap().is_none());
+        assert!(vault.load("other").unwrap().is_some());
+        assert!(
+            !std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("microsoft")
+        );
+        drop(runtime);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn phone_account_ids_are_stable_and_labels_are_bounded() {
         let first = phone_account_id("com.google:user@example.test");
         assert_eq!(first, phone_account_id("com.google:user@example.test"));
@@ -2182,19 +1657,15 @@ mod tests {
         let accounts = account_rows(&view);
         assert_eq!(accounts.len(), 1);
         assert_eq!(accounts[0].provider.as_str(), "ICS link");
-        assert!(accounts[0].needs_sign_in);
+        assert!(view.accounts[0].needs_sign_in);
         let calendars = selected_calendar_rows(&AccountState {
             path: PathBuf::new(),
             settings,
             adding: false,
             selected_account: view.accounts[0].id.clone(),
             message: String::new(),
-            pending: None,
-            pending_until: None,
-            pending_sign_in: None,
             pending_caldav: None,
             pending_sync: None,
-            sign_in_url: String::new(),
             read_only: true,
             busy: false,
             events: Vec::new(),
@@ -2293,31 +1764,6 @@ mod tests {
         ui.invoke_cycle_color("missing".into(), "missing".into());
         assert_eq!(std::fs::read(&path).expect("settings file"), saved);
 
-        ui.invoke_save_microsoft_client_id("client-123".into());
-        assert_eq!(ui.get_microsoft_client_id().as_str(), "client-123");
-        assert_eq!(ui.get_status_message().as_str(), "Microsoft app id saved");
-        ui.invoke_save_microsoft_client_id("".into());
-        assert_eq!(
-            ui.get_microsoft_client_id().as_str(),
-            AppSettings::default().microsoft_client_id()
-        );
-        assert_ne!(ui.get_microsoft_client_id().as_str(), "client-123");
-
-        ui.invoke_begin_sign_in(account_id.clone().into());
-        assert!(
-            ui.get_status_message()
-                .as_str()
-                .contains("Only Microsoft accounts")
-        );
-        ui.invoke_begin_sign_in("missing".into());
-        assert_eq!(ui.get_status_message().as_str(), "Select an account first");
-        ui.invoke_complete_sign_in("".into());
-        assert!(
-            ui.get_status_message()
-                .as_str()
-                .contains("Paste the redirect URL")
-        );
-
         ui.invoke_set_add_mode("ics".into());
         assert_eq!(ui.get_add_mode().as_str(), "ics");
         ui.invoke_set_add_mode("nonsense".into());
@@ -2325,22 +1771,6 @@ mod tests {
 
         ui.invoke_dismiss_status();
         assert_eq!(ui.get_status_message().as_str(), "");
-
-        // Adding a Microsoft account starts a pending browser sign-in.
-        ui.invoke_add_microsoft("Work".into(), "".into());
-        assert!(ui.get_sign_in_pending());
-        assert!(!ui.get_sign_in_url().is_empty());
-        assert_eq!(ui.get_accounts().row_count(), 2);
-        let microsoft_id = ui
-            .get_accounts()
-            .row_data(1)
-            .expect("microsoft row")
-            .id
-            .to_string();
-        ui.invoke_remove_account(microsoft_id.into());
-        crate::secret_jobs::settle();
-        assert_eq!(ui.get_accounts().row_count(), 1);
-        assert_eq!(ui.get_status_message().as_str(), "Account removed");
 
         // Adding an ICS account persists it, and a bad URL is explained.
         ui.invoke_add_ics(
@@ -2353,6 +1783,12 @@ mod tests {
         ui.invoke_add_ics("Bad".into(), "ftp://example.invalid/x".into());
         crate::secret_jobs::settle();
         assert!(!ui.get_status_message().as_str().contains("ICS link added"));
+
+        let added = ui.get_accounts().row_data(1).expect("added row").id;
+        ui.invoke_remove_account(added);
+        crate::secret_jobs::settle();
+        assert_eq!(ui.get_accounts().row_count(), 1);
+        assert_eq!(ui.get_status_message().as_str(), "Account removed");
 
         ui.invoke_add_phone_account("google".into());
         assert!(

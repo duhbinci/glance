@@ -20,8 +20,6 @@ pub const MAX_AGENDA_ROWS: usize = 5;
 pub enum Provider {
     /// Accounts on the phone read through Android CalendarContract.
     Google,
-    /// Direct Microsoft Graph sign-in.
-    Microsoft,
     /// iCloud through CalDAV.
     ICloud,
     /// Another CalDAV server.
@@ -37,7 +35,6 @@ impl Provider {
     pub fn as_key(self) -> &'static str {
         match self {
             Self::Google => "google",
-            Self::Microsoft => "microsoft",
             Self::ICloud => "icloud",
             Self::CalDav => "caldav",
             Self::Ics => "ics",
@@ -49,7 +46,6 @@ impl Provider {
     pub fn label(self) -> &'static str {
         match self {
             Self::Google => "Google",
-            Self::Microsoft => "Microsoft",
             Self::ICloud => "iCloud",
             Self::CalDav => "CalDAV",
             Self::Ics => "ICS",
@@ -61,7 +57,6 @@ impl Provider {
     pub fn parse(text: &str) -> Option<Self> {
         match text.trim().to_ascii_lowercase().as_str() {
             "google" => Some(Self::Google),
-            "microsoft" | "outlook" => Some(Self::Microsoft),
             "icloud" => Some(Self::ICloud),
             "caldav" => Some(Self::CalDav),
             "ics" => Some(Self::Ics),
@@ -1017,7 +1012,6 @@ mod tests {
         let _ = account("account-a", Provider::Google);
         for provider in [
             Provider::Google,
-            Provider::Microsoft,
             Provider::ICloud,
             Provider::CalDav,
             Provider::Ics,

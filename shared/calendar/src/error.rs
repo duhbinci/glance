@@ -20,9 +20,6 @@ pub enum CalendarError {
     /// The provider refused access, for example because a company blocked calendar access.
     #[error("access denied: {0}")]
     AccessDenied(String),
-    /// The user cancelled or the provider rejected the sign-in.
-    #[error("sign-in failed: {0}")]
-    SignInFailed(String),
     /// A required setting is missing.
     #[error("{0}")]
     MissingSetting(&'static str),
@@ -88,10 +85,6 @@ mod tests {
         assert_eq!(
             CalendarError::AccessDenied("x".to_owned()).to_string(),
             "access denied: x"
-        );
-        assert_eq!(
-            CalendarError::SignInFailed("x".to_owned()).to_string(),
-            "sign-in failed: x"
         );
         assert_eq!(
             CalendarError::MissingSetting("x is missing").to_string(),

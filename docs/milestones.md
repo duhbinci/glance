@@ -120,11 +120,11 @@ Decides whether Slint stays.
 ### A9: more calendars
 
 - [ ] Work Outlook account: does the company allow it? Can be tested earlier.
-- [ ] Microsoft sign-in, several accounts.
+- [x] Several accounts (Outlook and Microsoft 365 through an ICS link).
 - [ ] iCloud and other CalDAV servers, with monthly and yearly repeats.
 - [ ] ICS link as a fallback.
 
-**Done when:** Google, Microsoft and iCloud accounts run together for a week and match their own calendars.
+**Done when:** Google, iCloud and ICS accounts run together for a week and match their own calendars.
 
 ### A10: Claude, Sessions, Ship (needs L2)
 

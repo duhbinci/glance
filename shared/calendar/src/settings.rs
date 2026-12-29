@@ -18,29 +18,13 @@ pub const MAX_SETTINGS_BYTES: usize = 512 * 1024;
 /// Largest number of accounts.
 pub const MAX_ACCOUNTS: usize = 32;
 
-/// Default public Microsoft application id. Replace it per build or in settings.
-pub const DEFAULT_MICROSOFT_CLIENT_ID: &str = match option_env!("GLANCE_MICROSOFT_CLIENT_ID") {
-    Some(value) => value,
-    None => "00000000-0000-0000-0000-000000000000",
-};
-/// Default OAuth redirect registered for the Android app.
-pub const DEFAULT_MICROSOFT_REDIRECT_URI: &str = "glance://oauth/microsoft";
-/// Default multi-tenant Microsoft authority.
-pub const DEFAULT_MICROSOFT_TENANT: &str = "common";
+/// Provider written by versions up to 0.3.0, which had their own Microsoft sign-in.
+const RETIRED_PROVIDER: &str = "microsoft";
 
 /// Provider-specific non-secret configuration.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ProviderConfig {
-    /// Microsoft Graph with browser PKCE sign-in.
-    Microsoft {
-        /// Tenant id or `common`.
-        tenant: String,
-        /// Redirect URI registered for the app.
-        redirect_uri: String,
-        /// Company-specific app id override.
-        client_id: Option<String>,
-    },
     /// CalDAV discovery and REPORT requests.
     CalDav {
         /// Server base URL, for example `https://caldav.icloud.com/`.
@@ -68,7 +52,7 @@ pub enum AccountStatus {
         /// Time of the last successful sync.
         last_sync: Option<Timestamp>,
     },
-    /// Token or password expired; other accounts keep working.
+    /// The password no longer works; other accounts keep working.
     SignInAgain {
         /// Readable reason shown on the account.
         reason: Option<String>,
@@ -134,29 +118,6 @@ pub struct AccountSettings {
 }
 
 impl AccountSettings {
-    /// Creates a Microsoft account entry.
-    pub fn microsoft(
-        label: impl Into<String>,
-        tenant: Option<String>,
-    ) -> Result<Self, CalendarError> {
-        let tenant = tenant.unwrap_or_else(|| DEFAULT_MICROSOFT_TENANT.to_owned());
-        validate_text(&tenant, 128, "Microsoft tenant")?;
-        let account = Self {
-            id: new_account_id()?,
-            label: validate_label(label.into())?,
-            provider: ProviderKind::Microsoft,
-            enabled: true,
-            config: ProviderConfig::Microsoft {
-                tenant,
-                redirect_uri: DEFAULT_MICROSOFT_REDIRECT_URI.to_owned(),
-                client_id: None,
-            },
-            calendars: Vec::new(),
-            status: AccountStatus::default(),
-        };
-        Ok(account)
-    }
-
     /// Creates a CalDAV account entry. The app-specific password goes in the vault.
     pub fn caldav(
         label: impl Into<String>,
@@ -262,8 +223,6 @@ pub struct AppSettings {
     pub schema_version: u32,
     /// Configured accounts.
     pub accounts: Vec<AccountSettings>,
-    /// Optional replacement for the shipped Microsoft app id.
-    pub microsoft_client_id: Option<String>,
 }
 
 impl Default for AppSettings {
@@ -271,7 +230,6 @@ impl Default for AppSettings {
         Self {
             schema_version: SETTINGS_VERSION,
             accounts: Vec::new(),
-            microsoft_client_id: None,
         }
     }
 }
@@ -279,10 +237,16 @@ impl Default for AppSettings {
 impl AppSettings {
     /// Loads settings from JSON. A missing file returns defaults, so a first launch works offline.
     pub fn load(path: &Path) -> Result<Self, CalendarError> {
+        Ok(Self::load_with_retired(path)?.0)
+    }
+
+    /// Like [`AppSettings::load`], and also returns the ids of accounts left out because their
+    /// provider is no longer supported, so the caller can remove their credentials.
+    pub fn load_with_retired(path: &Path) -> Result<(Self, Vec<String>), CalendarError> {
         let bytes = match std::fs::read(path) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(Self::default());
+                return Ok((Self::default(), Vec::new()));
             }
             Err(error) => return Err(CalendarError::Storage(error.to_string())),
         };
@@ -291,15 +255,26 @@ impl AppSettings {
         }
         let text = std::str::from_utf8(&bytes)
             .map_err(|_| CalendarError::Storage("settings file is not UTF-8".to_owned()))?;
-        let settings: Self = serde_json::from_str(text)
-            .map_err(|_| CalendarError::Storage("settings file is not valid".to_owned()))?;
+        let invalid = |_| CalendarError::Storage("settings file is not valid".to_owned());
+        let mut file: serde_json::Value = serde_json::from_str(text).map_err(invalid)?;
+        let mut retired = Vec::new();
+        if let Some(accounts) = file["accounts"].as_array_mut() {
+            accounts.retain(|account| {
+                let keep = account["provider"] != RETIRED_PROVIDER;
+                if !keep && let Some(id) = account["id"].as_str() {
+                    retired.push(id.to_owned());
+                }
+                keep
+            });
+        }
+        let settings: Self = serde_json::from_value(file).map_err(invalid)?;
         if settings.schema_version != SETTINGS_VERSION {
             return Err(CalendarError::Storage(
                 "unsupported settings file version".to_owned(),
             ));
         }
         settings.validate()?;
-        Ok(settings)
+        Ok((settings, retired))
     }
 
     /// Saves settings atomically, creating the parent folder.
@@ -339,17 +314,6 @@ impl AppSettings {
             seen.push(account.id.clone());
             match (&account.provider, &account.config) {
                 (
-                    ProviderKind::Microsoft,
-                    ProviderConfig::Microsoft {
-                        tenant,
-                        redirect_uri,
-                        ..
-                    },
-                ) => {
-                    validate_text(tenant, 128, "Microsoft tenant")?;
-                    validate_redirect_uri(redirect_uri)?;
-                }
-                (
                     ProviderKind::CalDav,
                     ProviderConfig::CalDav {
                         server_url,
@@ -374,9 +338,6 @@ impl AppSettings {
             if account.calendars.len() > 256 {
                 return Err(CalendarError::Storage("too many calendars".to_owned()));
             }
-        }
-        if let Some(client_id) = &self.microsoft_client_id {
-            validate_text(client_id, 128, "Microsoft client id")?;
         }
         Ok(())
     }
@@ -413,38 +374,6 @@ impl AppSettings {
     /// Finds a mutable account by id.
     pub fn account_mut(&mut self, id: &str) -> Option<&mut AccountSettings> {
         self.accounts.iter_mut().find(|account| account.id == id)
-    }
-
-    /// Uses the settings override when set, otherwise the shipped app id.
-    pub fn microsoft_client_id(&self) -> &str {
-        self.microsoft_client_id
-            .as_deref()
-            .filter(|value| !value.trim().is_empty())
-            .unwrap_or(DEFAULT_MICROSOFT_CLIENT_ID)
-    }
-
-    /// Sets or clears the Microsoft client id override.
-    pub fn set_microsoft_client_id(
-        &mut self,
-        client_id: Option<String>,
-    ) -> Result<(), CalendarError> {
-        if let Some(value) = &client_id {
-            let trimmed = value.trim();
-            if trimmed.is_empty() {
-                self.microsoft_client_id = None;
-                return Ok(());
-            }
-            validate_text(trimmed, 128, "Microsoft client id")?;
-            if trimmed.chars().any(char::is_control) {
-                return Err(CalendarError::Storage(
-                    "Microsoft client id contains control characters".to_owned(),
-                ));
-            }
-            self.microsoft_client_id = Some(trimmed.to_owned());
-        } else {
-            self.microsoft_client_id = None;
-        }
-        Ok(())
     }
 }
 
@@ -525,26 +454,6 @@ fn validate_url(text: &str, field: &str) -> Result<(), CalendarError> {
     Ok(())
 }
 
-fn validate_redirect_uri(text: &str) -> Result<(), CalendarError> {
-    validate_text(text, 2048, "Microsoft redirect URI")?;
-    let Some((scheme, rest)) = text.split_once("://") else {
-        return Err(CalendarError::Storage(
-            "Microsoft redirect URI needs a scheme".to_owned(),
-        ));
-    };
-    if scheme.is_empty()
-        || !scheme
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'-' | b'.'))
-        || rest.is_empty()
-    {
-        return Err(CalendarError::Storage(
-            "Microsoft redirect URI is not valid".to_owned(),
-        ));
-    }
-    Ok(())
-}
-
 fn validate_color(color: &str) -> Result<(), CalendarError> {
     if color.len() == 7
         && color.starts_with('#')
@@ -558,7 +467,7 @@ fn validate_color(color: &str) -> Result<(), CalendarError> {
     }
 }
 
-/// Where OAuth tokens and app-specific passwords are stored.
+/// Where calendar links and app-specific passwords are stored.
 pub trait CredentialVault {
     /// Stores or replaces the secret for one account.
     fn store(&mut self, account_id: &str, secret: &SecretString) -> Result<(), CalendarError>;
@@ -617,7 +526,7 @@ pub struct AccountRow {
     pub provider: String,
     /// Status line such as `Sign in again`.
     pub status: String,
-    /// True when the row should offer the sign-in action.
+    /// True when the account needs new credentials.
     pub needs_sign_in: bool,
     /// True when sync is enabled.
     pub enabled: bool,
@@ -647,8 +556,6 @@ pub struct CalendarRow {
 pub struct SettingsView {
     /// Account rows in configured order.
     pub accounts: Vec<AccountRow>,
-    /// Effective Microsoft app id shown in the field.
-    pub microsoft_client_id: String,
     /// Placeholder shown when no accounts exist.
     pub empty_hint: String,
 }
@@ -681,8 +588,7 @@ impl SettingsView {
                         .collect(),
                 })
                 .collect(),
-            microsoft_client_id: settings.microsoft_client_id().to_owned(),
-            empty_hint: "Add Microsoft, iCloud/CalDAV or an ICS link".to_owned(),
+            empty_hint: "Add iCloud/CalDAV or an ICS link".to_owned(),
         }
     }
 }
@@ -703,9 +609,6 @@ mod tests {
             .unwrap();
         let id = account.id.clone();
         settings.add_account(account).unwrap();
-        settings
-            .set_microsoft_client_id(Some("11111111-2222-3333-4444-555555555555".to_owned()))
-            .unwrap();
 
         let dir = std::env::temp_dir().join(format!(
             "glance-calendar-settings-{}-{}",
@@ -716,10 +619,6 @@ mod tests {
         settings.save(&path).unwrap();
         let loaded = AppSettings::load(&path).unwrap();
         assert_eq!(loaded, settings);
-        assert_eq!(
-            loaded.microsoft_client_id(),
-            "11111111-2222-3333-4444-555555555555"
-        );
         assert_eq!(loaded.account(&id).unwrap().calendars[0].name, "Work");
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(!text.contains("password"));
@@ -735,7 +634,6 @@ mod tests {
         ));
         let settings = AppSettings::load(&missing).unwrap();
         assert!(settings.accounts.is_empty());
-        assert_eq!(settings.microsoft_client_id(), DEFAULT_MICROSOFT_CLIENT_ID);
 
         assert!(AccountSettings::ics("Feed").is_ok());
         assert!(AccountSettings::ics("").is_err());
@@ -755,8 +653,7 @@ mod tests {
     #[test]
     fn view_shows_sign_in_again_and_keeps_other_accounts() {
         let mut settings = AppSettings::default();
-        let mut first =
-            AccountSettings::microsoft("Work", Some("contoso.example".to_owned())).unwrap();
+        let mut first = AccountSettings::caldav("Work", "https://dav.example.test/", "me").unwrap();
         first.status = AccountStatus::SignInAgain {
             reason: Some("expired".to_owned()),
         };
@@ -768,6 +665,36 @@ mod tests {
         assert!(view.accounts[0].needs_sign_in);
         assert_eq!(view.accounts[0].status, "Sign in again");
         assert!(!view.accounts[1].needs_sign_in);
+    }
+
+    #[test]
+    fn microsoft_accounts_from_older_versions_are_left_out() {
+        let dir = temp_dir("retired");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        std::fs::write(
+            &path,
+            r#"{"schema_version":1,"accounts":[
+                {"id":"old","label":"Work","provider":"microsoft","enabled":true,
+                 "config":{"type":"microsoft","tenant":"common","redirect_uri":"glance://oauth/microsoft","client_id":null},
+                 "calendars":[],"status":{"state":"ready","last_sync":null}},
+                {"id":"feed","label":"Family","provider":"ics","enabled":true,"config":{"type":"ics"},
+                 "calendars":[],"status":{"state":"ready","last_sync":null}}
+            ],"microsoft_client_id":"custom"}"#,
+        )
+        .unwrap();
+        let (settings, retired) = AppSettings::load_with_retired(&path).unwrap();
+        assert_eq!(retired, ["old"]);
+        assert_eq!(settings.accounts.len(), 1);
+        assert_eq!(settings.accounts[0].label, "Family");
+        settings.save(&path).unwrap();
+        assert!(
+            !std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("microsoft")
+        );
+        assert!(AppSettings::load_with_retired(&path).unwrap().1.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -864,9 +791,6 @@ mod tests {
 
     #[test]
     fn account_constructors_validate_fields() {
-        assert!(AccountSettings::microsoft("Work", Some("  ".to_owned())).is_err());
-        assert!(AccountSettings::microsoft("Work", None).is_ok());
-        assert!(AccountSettings::microsoft("", None).is_err());
         assert!(AccountSettings::caldav("iCloud", "ftp://x", "u").is_err());
         assert!(AccountSettings::caldav("iCloud", "https://x", "u").is_ok());
         let device = AccountSettings::device("Phone").unwrap();
@@ -921,18 +845,14 @@ mod tests {
             AppSettings::load(&path),
             Err(CalendarError::Storage(_))
         ));
-        std::fs::write(
-            &path,
-            r#"{"schema_version":2,"accounts":[],"microsoft_client_id":null}"#,
-        )
-        .unwrap();
+        std::fs::write(&path, r#"{"schema_version":2,"accounts":[]}"#).unwrap();
         assert!(matches!(
             AppSettings::load(&path),
             Err(CalendarError::Storage(_))
         ));
         std::fs::write(
             &path,
-            r#"{"schema_version":1,"accounts":[{"id":"a","label":"A","provider":"ics","enabled":true,"config":{"type":"device"},"calendars":[],"status":{"state":"ready","last_sync":null}}],"microsoft_client_id":null}"#,
+            r#"{"schema_version":1,"accounts":[{"id":"a","label":"A","provider":"ics","enabled":true,"config":{"type":"device"},"calendars":[],"status":{"state":"ready","last_sync":null}}]}"#,
         )
         .unwrap();
         assert!(matches!(
@@ -946,7 +866,7 @@ mod tests {
     fn validate_checks_account_shape_and_fields() {
         let mut settings = AppSettings::default();
         let mut account = AccountSettings::ics("Feed").unwrap();
-        account.provider = ProviderKind::Microsoft;
+        account.provider = ProviderKind::CalDav;
         settings.accounts.push(account);
         assert!(settings.validate().is_err());
 
@@ -959,26 +879,6 @@ mod tests {
         let mut account = AccountSettings::ics("Feed").unwrap();
         account.label = String::new();
         let mut settings = AppSettings::default();
-        settings.accounts.push(account);
-        assert!(settings.validate().is_err());
-
-        let mut account = AccountSettings::microsoft("Work", None).unwrap();
-        account.config = ProviderConfig::Microsoft {
-            tenant: String::new(),
-            redirect_uri: "glance://oauth".to_owned(),
-            client_id: None,
-        };
-        let mut settings = AppSettings::default();
-        settings.accounts.push(account);
-        assert!(settings.validate().is_err());
-
-        let mut settings = AppSettings::default();
-        let mut account = AccountSettings::microsoft("Work", None).unwrap();
-        account.config = ProviderConfig::Microsoft {
-            tenant: "common".to_owned(),
-            redirect_uri: "no-scheme".to_owned(),
-            client_id: None,
-        };
         settings.accounts.push(account);
         assert!(settings.validate().is_err());
 
@@ -1002,12 +902,6 @@ mod tests {
             })
             .collect();
         settings.accounts.push(account);
-        assert!(settings.validate().is_err());
-
-        let settings = AppSettings {
-            microsoft_client_id: Some("bad\nid".to_owned()),
-            ..Default::default()
-        };
         assert!(settings.validate().is_err());
     }
 
@@ -1034,30 +928,6 @@ mod tests {
     }
 
     #[test]
-    fn microsoft_client_id_override_trims_and_clears() {
-        let mut settings = AppSettings::default();
-        assert_eq!(settings.microsoft_client_id(), DEFAULT_MICROSOFT_CLIENT_ID);
-        settings
-            .set_microsoft_client_id(Some("   ".to_owned()))
-            .unwrap();
-        assert_eq!(settings.microsoft_client_id(), DEFAULT_MICROSOFT_CLIENT_ID);
-        settings
-            .set_microsoft_client_id(Some("  client  ".to_owned()))
-            .unwrap();
-        assert_eq!(settings.microsoft_client_id(), "client");
-        assert_eq!(settings.microsoft_client_id, Some("client".to_owned()));
-        settings.set_microsoft_client_id(None).unwrap();
-        assert_eq!(settings.microsoft_client_id(), DEFAULT_MICROSOFT_CLIENT_ID);
-        assert!(
-            settings
-                .set_microsoft_client_id(Some("bad\nvalue".to_owned()))
-                .is_err()
-        );
-        settings.microsoft_client_id = Some("   ".to_owned());
-        assert_eq!(settings.microsoft_client_id(), DEFAULT_MICROSOFT_CLIENT_ID);
-    }
-
-    #[test]
     fn view_maps_calendar_rows() {
         let mut settings = AppSettings::default();
         let mut account = AccountSettings::ics("Feed").unwrap();
@@ -1080,10 +950,7 @@ mod tests {
         assert_eq!(row.calendars[1].color, "");
         assert!(row.calendars[0].hidden);
         assert!(!row.calendars[0].include_on_home);
-        assert_eq!(
-            view.empty_hint,
-            "Add Microsoft, iCloud/CalDAV or an ICS link"
-        );
+        assert_eq!(view.empty_hint, "Add iCloud/CalDAV or an ICS link");
     }
 
     #[test]
@@ -1123,15 +990,10 @@ mod tests {
     }
 
     #[test]
-    fn url_and_redirect_validation() {
+    fn url_validation() {
         assert!(validate_url("https://example.test/path", "URL").is_ok());
         assert!(validate_url("ftp://example.test", "URL").is_err());
         assert!(validate_url("https://", "URL").is_err());
         assert!(validate_url("https://bad host/", "URL").is_err());
-        assert!(validate_redirect_uri("glance://oauth/microsoft").is_ok());
-        assert!(validate_redirect_uri("glance-oauth").is_err());
-        assert!(validate_redirect_uri("://x").is_err());
-        assert!(validate_redirect_uri("glance://").is_err());
-        assert!(validate_redirect_uri("gla nce://x").is_err());
     }
 }

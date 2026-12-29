@@ -69,7 +69,6 @@ fn parse_color(text: &str) -> u32 {
 fn provider_from_key(text: &str) -> Provider {
     match text.trim().to_ascii_lowercase().as_str() {
         "google" => Provider::Google,
-        "microsoft" | "outlook" => Provider::Microsoft,
         "icloud" => Provider::ICloud,
         "caldav" => Provider::CalDav,
         "ics" => Provider::Ics,

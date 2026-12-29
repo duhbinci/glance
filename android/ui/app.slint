@@ -231,20 +231,14 @@ export component GlanceApp inherits Window {
     in property <[AgendaRow]> calendar-agenda: [];
     in property <int> calendar-agenda-total: 0;
     in property <int> calendar-agenda-more: 0;
-    in property <string> empty-hint: "Add Microsoft, iCloud/CalDAV or an ICS link.";
+    in property <string> empty-hint: "Add iCloud/CalDAV or an ICS link.";
     in property <bool> busy: false;
-    in property <bool> sign-in-pending: false;
-    in property <string> sign-in-url: "";
-    in property <string> microsoft-client-id: "";
-    in-out property <string> add-mode: "microsoft";
+    in-out property <string> add-mode: "caldav";
     in-out property <string> add-label;
-    in-out property <string> add-tenant: "common";
     in-out property <string> add-server: "https://caldav.icloud.com/";
     in-out property <string> add-username;
     in-out property <string> add-password;
     in-out property <string> add-url;
-    in-out property <string> redirect-url;
-    in-out property <string> client-id-input: "";
 
     // Config panel (inside Settings): home, weather, places, clock and theme.
     in property <string> config-home-name: "Kathmandu";
@@ -393,12 +387,8 @@ export component GlanceApp inherits Window {
     callback close-requested();
     callback select-account(string);
     callback remove-account(string);
-    callback begin-sign-in(string);
-    callback complete-sign-in(string);
-    callback add-microsoft(string, string);
     callback add-caldav(string, string, string, string);
     callback add-ics(string, string);
-    callback save-microsoft-client-id(string);
     callback toggle-hidden(string, string);
     callback toggle-home(string, string);
     callback sync-now();
@@ -851,27 +841,17 @@ export component GlanceApp inherits Window {
         status-message: root.status-message;
         empty-hint: root.empty-hint;
         busy: root.busy;
-        sign-in-pending: root.sign-in-pending;
-        sign-in-url: root.sign-in-url;
-        microsoft-client-id: root.microsoft-client-id;
         add-mode <=> root.add-mode;
         add-label <=> root.add-label;
-        add-tenant <=> root.add-tenant;
         add-server <=> root.add-server;
         add-username <=> root.add-username;
         add-password <=> root.add-password;
         add-url <=> root.add-url;
-        redirect-url <=> root.redirect-url;
-        client-id-input <=> root.client-id-input;
         close-requested => { root.close-requested(); }
         select-account(id) => { root.select-account(id); }
         remove-account(id) => { root.remove-account(id); }
-        begin-sign-in(id) => { root.begin-sign-in(id); }
-        complete-sign-in(url) => { root.complete-sign-in(url); }
-        add-microsoft(label, tenant) => { root.add-microsoft(label, tenant); }
         add-caldav(label, server, user, password) => { root.add-caldav(label, server, user, password); }
         add-ics(label, url) => { root.add-ics(label, url); }
-        save-microsoft-client-id(client-id) => { root.save-microsoft-client-id(client-id); }
         toggle-hidden(account-id, calendar-id) => { root.toggle-hidden(account-id, calendar-id); }
         toggle-home(account-id, calendar-id) => { root.toggle-home(account-id, calendar-id); }
         cycle-color(account-id, calendar-id) => { root.cycle-color(account-id, calendar-id); }

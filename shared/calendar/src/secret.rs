@@ -4,7 +4,7 @@ use std::fmt;
 
 use zeroize::Zeroize;
 
-/// A short secret such as an OAuth token or an app-specific password.
+/// A short secret such as a private calendar link or an app-specific password.
 #[derive(Clone, PartialEq, Eq, Zeroize)]
 #[zeroize(drop)]
 pub struct SecretString(String);

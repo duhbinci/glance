@@ -33,7 +33,7 @@ Not in this plan: use outside the home network, Play Store or App Store listing,
 | Data path | The app connects to each helper directly | The server being down no longer stops the music controls of another computer |
 | Helper | One Rust codebase, two builds: Docker (headless) and tray app | Replaces `feeder-rs` and `relay-rs` |
 | Pairing | One-time QR code, then a separate credential per phone | Each phone can be revoked alone |
-| Calendar | Accounts on the phone, plus direct Microsoft and iCloud sign-in | Covers several accounts per provider with the least OAuth work (section 8) |
+| Calendar | Accounts on the phone, plus iCloud, CalDAV and ICS links | Covers several accounts per provider with the least OAuth work (section 8) |
 | Claude usage | Collected by helpers, several accounts; **no Claude login in the app** | Anthropic does not allow that login (section 3) |
 | Custom pages | Pages are data, drawn by native widgets, edited in the app | No rebuild, and no downloaded code to run |
 | Repository | New, one folder per platform and a `shared/` Rust backend | Starts with a clean history. The old PhoneBox setup stays in its own private repository, and its collectors are ported from there |
@@ -86,7 +86,7 @@ flowchart LR
   Server[Docker helper on a server]
   PC[Tray helper on a Windows PC]
   Mac[Tray helper on a Mac]
-  Net[Open-Meteo, Microsoft, iCloud]
+  Net[Open-Meteo, iCloud]
   Core <-->|pinned TLS WebSocket| Server
   Core <-->|pinned TLS WebSocket| PC
   Core <-->|pinned TLS WebSocket| Mac
@@ -241,7 +241,7 @@ All providers implement one trait and produce one event type: account, calendar,
 | Provider | Route | Several accounts |
 |---|---|---|
 | Google | Accounts on the phone, read through the system calendar. *Add Google account* in Glance opens Android's own add-account screen | yes |
-| Outlook.com and Microsoft 365 | Direct sign-in in the browser (PKCE), then Microsoft Graph with read-only calendar access | yes |
+| Outlook.com and Microsoft 365 | Published ICS link; the direct sign-in was removed after 0.3.0 | yes |
 | iCloud on Android | CalDAV with an [app-specific password](https://support.apple.com/en-us/102654) | yes |
 | iCloud and the rest on iOS | EventKit, which already includes every account set up on the iPhone | yes |
 | Nextcloud, Fastmail and similar | The same CalDAV code | yes |
@@ -256,7 +256,6 @@ Details that need care:
 - Recurring events: system calendars and Graph's calendar view return expanded events. CalDAV and ICS need our own expansion, which today covers daily and weekly rules only and must gain monthly and yearly.
 - Declined meetings are hidden and cancelled ones removed.
 - An expired sign-in shows *Sign in again* on that account and keeps the others working.
-- The Microsoft app id ships with the app, since it is not a secret for this kind of sign-in, and can be replaced in settings by people whose company requires its own.
 - A company can refuse access to a work account. Milestone A9 tests one, and the ICS link is the fallback.
 - Access is read-only. Tapping a meeting link opens it on the phone, or on the Mac through a helper action.
 
