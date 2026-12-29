@@ -642,7 +642,7 @@ fn wire(ui: &GlanceApp, shared: &Rc<Shared>) {
 /// Fills the screen with made-up values for design checks (`GLANCE_PREVIEW_STATE=provision`).
 /// Nothing is stored and nobody is answered.
 pub fn preview(ui: &GlanceApp) {
-    ui.set_provision_helper("Kshitiz's PC".into());
+    ui.set_provision_helper("Alex's PC".into());
     ui.set_provision_kind("CalDAV account".into());
     ui.set_provision_detail(
         "Name: Work\nServer: https://dav.example.com/\nUser: me@example.com".into(),
@@ -1028,13 +1028,13 @@ mod tests {
                 "sk-1234",
                 false,
             ),
-            "Kshitiz's PC",
+            "Alex's PC",
         );
         shared.queue.borrow_mut().waiting.push_back(request);
         advance(&ui, &shared);
         settle();
         assert!(ui.get_provision_open());
-        assert_eq!(ui.get_provision_helper().as_str(), "Kshitiz's PC");
+        assert_eq!(ui.get_provision_helper().as_str(), "Alex's PC");
         assert_eq!(ui.get_provision_kind().as_str(), "OpenCode Go API key");
         assert_eq!(ui.get_provision_detail().as_str(), "Name: Work");
         assert_eq!(ui.get_provision_size().as_str(), "7 characters, hidden");
@@ -1254,7 +1254,7 @@ mod tests {
 
         preview(&ui);
         assert!(ui.get_provision_open());
-        assert_eq!(ui.get_provision_helper().as_str(), "Kshitiz's PC");
+        assert_eq!(ui.get_provision_helper().as_str(), "Alex's PC");
         assert_eq!(ui.get_provision_kind().as_str(), "CalDAV account");
         assert!(ui.get_provision_replace());
         assert_eq!(ui.get_provision_waiting(), 2);

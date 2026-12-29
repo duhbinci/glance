@@ -216,7 +216,7 @@ The plan is in [docs/phonebox-port-plan.md](docs/phonebox-port-plan.md).
 - [x] Route `dataDir`, `secretSave`, `secretLoad`, scanner, haptic and browser sign-in through the cached classes
 - [x] Route every remaining class-name JNI site through the caches (platform, storage, calendar_source, permissions, launch, runtime) and warm explicitly on the `android_main` thread (scan F1–F5: in-app updates currently fail from worker threads; `JNI_OnLoad` can run under the boot class loader)
 - [x] Rebuild and install the release APK
-- [x] PayCargo ICS sync works without "secret store bridge failed" (phone)
+- [x] work calendar ICS sync works without "secret store bridge failed" (phone)
 - [x] Pairing survives a force-stop and restart: `connectedPhones=1` within ~10 s (phone)
 - [x] A helper restart auto-reconnects (phone)
 

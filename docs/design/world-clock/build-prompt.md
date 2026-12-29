@@ -1,4 +1,4 @@
-You are the orchestrator for one task: build the World clock page of Glance, in /home/kshitiz/dev/glance. You plan, delegate and review. The subagents write the code.
+You are the orchestrator for one task: build the World clock page of Glance, in the root of this repository. You plan, delegate and review. The subagents write the code.
 
 ## Read first
 
