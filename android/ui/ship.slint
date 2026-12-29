@@ -15,6 +15,12 @@ export component ShipPage inherits Rectangle {
     in property <bool> show-art: true;
     in property <string> merged-today: "–";
     in property <string> failed-runs: "–";
+    // Pull requests waiting for the user's review, or a dash, and the review queue.
+    in property <string> reviews: "–";
+    in property <[InsightRowData]> queue;
+    private property <bool> show-queue: root.failed.length == 0 && root.queue.length > 0;
+    private property <string> review-note: root.reviews == "–" || root.reviews == "0" || root.reviews == "" ? ""
+        : "  ·  " + root.reviews + (root.reviews == "1" ? " review for you" : " reviews for you");
     in property <[InsightRowData]> shipped;
     in property <[InsightRowData]> failed;
     in property <string> shipped-empty: "Waiting for GitHub…";
@@ -155,8 +161,8 @@ export component ShipPage inherits Rectangle {
             x: root.p-pad-left;
             y: root.p-sections-top + root.shipped-height + root.p-section-gap;
             width: root.content-width;
-            heading: "Failed actions";
-            items: root.failed;
+            heading: root.show-queue ? "On GitHub" : "Failed actions";
+            items: root.show-queue ? root.queue : root.failed;
             empty-text: root.failed-empty;
             phase: root.phase;
             base: root.base;
@@ -188,7 +194,7 @@ export component ShipPage inherits Rectangle {
 
     // With nothing reported, the hero carries the single empty message and the cards are left out.
     private property <bool> has-data: root.merged-today != "–" || root.failed-runs != "–"
-        || root.shipped.length > 0 || root.failed.length > 0;
+        || root.shipped.length > 0 || root.failed.length > 0 || root.queue.length > 0;
 
     if !root.portrait : HeroScrim {
         width: root.width;
@@ -203,7 +209,7 @@ export component ShipPage inherits Rectangle {
         eyebrow: "Ship";
         value: root.merged-today;
         sub: !root.has-data ? root.shipped-empty : root.merged-today == "–" ? "Nothing merged yet"
-            : root.merged-today == "1" ? "pull request merged today" : "pull requests merged today";
+            : (root.merged-today == "1" ? "pull request merged today" : "pull requests merged today") + root.review-note;
     }
     if !root.portrait && root.has-data : TvListCard {
         x: root.t-side;
@@ -248,9 +254,10 @@ export component ShipPage inherits Rectangle {
         page-w: root.width;
         page-h: root.height;
         unit: root.dh;
-        title: "Failed actions";
-        count: root.failed.length > 0 ? "\{root.failed.length}" : "";
-        items: root.failed;
+        // With nothing broken, this card shows the review queue instead.
+        title: root.show-queue ? "On GitHub" : "Failed actions";
+        count: root.show-queue ? "\{root.queue.length}" : root.failed.length > 0 ? "\{root.failed.length}" : "";
+        items: root.show-queue ? root.queue : root.failed;
         empty-text: "All green";
     }
 

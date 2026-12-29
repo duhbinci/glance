@@ -8,7 +8,7 @@ use slint::{Color, ModelRc, SharedString, VecModel};
 
 use crate::GlanceApp;
 use crate::calendar_cache;
-use crate::calendar_source::{self, DeviceSnapshot, PermissionState};
+use crate::calendar_source::{self, DeviceSnapshot, PermissionState, SnapshotFetcher};
 use crate::sample;
 use crate::ui::AgendaRow;
 
@@ -50,13 +50,25 @@ struct Inner {
 /// Owns the cached phone-calendar snapshot and refreshes it without blocking the UI thread.
 pub struct CalendarRuntime {
     inner: RefCell<Inner>,
+    fetcher: SnapshotFetcher,
 }
 
 impl CalendarRuntime {
-    /// Reads the initial device snapshot (sample data on desktop) and remembers the current cache.
+    /// Starts the first device read (immediate sample data on desktop) and remembers the cache.
     pub fn new(now: Timestamp) -> Self {
-        let snapshot = calendar_source::read_device_snapshot(now, false);
+        let fetcher = SnapshotFetcher::new();
+        let snapshot = if calendar_source::reads_block() {
+            fetcher.request(now);
+            // Shows neither events nor the permission prompt until the first read arrives.
+            DeviceSnapshot {
+                permission: PermissionState::Unsupported,
+                ..DeviceSnapshot::default()
+            }
+        } else {
+            calendar_source::read_device_snapshot(now, false)
+        };
         Self {
+            fetcher,
             inner: RefCell::new(Inner {
                 snapshot,
                 last_device_sync_sec: now.as_second(),
@@ -68,8 +80,8 @@ impl CalendarRuntime {
 
     /// Re-reads phone calendars on demand and marks the UI for a refresh.
     pub fn refresh_device(&self, now: Timestamp) {
+        self.fetcher.request(now);
         if let Ok(mut inner) = self.inner.try_borrow_mut() {
-            inner.snapshot = calendar_source::read_device_snapshot(now, false);
             inner.last_device_sync_sec = now.as_second();
             inner.last_cache_version = calendar_cache::version();
         }
@@ -105,38 +117,33 @@ impl CalendarRuntime {
             inner.last_cache_version = cache_version;
             changed = true;
         }
+        // Events change between reads even when the permission does not, so always repaint.
+        if let Some(snapshot) = self.fetcher.take() {
+            if inner.permission_wait_until.is_some() && !snapshot.permission.needs_permission() {
+                inner.permission_wait_until = None;
+            }
+            inner.snapshot = snapshot;
+            changed = true;
+        }
         let waiting_permission = inner
             .permission_wait_until
             .is_some_and(|until| now_sec <= until);
         let permission_needed = inner.snapshot.permission.needs_permission();
         let sample = inner.snapshot.permission == PermissionState::Sample;
         if waiting_permission {
-            let previous = inner.snapshot.permission;
-            inner.snapshot = calendar_source::read_device_snapshot(now, false);
+            self.fetcher.request(now);
             inner.last_device_sync_sec = now_sec;
-            if inner.snapshot.permission != previous {
-                changed = true;
-            }
-            if !inner.snapshot.permission.needs_permission() {
-                inner.permission_wait_until = None;
-                changed = true;
-            }
         } else if inner.permission_wait_until.is_some() {
             inner.permission_wait_until = None;
             changed = true;
         }
         if active && !sample {
             let due = now_sec.saturating_sub(inner.last_device_sync_sec) >= refresh_seconds;
-            let permission_changed = permission_needed
+            let permission_recheck = permission_needed
                 && now_sec.saturating_sub(inner.last_device_sync_sec) >= PERMISSION_RECHECK_SECONDS;
-            if due || permission_changed {
-                let previous = inner.snapshot.permission;
-                inner.snapshot = calendar_source::read_device_snapshot(now, false);
+            if due || permission_recheck {
+                self.fetcher.request(now);
                 inner.last_device_sync_sec = now_sec;
-                // Events change between reads even when the permission does not, so repaint.
-                if due || inner.snapshot.permission != previous {
-                    changed = true;
-                }
             }
         }
         changed
@@ -156,17 +163,11 @@ impl CalendarRuntime {
     }
 
     /// Applies the Calendar page model and Home next-meeting summary to Slint.
-    pub fn apply_to_ui(&self, ui: &GlanceApp, now: Timestamp) {
+    /// `phase` picks the art: the Theme setting, or the time of day on Auto.
+    pub fn apply_to_ui(&self, ui: &GlanceApp, now: Timestamp, phase: &str) {
         let (model, permission) = self.model(now);
         ui.set_calendar_permission_needed(permission.needs_permission());
-        ui.set_calendar_phase(SharedString::from(
-            glance_core::clock::ClockModel::from_instant(
-                now,
-                sample::HOME_ZONE,
-                glance_core::clock::ClockOptions::default(),
-            )
-            .map_or_else(|_| "day".to_owned(), |clock| clock.phase),
-        ));
+        ui.set_calendar_phase(SharedString::from(phase));
         if let Some(hero) = &model.hero {
             let (time, ampm) = split_hero_time(&hero.time);
             ui.set_calendar_hero_kind(SharedString::from(if hero.live { "now" } else { "next" }));
@@ -241,6 +242,25 @@ mod tests {
     use super::*;
     use slint::Model;
 
+    fn wait_for_fetch(runtime: &CalendarRuntime) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !runtime.fetcher.is_idle() {
+            assert!(std::time::Instant::now() < deadline, "fetch did not finish");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn a_refresh_keeps_the_last_data_until_the_new_read_arrives() {
+        let now: Timestamp = "2026-12-16T12:09:00Z".parse().unwrap();
+        let runtime = CalendarRuntime::new(now);
+        runtime.refresh_device(now);
+        assert!(runtime.model(now).0.hero.is_some());
+        wait_for_fetch(&runtime);
+        assert!(runtime.poll(now, false, 60), "the new read repaints");
+        assert!(runtime.fetcher.take().is_none());
+    }
+
     #[test]
     fn hero_time_splits_meridiem() {
         assert_eq!(
@@ -272,16 +292,20 @@ mod tests {
         let runtime = CalendarRuntime::new(now);
 
         runtime.request_permission(now);
+        let _ = runtime.poll(now, false, 60);
+        wait_for_fetch(&runtime);
         assert!(
             runtime.poll(now, false, 60),
             "the sample snapshot ends the permission wait"
         );
+        assert!(runtime.inner.borrow().permission_wait_until.is_none());
 
         runtime.refresh_device(now);
         let later = Timestamp::from_second(now.as_second() + 61).unwrap();
         let _ = runtime.poll(later, true, 60);
 
-        runtime.apply_to_ui(&ui, now);
+        runtime.apply_to_ui(&ui, now, "dusk");
+        assert_eq!(ui.get_calendar_phase().as_str(), "dusk");
         assert!(!ui.get_calendar_permission_needed());
         assert_eq!(ui.get_calendar_hero_kind().as_str(), "now");
         assert_eq!(ui.get_calendar_hero_title().as_str(), "Design review");

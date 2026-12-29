@@ -153,7 +153,7 @@ Landscape is unchanged.
 |---|---|---|
 | `london` | London | Existing PNG, `bg-world-london-<phase>.png`, unchanged |
 | `sydney` | Sydney | Existing PNG, `bg-world-sydney-<phase>.png`, unchanged |
-| `kathmandu` | Kathmandu / Home (KTM) | Vector, `KathmanduScene` in `android/ui/scene-kathmandu.slint` |
+| `kathmandu` | Kathmandu / Home (KTM) | Vector, `CityScene` in `android/ui/scene-cities.slint` |
 | `generic` | Every other city (developer decision Q5, 2026-12-17) | Vector, `GenericScene` in `android/ui/scene-generic.slint` |
 
 Rust maps a place's art key: `london` → `london`, `sydney` → `sydney`, `KTM` → `kathmandu`, anything
@@ -387,7 +387,7 @@ Rust reads both on each refresh. When `world-portrait` changes, Rust recomputes 
 |---|---|
 | `android/src/**`, `android/kotlin/**`, `shared/core/src/dial.rs` (delete), `shared/core/src/lib.rs` (drop `dial`), `shared/core/src/settings.rs` | Logic |
 | `android/ui/world.slint`, `android/ui/dial.slint`, `android/ui/types.slint` (`WorldCityLabel` only), World parts of `android/ui/app.slint` | Interface |
-| `android/ui/scene-kathmandu.slint` | Art |
+| `android/ui/scene-cities.slint` | Art |
 | `android/ui/scene-generic.slint` | Generic Skyline Art (new agent) |
 | The declarations in `app.slint` marked "World clock dial contract" | Created by the orchestrator. Interface may edit them. Logic only calls them from Rust. |
 

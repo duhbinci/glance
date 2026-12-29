@@ -11,6 +11,7 @@ use slint::{ModelRc, SharedString, VecModel};
 use crate::GlanceApp;
 use crate::cli::Options;
 use crate::helper_manager::{HelperManager, ManagerHandle, ManagerSnapshot};
+use crate::pages::CoverLoader;
 use crate::pairing_store::PairingStore;
 use crate::server_model::placeholder_server_view;
 use crate::ui::{
@@ -21,6 +22,7 @@ use crate::ui::{
 pub struct ServerRuntime {
     manager: Option<HelperManager>,
     fallback: ManagerSnapshot,
+    covers: CoverLoader,
 }
 
 impl ServerRuntime {
@@ -31,6 +33,7 @@ impl ServerRuntime {
             return Self {
                 manager: None,
                 fallback,
+                covers: CoverLoader::default(),
             };
         }
         let data_dir = options
@@ -55,6 +58,7 @@ impl ServerRuntime {
                 return Self {
                     manager: None,
                     fallback,
+                    covers: CoverLoader::default(),
                 };
             }
         };
@@ -70,6 +74,7 @@ impl ServerRuntime {
         Self {
             manager: Some(manager),
             fallback,
+            covers: CoverLoader::default(),
         }
     }
 
@@ -87,13 +92,13 @@ impl ServerRuntime {
     }
 
     /// Copies the current state into the Slint properties.
-    pub fn sync_to_ui(&self, ui: &GlanceApp) {
+    pub fn sync_to_ui(&self, ui: &GlanceApp, zone: &str) {
         let snapshot = self.snapshot();
         apply_snapshot(ui, &snapshot);
         // Without a live manager the Music page keeps its local state; resetting
         // it from the empty fallback every tick would wipe it.
         if self.manager.is_some() {
-            crate::pages::apply_music_to_ui(ui, snapshot.media.as_ref());
+            crate::pages::apply_music_to_ui(ui, snapshot.media.as_ref(), &self.covers, zone);
         }
     }
 
@@ -153,7 +158,7 @@ fn standalone_snapshot(status: &str) -> ManagerSnapshot {
         pairing_busy: false,
         permissions: Permissions::default(),
         media: None,
-        claude: Vec::new(),
+        usage: Vec::new(),
         work: None,
         ship: None,
     }
@@ -516,7 +521,7 @@ mod tests {
                 actions: true,
             },
             media: None,
-            claude: Vec::new(),
+            usage: Vec::new(),
             work: None,
             ship: None,
         }
@@ -565,7 +570,7 @@ mod tests {
         let runtime = ServerRuntime::start(&Options::default());
         assert!(runtime.handle().is_none());
         runtime.bind_callbacks(&ui);
-        runtime.sync_to_ui(&ui);
+        runtime.sync_to_ui(&ui, "Asia/Kathmandu");
 
         let snapshot = runtime.snapshot();
         assert_eq!(snapshot.pairing_status, "No helpers paired");
@@ -595,7 +600,6 @@ mod tests {
         crate::work::apply_preview_sessions(&ui, now);
         assert_eq!(ui.get_sessions_working().as_str(), "2");
         assert_eq!(ui.get_sessions_reviews().as_str(), "2");
-        assert_eq!(ui.get_sessions_list().row_count(), 4);
         assert_eq!(ui.get_sessions_github().row_count(), 4);
         crate::work::apply_preview_ship(&ui, now);
         assert_eq!(ui.get_ship_shipped().row_count(), 4);

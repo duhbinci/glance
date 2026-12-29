@@ -434,7 +434,7 @@ export component SystemPage inherits Rectangle {
         detail: root.upload-value == "–" ? (root.download-sub == "" ? "down" : root.download-sub) : "down  ·  " + root.upload-value + " " + root.upload-unit + " up";
     }
 
-    // Refresh System: asks the helper snapshot to repaint; the data itself is pushed by the helper.
+    // Refresh System: asks the helper to resend its latest values, or to reconnect now.
     Rectangle {
         x: root.width - root.inset-right - 16px * root.ui-s - root.refresh-size;
         y: root.portrait

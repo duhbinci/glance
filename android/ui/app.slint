@@ -3,16 +3,16 @@
 import { Tokens } from "tokens.slint";
 import { WorldCityLabel } from "types.slint";
 import { FocusSessionRow } from "focus-types.slint";
-import { ClaudeAccountView, InsightRowData, LimitCardView } from "work-types.slint";
+import { InsightRowData, UsageColumnView, UsageTileView } from "work-types.slint";
 import { HomePage } from "home.slint";
 import { WorldPage } from "world.slint";
 import { FocusPage } from "focus.slint";
-import { ClaudePage } from "claude.slint";
+import { UsagesPage } from "usages.slint";
 import { KeysPage } from "keys.slint";
 import { ProvisionPage } from "provision.slint";
-import { SessionsPage } from "sessions.slint";
 import { ShipPage } from "ship.slint";
-import { MusicPage } from "music.slint";
+import { MusicPage, RidgeShape } from "music.slint";
+export { RidgeShape }
 import { SystemPage } from "system.slint";
 import { ShortcutItem, ShortcutsPage } from "shortcuts.slint";
 import { ConfigScreen } from "config.slint";
@@ -81,15 +81,23 @@ export component GlanceApp inherits Window {
     in property <[FocusSessionRow]> focus-sessions: [];
     in property <string> focus-phase: "day";
 
-    in property <[ClaudeAccountView]> claude-accounts: [];
-    in property <[LimitCardView]> claude-cards: [];
-    in property <string> claude-empty: "Add an OpenCode Go API key in Settings.";
+    in property <[UsageColumnView]> usage-featured: [];
+    in property <[UsageTileView]> usage-tiles: [];
+    in property <string> usage-empty: "";
+    in property <string> usage-key: "";
+    in property <bool> usage-pinned: false;
+    callback usage-pin(string);
+    callback usage-auto();
+    out property <length> layout-usage-tile-cx: usages-page.tile-cx;
+    out property <length> layout-world-add-cx: world-page.add-cx;
+    out property <length> layout-world-add-cy: world-page.add-cy;
+    out property <length> layout-usage-tile-cy: usages-page.tile-cy;
+    out property <length> layout-usage-pill-cx: usages-page.pill-cx;
+    out property <length> layout-usage-pill-cy: usages-page.pill-cy;
+    out property <float> layout-usage-settle: usages-page.settle;
     in property <string> sessions-working: "–";
     in property <string> sessions-reviews: "–";
-    in property <[InsightRowData]> sessions-list: [];
     in property <[InsightRowData]> sessions-github: [];
-    in property <string> sessions-list-empty: "No AI sessions running.";
-    in property <string> sessions-github-empty: "Nothing waiting on GitHub.";
     in property <string> ship-merged-today: "–";
     in property <string> ship-failed-runs: "–";
     in property <[InsightRowData]> ship-shipped: [];
@@ -103,14 +111,17 @@ export component GlanceApp inherits Window {
     in property <string> music-artist: "";
     in property <string> music-album: "";
     in property <float> music-progress: 0;
-    in property <string> music-position: "";
-    in property <string> music-duration: "";
+    in property <string> music-time: "";
+    in property <string> music-ends: "";
+    out property <bool> music-on-screen: abs(root.page-slots[5] - root.page-position) < 1;
+    in property <[float]> music-crest;
     in property <bool> music-playing: false;
     in property <bool> music-has-track: false;
     in property <float> music-volume: 0;
     in property <bool> music-has-volume: false;
     in property <image> music-cover;
     in property <bool> music-has-cover: false;
+    in property <image> music-ambient;
 
 
     in property <string> system-cpu-value: "23";
@@ -144,7 +155,7 @@ export component GlanceApp inherits Window {
     callback set-default-home();
     in-out property <float> page-position: 0.0;
     // Visible slot of each dashboard page (-1000 while hidden).
-    in property <[int]> page-slots: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    in property <[int]> page-slots: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
     // Background art switch for each page, in the same order.
     in property <[bool]> page-art: [true, true, true, true, true, true, true, true, true, true, true];
     in property <bool> page-dragging: false;
@@ -251,7 +262,9 @@ export component GlanceApp inherits Window {
     in property <string> config-refresh-interval: "5 min";
     in property <[SettingsPlace]> config-places: [];
     in property <[SettingsPlace]> config-results: [];
+    // Pages on the dashboard, and the ones hidden from it.
     in property <[SettingsPageRow]> config-pages: [];
+    in property <[SettingsPageRow]> config-hidden-pages: [];
     callback config-toggle-clock();
     callback config-toggle-nepali();
     callback config-cycle-theme();
@@ -461,7 +474,7 @@ export component GlanceApp inherits Window {
         y: 0;
         width: 100%;
         height: 100%;
-        visible: root.page-index != 10 && !root.config-open;
+        visible: root.page-index != 9 && !root.config-open;
         pointer-event(event) => {
             if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
                 root.pointer-down(self.mouse-x, self.mouse-y);
@@ -481,7 +494,7 @@ export component GlanceApp inherits Window {
         y: 0;
         width: 100%;
         height: 100%;
-        visible: root.page-position > -1.0 && root.page-position < 1.0;
+        visible: abs(root.page-slots[0] - root.page-position) < 1;
         inset-left: root.safe-l;
         inset-top: root.safe-t;
         inset-right: root.safe-r;
@@ -502,13 +515,13 @@ export component GlanceApp inherits Window {
         refresh-requested => { root.refresh-page(0); }
     }
 
-    WorldPage {
+    world-page := WorldPage {
         x: (root.page-slots[2] - root.page-position) * root.width;
         show-art: root.page-art[2];
         y: 0;
         width: 100%;
         height: 100%;
-        visible: root.page-position > 1.0 && root.page-position < 3.0;
+        visible: abs(root.page-slots[2] - root.page-position) < 1;
         inset-left: root.safe-l;
         inset-top: root.safe-t;
         inset-right: root.safe-r;
@@ -549,12 +562,12 @@ export component GlanceApp inherits Window {
     }
 
     focus-page := FocusPage {
-        x: (root.page-slots[9] - root.page-position) * root.width;
-        show-art: root.page-art[9];
+        x: (root.page-slots[8] - root.page-position) * root.width;
+        show-art: root.page-art[8];
         y: 0;
         width: 100%;
         height: 100%;
-        visible: root.page-position > 8.0 && root.page-position < 10.0;
+        visible: abs(root.page-slots[8] - root.page-position) < 1;
         inset-left: root.safe-l;
         inset-top: root.safe-t;
         inset-right: root.safe-r;
@@ -570,73 +583,64 @@ export component GlanceApp inherits Window {
         phase: root.focus-phase;
     }
 
-    ClaudePage {
+    usages-page := UsagesPage {
         x: (root.page-slots[3] - root.page-position) * root.width;
         show-art: root.page-art[3];
         y: 0;
         width: 100%;
         height: 100%;
-        visible: root.page-position > 2.0 && root.page-position < 4.0;
+        visible: abs(root.page-slots[3] - root.page-position) < 1;
         inset-left: root.safe-l;
         inset-top: root.safe-t;
         inset-right: root.safe-r;
         inset-bottom: root.safe-b;
-        accounts: root.claude-accounts;
-        cards: root.claude-cards;
-        empty-text: root.claude-empty;
+        featured: root.usage-featured;
+        tiles: root.usage-tiles;
+        empty-text: root.usage-empty;
+        featured-key: root.usage-key;
+        working: root.sessions-working;
+        pinned: root.usage-pinned;
         phase: root.insights-phase;
         refresh-requested => { root.refresh-page(3); }
+        pin(id) => { root.usage-pin(id); }
+        auto => { root.usage-auto(); }
+        // As on Calendar: add the swipe offset back to keep root coordinates.
+        pointer-down(x, y) => { root.pointer-down(x + (root.page-slots[3] - root.page-position) * root.width, y); }
+        pointer-move(x, y) => { root.pointer-move(x + (root.page-slots[3] - root.page-position) * root.width, y); }
+        pointer-up(x, y) => { root.pointer-up(x + (root.page-slots[3] - root.page-position) * root.width, y); }
+        pointer-cancel => { root.pointer-cancel(); }
     }
 
-    SessionsPage {
+    ShipPage {
         x: (root.page-slots[4] - root.page-position) * root.width;
         show-art: root.page-art[4];
         y: 0;
         width: 100%;
         height: 100%;
-        visible: root.page-position > 3.0 && root.page-position < 5.0;
-        inset-left: root.safe-l;
-        inset-top: root.safe-t;
-        inset-right: root.safe-r;
-        inset-bottom: root.safe-b;
-        ai-working: root.sessions-working;
-        reviews: root.sessions-reviews;
-        sessions: root.sessions-list;
-        github: root.sessions-github;
-        sessions-empty: root.sessions-list-empty;
-        github-empty: root.sessions-github-empty;
-        phase: root.insights-phase;
-        refresh-requested => { root.refresh-page(4); }
-    }
-
-    ShipPage {
-        x: (root.page-slots[5] - root.page-position) * root.width;
-        show-art: root.page-art[5];
-        y: 0;
-        width: 100%;
-        height: 100%;
-        visible: root.page-position > 4.0 && root.page-position < 6.0;
+        visible: abs(root.page-slots[4] - root.page-position) < 1;
         inset-left: root.safe-l;
         inset-top: root.safe-t;
         inset-right: root.safe-r;
         inset-bottom: root.safe-b;
         merged-today: root.ship-merged-today;
+        reviews: root.sessions-reviews;
+        queue: root.sessions-github;
         failed-runs: root.ship-failed-runs;
         shipped: root.ship-shipped;
         failed: root.ship-failed;
         shipped-empty: root.ship-shipped-empty;
         failed-empty: root.ship-failed-empty;
         phase: root.insights-phase;
-        refresh-requested => { root.refresh-page(5); }
+        refresh-requested => { root.refresh-page(4); }
     }
 
     MusicPage {
-        x: (root.page-slots[6] - root.page-position) * root.width;
-        show-art: root.page-art[6];
+        x: (root.page-slots[5] - root.page-position) * root.width;
+        show-art: root.page-art[5];
         y: 0;
         width: 100%;
         height: 100%;
-        visible: root.page-position > 5.0 && root.page-position < 7.0;
+        visible: abs(root.page-slots[5] - root.page-position) < 1;
         inset-left: root.safe-l;
         inset-top: root.safe-t;
         inset-right: root.safe-r;
@@ -646,30 +650,32 @@ export component GlanceApp inherits Window {
         music-artist: root.music-artist;
         music-album: root.music-album;
         music-progress: root.music-progress;
-        music-position: root.music-position;
-        music-duration: root.music-duration;
+        music-time: root.music-time;
+        music-ends: root.music-ends;
+        music-crest: root.music-crest;
         music-playing: root.music-playing;
         music-has-track: root.music-has-track;
         music-volume: root.music-volume;
         music-has-volume: root.music-has-volume;
         music-cover: root.music-cover;
         music-has-cover: root.music-has-cover;
+        music-ambient: root.music-ambient;
         phase: root.home-phase;
         music-prev => { root.music-prev(); }
         music-play => { root.music-play(); }
         music-next => { root.music-next(); }
         music-volume-down => { root.music-volume-down(); }
         music-volume-up => { root.music-volume-up(); }
-        refresh-requested => { root.refresh-page(6); }
+        refresh-requested => { root.refresh-page(5); }
     }
 
     SystemPage {
-        x: (root.page-slots[7] - root.page-position) * root.width;
-        show-art: root.page-art[7];
+        x: (root.page-slots[6] - root.page-position) * root.width;
+        show-art: root.page-art[6];
         y: 0;
         width: 100%;
         height: 100%;
-        visible: root.page-position > 6.0 && root.page-position < 8.0;
+        visible: abs(root.page-slots[6] - root.page-position) < 1;
         inset-left: root.safe-l;
         inset-top: root.safe-t;
         inset-right: root.safe-r;
@@ -696,16 +702,16 @@ export component GlanceApp inherits Window {
         upload-value: root.system-upload-value;
         upload-unit: root.system-upload-unit;
         upload-sub: root.system-upload-sub;
-        refresh-requested => { root.refresh-page(7); }
+        refresh-requested => { root.refresh-page(6); }
     }
 
     ShortcutsPage {
-        x: (root.page-slots[8] - root.page-position) * root.width;
-        show-art: root.page-art[8];
+        x: (root.page-slots[7] - root.page-position) * root.width;
+        show-art: root.page-art[7];
         y: 0;
         width: 100%;
         height: 100%;
-        visible: root.page-position > 7.0 && root.page-position < 9.0;
+        visible: abs(root.page-slots[7] - root.page-position) < 1;
         inset-left: root.safe-l;
         inset-top: root.safe-t;
         inset-right: root.safe-r;
@@ -716,9 +722,9 @@ export component GlanceApp inherits Window {
         open-apps => { root.open-app-drawer(); }
         // The page is translated by the swipe, so add its offset back to keep the
         // forwarded pointer coordinates in root space.
-        pointer-down(x, y) => { root.pointer-down(x + (root.page-slots[8] - root.page-position) * root.width, y); }
-        pointer-move(x, y) => { root.pointer-move(x + (root.page-slots[8] - root.page-position) * root.width, y); }
-        pointer-up(x, y) => { root.pointer-up(x + (root.page-slots[8] - root.page-position) * root.width, y); }
+        pointer-down(x, y) => { root.pointer-down(x + (root.page-slots[7] - root.page-position) * root.width, y); }
+        pointer-move(x, y) => { root.pointer-move(x + (root.page-slots[7] - root.page-position) * root.width, y); }
+        pointer-up(x, y) => { root.pointer-up(x + (root.page-slots[7] - root.page-position) * root.width, y); }
         pointer-cancel => { root.pointer-cancel(); }
     }
 
@@ -728,7 +734,7 @@ export component GlanceApp inherits Window {
         y: 0;
         width: 100%;
         height: 100%;
-        visible: root.page-position > 0.0 && root.page-position < 2.0;
+        visible: abs(root.page-slots[1] - root.page-position) < 1;
         inset-left: root.safe-l;
         inset-top: root.safe-t;
         inset-right: root.safe-r;
@@ -785,6 +791,7 @@ export component GlanceApp inherits Window {
         places: root.config-places;
         results: root.config-results;
         pages: root.config-pages;
+        hidden-pages: root.config-hidden-pages;
         app-version: root.settings-app-version;
         licence-text: root.settings-licence-text;
         slint-notice: root.settings-slint-notice;
@@ -1019,7 +1026,7 @@ export component GlanceApp inherits Window {
         y: 0;
         width: 100%;
         height: 100%;
-        visible: root.page-index == 10;
+        visible: root.page-index == 9;
         inset-left: root.safe-l;
         inset-top: root.safe-t;
         inset-right: root.safe-r;

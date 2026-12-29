@@ -5,6 +5,9 @@
 export component WeatherFx inherits Rectangle {
     in property <string> phase: "day";
     in property <string> mood: "";
+    // Keeps the art behind at full colour: rain and snow are still drawn, but only a storm
+    // tints the sky.
+    in property <bool> keep-art: false;
 
     background: transparent;
     clip: true;
@@ -19,7 +22,8 @@ export component WeatherFx inherits Rectangle {
     private property <bool> is-snow: root.mood == "snow";
     private property <bool> is-cloudy: root.is-overcast || root.is-drizzle || root.is-rain
         || root.is-storm || root.is-snow;
-    private property <bool> has-wash: root.is-haze || root.is-fog || root.is-cloudy;
+    private property <bool> has-wash: root.keep-art ? root.is-storm
+        : root.is-haze || root.is-fog || root.is-cloudy;
     private property <bool> has-rain: root.is-drizzle || root.is-rain || root.is-storm;
 
     // Phase art accent for rain and snow, from PhoneBox tokens.css --c1.

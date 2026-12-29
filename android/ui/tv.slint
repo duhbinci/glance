@@ -120,7 +120,7 @@ export component TvDot inherits Rectangle {
         : #ffffff99;
 }
 
-/// Frosted card: a title with an optional count on the right, then up to three one-line rows
+/// Frosted card: a title with an optional count on the right, then up to three whole one-line rows
 /// (dot, title, soft subtitle on the right) or an empty prompt.
 export component TvListCard inherits GlassCard {
     in property <string> title;
@@ -137,6 +137,9 @@ export component TvListCard inherits GlassCard {
     private property <length> rows-y: root.pad + root.title-h + Tokens.cqh(root.unit, 1.6);
     private property <length> dot: Tokens.cqh(root.unit, 1.7);
     private property <length> inner-w: root.width - root.pad * 2;
+    // Whole rows that fit above the bottom margin; a row that would be cut is left out.
+    private property <int> rows-fit: max(0, floor((root.height - root.pad / 2 - root.rows-y + root.row-gap)
+        / (root.row-h + root.row-gap)));
 
     Text {
         x: root.pad;
@@ -179,7 +182,7 @@ export component TvListCard inherits GlassCard {
         wrap: word-wrap;
     }
     for item[i] in root.items : Rectangle {
-        visible: i < 3;
+        visible: i < min(3, root.rows-fit);
         x: root.pad;
         y: root.rows-y + i * (root.row-h + root.row-gap);
         width: root.inner-w;

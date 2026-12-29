@@ -6,6 +6,7 @@ import "fonts/Inter-Medium.ttf";
 import "fonts/Inter-SemiBold.ttf";
 import "fonts/Inter-Bold.ttf";
 import "fonts/NotoSansMono-Bold.ttf";
+import "fonts/GlanceClock.ttf";
 import "fonts/Mukta-Regular.ttf";
 import "fonts/Mukta-Medium.ttf";
 import "fonts/Mukta-Bold.ttf";
@@ -27,6 +28,11 @@ export global Tokens {
     out property <string> font-sans: "Inter";
     out property <string> font-mono: "Noto Sans Mono";
     out property <string> font-deva: "Mukta";
+    // Large times: a cut of Outfit (scripts/clock_font.py). It has no Devanagari digits, and
+    // only Latin ones parse as a number.
+    public pure function font-clock(digits: string) -> string {
+        digits.is-float() ? "Glance Clock" : root.font-deva
+    }
 
     // Phase-aware colours matching PhoneBox tokens.css (.stage.day/.dusk/.dawn/.night).
     public pure function ink-for(phase: string) -> color {

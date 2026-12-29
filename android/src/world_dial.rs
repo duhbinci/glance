@@ -106,20 +106,35 @@ pub fn phase_style(phase: &str) -> PhaseStyle {
     }
 }
 
-/// Background scene key for a city: London, Sydney, KTM or the generic skyline.
+/// Cities with their own skyline, as `CityScene` in `scene-cities.slint` names them.
+const DRAWN_SCENES: [&str; 8] = [
+    "london",
+    "sydney",
+    "copenhagen",
+    "hongkong",
+    "bangkok",
+    "madrid",
+    "coralgables",
+    "fairfax",
+];
+
+/// Background scene key for a city, `generic` when it has no art of its own.
 pub fn scene_for(code: &str, place_scene: &str) -> &'static str {
-    if place_scene.eq_ignore_ascii_case("london") {
-        "london"
-    } else if place_scene.eq_ignore_ascii_case("sydney") {
-        "sydney"
+    if let Some(scene) = DRAWN_SCENES
+        .iter()
+        .find(|scene| place_scene.eq_ignore_ascii_case(scene))
+    {
+        scene
     } else if code.eq_ignore_ascii_case("KTM") {
         "kathmandu"
+    } else if code.eq_ignore_ascii_case("PAR") {
+        "paris"
     } else {
         "generic"
     }
 }
 
-/// Skyline accent colour for a city; unused for London, Sydney and KTM.
+/// Skyline accent colour for a city; unused for cities with their own art.
 pub fn accent_for(code: &str, name: &str, place_scene: &str) -> Rgb {
     if scene_for(code, place_scene) != "generic" {
         return DEFAULT_ACCENT;
@@ -448,25 +463,9 @@ impl DialTrack {
     ) -> Result<Self, DialError> {
         let geometry = DialGeometry::new(portrait, scale);
         let home_wall = zone_wall(instant, &home.zone, options)?;
-        let home_match = places
-            .iter()
-            .position(|place| place.id == home.id)
-            .or_else(|| {
-                places
-                    .iter()
-                    .position(|place| place.zone == home.zone && place.name == home.name)
-            })
-            .or_else(|| {
-                if home.name == "Home" {
-                    places.iter().position(|place| place.zone == home.zone)
-                } else {
-                    None
-                }
-            });
-
         let mut cities = Vec::with_capacity(places.len() + 1);
         for (index, place) in places.iter().enumerate() {
-            // A place in Home's time zone is the same clock: show it once, as Home.
+            // A place in Home's time zone is the same clock: show it once.
             if place.zone == home.zone {
                 continue;
             }
@@ -483,21 +482,15 @@ impl DialTrack {
                 wall: zoned.wall,
             });
         }
-        // The merged Home entry borrows the matching place's code and scene so
-        // its art (for example Kathmandu) is kept; its label still reads HOME.
-        let source = home_match
-            .or_else(|| places.iter().position(|place| place.zone == home.zone))
-            .and_then(|index| places.get(index));
-        let (home_code, home_scene) = source.map_or_else(
-            || (home.code.clone(), home.scene.clone()),
-            |place| (place.code.clone(), place.scene.clone()),
-        );
+        // Home is shown as its time zone's city, never as an exact place, and
+        // takes that city's code and art whether or not the city is saved.
+        let home_city = crate::places::zone_city(&home.zone);
         cities.push(DialCity {
-            code: home_code,
-            name: "Home".to_owned(),
+            code: home_city.code,
+            name: home_city.name,
             zone: home.zone.clone(),
             place_index: None,
-            scene: home_scene,
+            scene: home_city.scene,
             is_home: true,
             off: 0.0,
             stop: 0.0,
@@ -707,11 +700,7 @@ impl DialTrack {
                     .max(0.0);
                 LabelRender {
                     city_index: k,
-                    code: if city.is_home {
-                        "HOME".to_owned()
-                    } else {
-                        city.code.clone()
-                    },
+                    code: city.code.clone(),
                     time: city.wall.label_time.clone(),
                     x: x as f32,
                     y: y as f32,
@@ -729,8 +718,11 @@ impl DialTrack {
             js_round((mid - over) * 4.0) as i32 * 15
         };
         let away = !sel.is_home;
+        let home_name = cities
+            .get(self.home_index)
+            .map_or("Home", |city| city.name.as_str());
         let readout = if live == 0 {
-            "Home".to_owned()
+            home_name.to_owned()
         } else {
             let sign = if live < 0 { "\u{2212}" } else { "+" };
             format!("{sign}{}", span(live, self.nepali_digits))
@@ -741,11 +733,14 @@ impl DialTrack {
             "Local time".to_owned()
         } else {
             let direction = if off_minutes < 0 {
-                "behind Home"
+                "behind"
             } else {
-                "ahead of Home"
+                "ahead of"
             };
-            format!("{} {direction}", span(off_minutes, self.nepali_digits))
+            format!(
+                "{} {direction} {home_name}",
+                span(off_minutes, self.nepali_digits)
+            )
         };
         let (weather_line, mood) = match weather {
             Some(display) if !display.missing => (
@@ -783,11 +778,7 @@ impl DialTrack {
             weather_line,
             mood,
             diff,
-            city: if sel.is_home {
-                "Home".to_owned()
-            } else {
-                sel.name.clone()
-            },
+            city: sel.name.clone(),
             ink: style.ink,
             red: style.red,
             sky: style.sky,
@@ -1371,7 +1362,16 @@ mod tests {
     }
 
     #[test]
-    fn place_in_home_zone_shows_once_as_home() {
+    fn home_gets_its_city_art_without_a_saved_place() {
+        let home = place("Current location", "Asia/Kathmandu", "HOME", "generic");
+        let track =
+            DialTrack::new(&[], &home, at("2026-12-16T17:51:00Z"), OPTIONS, false, 1.0).unwrap();
+        let city = &track.cities[track.home_index];
+        assert_eq!(scene_for(&city.code, &city.scene), "kathmandu");
+    }
+
+    #[test]
+    fn place_in_home_zone_shows_once_as_the_zone_city() {
         let places = vec![
             place("Kathmandu", "Asia/Kathmandu", "KTM", "generic"),
             place("Delhi", "Asia/Kolkata", "DEL", "generic"),
@@ -1394,8 +1394,9 @@ mod tests {
             .collect();
         assert_eq!(in_zone.len(), 1);
         assert!(in_zone[0].is_home);
-        assert_eq!(in_zone[0].name, "Home");
-        assert!(track.cities.iter().all(|city| city.name != "Kathmandu"));
+        assert_eq!(in_zone[0].name, "Kathmandu");
+        assert_eq!(in_zone[0].code, "KTM");
+        assert!(track.cities.iter().all(|city| city.name != "Home"));
         let kolkata = track
             .cities
             .iter()
@@ -1820,7 +1821,7 @@ mod tests {
         assert_eq!(render.disc_r, 232.0);
         assert_eq!(render.readout_x, 180.0);
         assert_eq!(render.readout_y, 62.0);
-        let ktm = render.labels.iter().find(|l| l.code == "HOME").unwrap();
+        let ktm = render.labels.iter().find(|l| l.code == "KTM").unwrap();
         assert!((ktm.x - 180.0).abs() < 1e-3);
         assert!((ktm.y - (-34.0 + 232.0 - 54.0)).abs() < 1e-3);
     }
@@ -1849,7 +1850,7 @@ mod tests {
         assert_eq!(render.date, "16 December 2026 AD");
         let sydney = track.render(track.pos_for_code("SYD").unwrap(), None);
         assert_eq!(sydney.readout, "+५ h १५ m");
-        assert_eq!(sydney.diff, "५ h १५ m ahead of Home");
+        assert_eq!(sydney.diff, "५ h १५ m ahead of Kathmandu");
 
         let latin = DialTrack::new(
             &places,
@@ -1876,7 +1877,7 @@ mod tests {
         assert_eq!(home.disc_cy, -660.0);
         assert_eq!(home.disc_r, 782.0);
         assert_eq!(home.disc_glass, 0.62);
-        assert_eq!(home.readout, "Home");
+        assert_eq!(home.readout, "Kathmandu");
         assert_eq!(home.readout_x, 400.0);
         assert_eq!(home.readout_y, 0.0);
         assert_eq!(home.readout_ink, HOME_COLOR);
@@ -1889,7 +1890,7 @@ mod tests {
         assert_eq!(home.weather_line, "21° Clear");
         assert_eq!(home.mood, "clear");
         assert_eq!(home.diff, "Local time");
-        assert_eq!(home.city, "Home");
+        assert_eq!(home.city, "Kathmandu");
         assert_eq!(home.phase, "night");
         assert_eq!(home.scene, "kathmandu");
         assert_eq!(home.scene_accent, DEFAULT_ACCENT);
@@ -1898,8 +1899,8 @@ mod tests {
         assert_eq!(home.sky, Rgb::new(0x14, 0x1F, 0x3A));
         assert_eq!(home.labels.len(), 6);
         let codes: Vec<&str> = home.labels.iter().map(|l| l.code.as_str()).collect();
-        assert_eq!(codes, ["LON", "DEL", "HOME", "HKG", "TYO", "SYD"]);
-        let ktm = home.labels.iter().find(|l| l.code == "HOME").unwrap();
+        assert_eq!(codes, ["LON", "DEL", "KTM", "HKG", "TYO", "SYD"]);
+        let ktm = home.labels.iter().find(|l| l.code == "KTM").unwrap();
         assert!(ktm.selected);
         assert_eq!(ktm.time, "11:36PM");
         assert!((ktm.angle).abs() < 1e-3);
@@ -1913,7 +1914,7 @@ mod tests {
         assert_eq!(del.readout, "\u{2212}15 m");
         assert_eq!(del.readout_ink, AWAY_COLOR);
         assert!(del.readout_away);
-        assert_eq!(del.diff, "15 m behind Home");
+        assert_eq!(del.diff, "15 m behind Kathmandu");
         assert_eq!(del.hh, "11");
         assert_eq!(del.mm, "21");
         assert_eq!(del.scene, "generic");
@@ -1924,7 +1925,7 @@ mod tests {
         let syd = track.render(track.pos_for_code("SYD").unwrap(), Some(&weather));
         assert_eq!(syd.city, "Sydney");
         assert_eq!(syd.readout, "+5 h 15 m");
-        assert_eq!(syd.diff, "5 h 15 m ahead of Home");
+        assert_eq!(syd.diff, "5 h 15 m ahead of Kathmandu");
         assert_eq!(syd.hh, "04");
         assert_eq!(syd.mm, "51");
         assert_eq!(syd.am_pm, "AM");
@@ -1936,7 +1937,7 @@ mod tests {
         let lon = track.render(track.pos_for_code("LON").unwrap(), None);
         assert_eq!(lon.city, "London");
         assert_eq!(lon.readout, "\u{2212}5 h 45 m");
-        assert_eq!(lon.diff, "5 h 45 m behind Home");
+        assert_eq!(lon.diff, "5 h 45 m behind Kathmandu");
         assert_eq!(lon.hh, "05");
         assert_eq!(lon.mm, "51");
         assert_eq!(lon.phase, "dusk");
@@ -1968,6 +1969,8 @@ mod tests {
         assert_eq!(scene_for("KTM", "generic"), "kathmandu");
         assert_eq!(scene_for("LON", "london"), "london");
         assert_eq!(scene_for("SYD", "sydney"), "sydney");
+        assert_eq!(scene_for("PAR", "generic"), "paris");
+        assert_eq!(scene_for("BKK", "bangkok"), "bangkok");
         assert_eq!(scene_for("DEL", "generic"), "generic");
         assert_eq!(scene_for("ZZZ", "generic"), "generic");
         assert_eq!(

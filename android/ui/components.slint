@@ -77,7 +77,8 @@ export component Marquee inherits Rectangle {
     in property <bool> active: true;
     in property <bool> centered: false;
     in property <bool> right-aligned: false;
-
+    // Where the text is drawn; negative while scrolled to show the end.
+    out property <length> text-x: content.x;
 
     clip: true;
     background: transparent;
@@ -132,7 +133,7 @@ export component Marquee inherits Rectangle {
         running: root.active && root.overflowing && !root.scrolling;
         triggered() => {
             root.scrolling = true;
-            root.offset = -root.overflow;
+            root.offset = root.overflow;
         }
     }
 

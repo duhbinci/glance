@@ -1,4 +1,4 @@
-// Shared drawing pieces for the Claude, Sessions and Ship pages.
+// Shared drawing pieces for the AI Usages and Ship pages.
 
 import { Tokens } from "tokens.slint";
 import { Marquee } from "components.slint";
@@ -223,36 +223,5 @@ export component WorkListSection inherits Rectangle {
             dot-size: root.dot-size;
             dot-gap: root.dot-gap;
         }
-    }
-}
-
-// Small outlined pill used for a host label on the Claude header.
-export component HostPill inherits Rectangle {
-    in property <string> text;
-    in property <string> phase: "day";
-    in property <length> base: 800px;
-    in property <length> text-size: Tokens.cqh(800px, 3.2);
-
-    private property <length> pad-x: root.base * (1.4 / 100.0);
-    private property <length> pad-y: root.base * (0.2 / 100.0);
-    private property <length> stroke: root.base * (0.3 / 100.0);
-
-    width: label.preferred-width + root.pad-x * 2 + root.stroke * 2;
-    height: label.preferred-height + root.pad-y * 2 + root.stroke * 2;
-    border-radius: self.height / 2;
-    border-width: root.stroke;
-    border-color: Tokens.ink-for(root.phase);
-    background: transparent;
-
-    label := Text {
-        x: root.pad-x + root.stroke;
-        y: root.pad-y + root.stroke;
-        text: root.text;
-        font-family: Tokens.font-mono;
-        font-size: root.text-size;
-        font-weight: 700;
-        color: Tokens.ink-for(root.phase);
-        wrap: no-wrap;
-        overflow: clip;
     }
 }

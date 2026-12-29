@@ -4,6 +4,7 @@
 // Sizes scale with the window through Tokens.ui-scale so it fits phones and tablets alike.
 
 import { Tokens } from "tokens.slint";
+import { Switch } from "switch.slint";
 import { AboutSlint } from "std-widgets.slint";
 import { SettingsPageRow, SettingsPlace } from "settings-types.slint";
 
@@ -122,6 +123,52 @@ component ConfigRow inherits HorizontalLayout {
     alignment: stretch;
 }
 
+// A setting with a name on the left and a switch on the right. The whole row is the touch target.
+component SwitchRow inherits Rectangle {
+    in property <string> label;
+    in property <bool> on;
+    in property <float> s: 1.0;
+    callback toggled();
+
+    min-height: Tokens.touch-size(root.s);
+    TouchArea { clicked => { root.toggled(); } }
+    HorizontalLayout {
+        spacing: 8px * root.s;
+        BodyText {
+            s: root.s;
+            text: root.label;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        Switch {
+            s: root.s;
+            label: root.label;
+            on: root.on;
+            toggled => { root.toggled(); }
+        }
+    }
+}
+
+// Heading of one page list, such as "Showing".
+component ListHeading inherits BodyText {
+    font-size: 12px * root.s;
+    font-weight: 600;
+    muted: true;
+    wrap: no-wrap;
+    vertical-alignment: center;
+}
+
+// Column heading above the page switches, as wide as a switch.
+component SwitchHeading inherits Text {
+    in property <float> s: 1.0;
+    width: 58px * root.s;
+    font-family: Tokens.font-sans;
+    font-size: 12px * root.s;
+    font-weight: 600;
+    color: #aab4c0;
+    horizontal-alignment: center;
+}
+
 export component ConfigScreen inherits Rectangle {
     in property <length> inset-left: 0px;
     in property <length> inset-top: 0px;
@@ -147,6 +194,7 @@ export component ConfigScreen inherits Rectangle {
     in property <[SettingsPlace]> places: [];
     in property <[SettingsPlace]> results: [];
     in property <[SettingsPageRow]> pages: [];
+    in property <[SettingsPageRow]> hidden-pages: [];
     in-out property <string> search-query: "";
 
     in property <string> app-version: "0.1.0";
@@ -435,6 +483,7 @@ export component ConfigScreen inherits Rectangle {
                                 primary: true;
                                 clicked => {
                                     search-input.clear-focus();
+                                    search-input.text = "";
                                     root.add-result(idx);
                                 }
                             }
@@ -588,7 +637,7 @@ export component ConfigScreen inherits Rectangle {
                 BodyText {
                     s: root.s;
                     muted: true;
-                    text: "OpenCode Go API key for AI Usages, and a GitHub token for Sessions and Ship.";
+                    text: "OpenCode Go API key for AI Usages, and a GitHub token for Ship.";
                 }
                 ConfigRow {
                     s: root.s;
@@ -606,25 +655,17 @@ export component ConfigScreen inherits Rectangle {
             ConfigSection {
                 s: root.s;
                 title: "CLOCK & THEME";
-                ConfigRow {
+                SwitchRow {
                     s: root.s;
-                    BodyText { s: root.s; text: "Clock"; vertical-alignment: center; horizontal-stretch: 1; }
-                    ConfigButton {
-                        s: root.s;
-                        width: 112px * root.s;
-                        label: root.twelve-hour ? "12-hour" : "24-hour";
-                        clicked => { root.toggle-clock(); }
-                    }
+                    label: "24-hour clock";
+                    on: !root.twelve-hour;
+                    toggled => { root.toggle-clock(); }
                 }
-                ConfigRow {
+                SwitchRow {
                     s: root.s;
-                    BodyText { s: root.s; text: "Digits"; vertical-alignment: center; horizontal-stretch: 1; }
-                    ConfigButton {
-                        s: root.s;
-                        width: 112px * root.s;
-                        label: root.nepali-digits ? "Nepali" : "Latin";
-                        clicked => { root.toggle-nepali(); }
-                    }
+                    label: "Nepali digits";
+                    on: root.nepali-digits;
+                    toggled => { root.toggle-nepali(); }
                 }
                 ConfigRow {
                     s: root.s;
@@ -658,45 +699,82 @@ export component ConfigScreen inherits Rectangle {
             ConfigSection {
                 s: root.s;
                 title: "PAGES";
-                BodyText {
-                    s: root.s;
-                    muted: true;
-                    text: "Swipe order stays the same; hidden pages are skipped.";
-                }
+                // Pages on the dashboard. Turning Show off moves a page to the list below.
                 VerticalLayout {
-                    spacing: 4px * root.s;
-                    for page in root.pages : Rectangle {
-                        min-height: Tokens.touch-size(root.s);
-                        background: page.shown ? transparent : #ffffff0a;
-                        border-radius: 6px * root.s;
+                    HorizontalLayout {
+                        spacing: 8px * root.s;
+                        ListHeading { s: root.s; text: "Showing"; horizontal-stretch: 1; }
+                        SwitchHeading { s: root.s; text: "Art"; }
+                        SwitchHeading { s: root.s; text: "Show"; }
+                    }
+                    for page[idx] in root.pages : Rectangle {
+                        min-height: Tokens.touch-size(root.s) + 4px * root.s;
+                        if idx > 0 : Rectangle {
+                            y: 0;
+                            height: 1px;
+                            background: #ffffff14;
+                        }
                         HorizontalLayout {
-                            spacing: 6px * root.s;
-                            padding-left: 6px * root.s;
+                            spacing: 8px * root.s;
                             BodyText {
                                 s: root.s;
                                 text: page.name;
                                 font-weight: 600;
                                 vertical-alignment: center;
                                 wrap: no-wrap;
-                                opacity: page.shown ? 1.0 : 0.55;
                                 horizontal-stretch: 1;
                             }
-                            ConfigButton {
+                            Switch {
                                 s: root.s;
-                                width: 68px * root.s;
-                                label: page.shown ? "Shown" : "Hidden";
-                                primary: page.shown;
-                                active: page.can-hide;
-                                pad: 6px;
-                                clicked => { root.toggle-page(page.id); }
+                                label: page.name + " art";
+                                on: page.art;
+                                toggled => { root.toggle-page-art(page.id); }
                             }
-                            ConfigButton {
+                            // Home is always shown, so its switch is locked on.
+                            Switch {
                                 s: root.s;
-                                width: 68px * root.s;
-                                label: page.art ? "Art" : "Plain";
-                                primary: page.art;
-                                pad: 6px;
-                                clicked => { root.toggle-page-art(page.id); }
+                                label: "Show " + page.name;
+                                on: true;
+                                active: page.can-hide;
+                                toggled => { root.toggle-page(page.id); }
+                            }
+                        }
+                    }
+                }
+
+                // Pages skipped when swiping, on a darker panel. Art only matters once shown.
+                if root.hidden-pages.length > 0 : Rectangle {
+                    background: #00000033;
+                    border-radius: 14px * root.s;
+                    VerticalLayout {
+                        padding-left: 12px * root.s;
+                        padding-top: 10px * root.s;
+                        padding-bottom: 4px * root.s;
+                        ListHeading { s: root.s; text: "Hidden"; }
+                        for page[idx] in root.hidden-pages : Rectangle {
+                            min-height: Tokens.touch-size(root.s) + 4px * root.s;
+                            if idx > 0 : Rectangle {
+                                y: 0;
+                                height: 1px;
+                                background: #ffffff14;
+                            }
+                            HorizontalLayout {
+                                spacing: 8px * root.s;
+                                BodyText {
+                                    s: root.s;
+                                    muted: true;
+                                    text: page.name;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                    wrap: no-wrap;
+                                    horizontal-stretch: 1;
+                                }
+                                Switch {
+                                    s: root.s;
+                                    label: "Show " + page.name;
+                                    on: false;
+                                    toggled => { root.toggle-page(page.id); }
+                                }
                             }
                         }
                     }
@@ -804,41 +882,11 @@ export component ConfigScreen inherits Rectangle {
                         clicked => { root.install-update(); }
                     }
                 }
-                Rectangle {
-                    min-height: Tokens.touch-size(root.s);
-                    border-radius: 8px * root.s;
-                    background: #ffffff0d;
-                    border-width: 1px;
-                    border-color: #ffffff14;
-                    HorizontalLayout {
-                        padding-left: 12px * root.s;
-                        padding-right: 12px * root.s;
-                        spacing: 8px * root.s;
-                        BodyText {
-                            s: root.s;
-                            text: "Check for updates automatically";
-                            vertical-alignment: center;
-                            horizontal-stretch: 1;
-                        }
-                        Rectangle {
-                            width: 42px * root.s;
-                            height: 26px * root.s;
-                            y: (parent.height - self.height) / 2;
-                            border-radius: self.height / 2;
-                            background: root.auto-check ? #ff5a62 : #3b4654;
-                            animate background { duration: 120ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
-                            Rectangle {
-                                x: root.auto-check ? parent.width - self.width - 3px * root.s : 3px * root.s;
-                                y: 3px * root.s;
-                                width: 20px * root.s;
-                                height: 20px * root.s;
-                                border-radius: self.height / 2;
-                                background: #ffffff;
-                                animate x { duration: 120ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
-                            }
-                        }
-                    }
-                    TouchArea { clicked => { root.toggle-auto-check(); } }
+                SwitchRow {
+                    s: root.s;
+                    label: "Check for updates automatically";
+                    on: root.auto-check;
+                    toggled => { root.toggle-auto-check(); }
                 }
                 ConfigRow {
                     s: root.s;
@@ -864,10 +912,14 @@ export component ConfigScreen inherits Rectangle {
                 title: "ABOUT";
                 BodyText { s: root.s; strong: true; text: "Glance " + root.app-version; wrap: no-wrap; }
                 BodyText { s: root.s; muted: true; text: root.licence-text; font-size: 12px * root.s; }
-                AboutSlint {
+                // AboutSlint picks dark text in light mode, so it needs a light plate.
+                Rectangle {
                     height: 96px * root.s;
                     horizontal-stretch: 0;
                     width: 240px * root.s;
+                    background: #f2f2f2;
+                    border-radius: 12px * root.s;
+                    AboutSlint { width: 100%; height: 100%; }
                 }
                 BodyText { s: root.s; muted: true; text: root.slint-notice; font-size: 12px * root.s; }
                 BodyText { s: root.s; muted: true; text: root.font-notice; font-size: 12px * root.s; }

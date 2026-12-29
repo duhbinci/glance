@@ -171,7 +171,7 @@ pub fn render_to_png(path: &Path, options: &Options) -> Result<(), SnapshotError
     window.draw_if_needed(|renderer| {
         renderer.render(buffer.make_mut_slice(), width as usize);
     });
-    preview_hook(&component);
+    preview_hook(&component, options.at);
 
     api_window.request_redraw();
     let drew = window.draw_if_needed(|renderer| {
@@ -199,17 +199,18 @@ pub fn render_to_png(path: &Path, options: &Options) -> Result<(), SnapshotError
 
 /// Preview-only states for design checks, chosen with `GLANCE_PREVIEW_STATE`
 /// (comma list): `music` fills the Music page with a sample track and cover, `opencode` shows
-/// sample OpenCode Go usage on the AI Usages page, `system` shows sample helper figures,
+/// sample OpenCode Go usage on the AI Usages page, `usages-one`, `usages-two`
+/// and `usages-pinned` show three sample providers there, `system` shows sample helper figures,
 /// `sessions` and `ship` fill those pages with sample GitHub data, `keys` opens
-/// Settings > API keys, `provision` opens the "Save a secret?" confirmation with sample values.
-fn preview_hook(ui: &GlanceApp) {
+/// Settings > API keys, `overcast` gives Home an overcast sky, `provision` opens the "Save a secret?" confirmation with sample values.
+fn preview_hook(ui: &GlanceApp, at: Option<glance_core::Timestamp>) {
     let Ok(states) = std::env::var("GLANCE_PREVIEW_STATE") else {
         return;
     };
-    preview_states(ui, &states);
+    preview_states(ui, &states, at.unwrap_or_else(glance_core::Timestamp::now));
 }
 
-fn preview_states(ui: &GlanceApp, states: &str) {
+fn preview_states(ui: &GlanceApp, states: &str, now: glance_core::Timestamp) {
     for state in states.split(',') {
         if state.trim() == "keys" {
             ui.set_keys_open(true);
@@ -217,8 +218,11 @@ fn preview_states(ui: &GlanceApp, states: &str) {
         if state.trim() == "provision" {
             crate::provision_ui::preview(ui);
         }
-        if state.trim() == "opencode" {
-            crate::work::apply_preview_usages(ui, glance_core::Timestamp::now());
+        if state.trim() == "overcast" {
+            ui.set_home_mood("overcast".into());
+        }
+        if state.trim() == "opencode" || state.trim().starts_with("usages-") {
+            crate::work::apply_preview_usages(ui, state.trim(), now);
         }
         if state.trim() == "system" {
             crate::pages::apply_preview_system(ui);
@@ -228,6 +232,17 @@ fn preview_states(ui: &GlanceApp, states: &str) {
         }
         if state.trim() == "ship" {
             crate::work::apply_preview_ship(ui, glance_core::Timestamp::now());
+        }
+        // Sample loudness for the played part: use with `music`.
+        if state.trim() == "levels" {
+            let bins: Vec<Option<u8>> = (0..crate::ridge::BINS)
+                .map(|bin| {
+                    let at = bin as f32;
+                    let swell = (at * 0.16).sin() * 16.0 + (at * 0.9).sin() * 9.0;
+                    (bin < 46).then_some((62.0 + swell + (at * 2.3).cos() * 5.0) as u8)
+                })
+                .collect();
+            crate::ridge::show(ui, Some(("Sample", "", &bins)));
         }
         if state.trim() == "server" {
             crate::server_ui::preview(ui);
@@ -240,8 +255,8 @@ fn preview_states(ui: &GlanceApp, states: &str) {
             ui.set_music_artist("Miles Davis".into());
             ui.set_music_album("Kind of Blue".into());
             ui.set_music_progress(0.38);
-            ui.set_music_position("2:04".into());
-            ui.set_music_duration("5:37".into());
+            ui.set_music_time("-03:33".into());
+            ui.set_music_ends("Ends at 02:39 PM".into());
             ui.set_music_playing(true);
             ui.set_music_has_track(true);
             ui.set_music_volume(0.62);
@@ -254,6 +269,14 @@ fn preview_states(ui: &GlanceApp, states: &str) {
                     b: 120 + x / 2,
                 };
             }
+            // `GLANCE_PREVIEW_COVER` names a JPEG to use as the album cover.
+            if let Some(real) = std::env::var_os("GLANCE_PREVIEW_COVER")
+                .and_then(|path| std::fs::read(path).ok())
+                .and_then(|jpeg| crate::pages::decode_jpeg(&jpeg))
+            {
+                cover = real;
+            }
+            ui.set_music_ambient(slint::Image::from_rgb8(crate::pages::ambient(&cover)));
             ui.set_music_cover(slint::Image::from_rgb8(cover));
             ui.set_music_has_cover(true);
         }
@@ -331,7 +354,7 @@ mod tests {
         });
 
         assert_eq!(component.get_page_index(), 0);
-        assert_eq!(component.get_world_city().as_str(), "Home");
+        assert_eq!(component.get_world_city().as_str(), "Kathmandu");
 
         // Swipe left on Home goes to Calendar, then on to World.
         drag(api_window, (600.0, 300.0), (500.0, 300.0));
@@ -411,10 +434,15 @@ mod tests {
         assert!((component.get_world_readout_y() - 62.0).abs() < 1.0);
         assert!(component.get_layout_swipe_commit() > 40.0);
 
-        // The Add city pill opens the place editor on the bottom left in portrait.
+        // The plus beside the city name opens the place editor.
         assert!(!component.get_config_open());
-        press(api_window, 64.0, 755.0);
-        release(api_window, 64.0, 755.0);
+        let (x, y) = (
+            component.get_layout_world_add_cx(),
+            component.get_layout_world_add_cy(),
+        );
+        assert!(x < PORTRAIT_LOGICAL_WIDTH && y < PORTRAIT_LOGICAL_HEIGHT);
+        press(api_window, x, y);
+        release(api_window, x, y);
         assert!(component.get_config_open(), "Add city did not open places");
     }
 
@@ -442,14 +470,14 @@ mod tests {
         .unwrap();
         let component = GlanceApp::new().unwrap();
         let options = Options {
-            page: Page::Sessions,
+            page: Page::Ship,
             data_dir: Some(dir.clone()),
             ..Options::default()
         };
         let _runtime = crate::runtime::attach(&component, &options).unwrap();
 
         let slots = component.get_page_slots();
-        assert_eq!(slots.row_count(), 11);
+        assert_eq!(slots.row_count(), 10);
         for (index, expected) in [
             (0, 0),
             (1, 1),
@@ -459,14 +487,13 @@ mod tests {
             (5, 4),
             (6, 5),
             (7, 6),
-            (8, 7),
-            (9, -1000),
-            (10, 8),
+            (8, -1000),
+            (9, 7),
         ] {
             assert_eq!(slots.row_data(index), Some(expected), "slot {index}");
         }
         let art = component.get_page_art();
-        assert_eq!(art.row_count(), 11);
+        assert_eq!(art.row_count(), 10);
         assert!(!art.row_data(0).unwrap(), "Home art is off");
         assert!(art.row_data(1).unwrap(), "Calendar art is on");
         assert!((component.get_page_position() - 3.0).abs() < 1e-6);
@@ -486,13 +513,14 @@ mod tests {
         preview_states(
             &component,
             "system,sessions,ship,server,opencode,music,keys,provision",
+            glance_core::Timestamp::now(),
         );
         assert_eq!(component.get_system_cpu_value().as_str(), "23");
         assert_eq!(component.get_sessions_working().as_str(), "2");
         assert_eq!(component.get_ship_shipped().row_count(), 4);
         assert!(component.get_server_open());
         assert_eq!(component.get_server_download_rows().row_count(), 2);
-        assert_eq!(component.get_claude_accounts().row_count(), 1);
+        assert_eq!(component.get_usage_featured().row_count(), 1);
         assert_eq!(component.get_music_title().as_str(), "Blue in Green");
         assert!(component.get_keys_open());
     }
@@ -562,5 +590,65 @@ mod tests {
         let bytes = std::fs::read(&path).unwrap();
         assert!(bytes.starts_with(&[0x89, b'P', b'N', b'G']));
         let _ = std::fs::remove_file(&path);
+    }
+
+    struct ClockPlatform(Rc<std::cell::Cell<std::time::Duration>>);
+
+    impl Platform for ClockPlatform {
+        fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
+            Ok(MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer))
+        }
+
+        fn duration_since_start(&self) -> std::time::Duration {
+            self.0.get()
+        }
+    }
+
+    #[test]
+    fn marquee_scrolls_left_to_the_end_then_returns() {
+        slint::slint! {
+            #[edition = "1.19"]
+            import { Marquee } from "../ui/components.slint";
+            export component MarqueeProbe inherits Window {
+                out property <length> long-x: long.text-x;
+                out property <length> short-x: short.text-x;
+                long := Marquee {
+                    width: 100px;
+                    height: 20px;
+                    font-size: 14px;
+                    text: "A title that is far too long to fit inside one hundred pixels";
+                }
+                short := Marquee {
+                    y: 20px;
+                    width: 100px;
+                    height: 20px;
+                    font-size: 14px;
+                    text: "Hi";
+                }
+            }
+        }
+
+        let clock = Rc::new(std::cell::Cell::new(std::time::Duration::ZERO));
+        slint::platform::set_platform(Box::new(ClockPlatform(clock.clone()))).unwrap();
+        let probe = MarqueeProbe::new().unwrap();
+        probe.show().unwrap();
+
+        let (mut leftmost, mut rightmost, mut returned) = (0.0_f32, 0.0_f32, false);
+        for _ in 0..600 {
+            clock.set(clock.get() + std::time::Duration::from_millis(100));
+            slint::platform::update_timers_and_animations();
+            let x = probe.get_long_x();
+            returned |= leftmost < -100.0 && x == 0.0;
+            leftmost = leftmost.min(x);
+            rightmost = rightmost.max(x);
+            assert_eq!(probe.get_short_x(), 0.0, "short text moved");
+        }
+
+        assert!(
+            leftmost < -100.0,
+            "long text never scrolled left: {leftmost}"
+        );
+        assert_eq!(rightmost, 0.0, "long text slid right");
+        assert!(returned, "long text did not return to the start");
     }
 }

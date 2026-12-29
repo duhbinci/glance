@@ -5,32 +5,49 @@
 import { Tokens } from "tokens.slint";
 import { WorldCityLabel } from "types.slint";
 import { Dial } from "dial.slint";
-import { KathmanduScene } from "scene-kathmandu.slint";
+import { CityScene } from "scene-cities.slint";
 import { GenericScene } from "scene-generic.slint";
 import { WeatherFx } from "weather-fx.slint";
+
+/// A small round button beside the city name, with a larger touch area.
 component WorldAction inherits Rectangle {
-    in property <string> label;
+    in property <bool> plus: false;
     in property <color> ink;
-    in property <length> text-size: 14px;
+    in property <length> disc: 34px;
     callback clicked();
 
-    border-radius: self.height / 2;
-    border-width: 1px;
-    border-color: root.ink.with-alpha(0.30);
-    background: touch.pressed ? root.ink.with-alpha(0.16) : root.ink.with-alpha(0.08);
+    disc-plate := Rectangle {
+        width: root.disc;
+        height: root.disc;
+        border-radius: self.width / 2;
+        background: root.ink.with-alpha(touch.pressed ? 0.20 : 0.10);
+        transform-scale: touch.pressed ? 0.97 : 1.0;
+        animate transform-scale { duration: 160ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
 
-    Text {
-        width: 100%;
-        height: 100%;
-        text: root.label;
-        font-family: Tokens.font-sans;
-        font-size: root.text-size;
-        font-weight: 600;
-        color: root.ink;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        wrap: no-wrap;
-        overflow: elide;
+        // Drawn as bars: font glyphs sit off centre.
+        if root.plus : Rectangle {
+            width: root.disc * 0.40;
+            height: root.disc * 0.06;
+            border-radius: self.height / 2;
+            background: root.ink;
+        }
+        if root.plus : Rectangle {
+            width: root.disc * 0.06;
+            height: root.disc * 0.40;
+            border-radius: self.width / 2;
+            background: root.ink;
+        }
+        if !root.plus : Text {
+            width: 100%;
+            height: 100%;
+            text: "↻";
+            font-family: Tokens.font-sans;
+            font-size: root.disc * 0.54;
+            font-weight: 600;
+            color: root.ink;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
     }
     touch := TouchArea {
         clicked => { root.clicked(); }
@@ -94,21 +111,14 @@ export component WorldPage inherits Rectangle {
     private property <color> divider-red: root.storm-day ? #ff5a62 : root.world-red;
     private property <float> ui-s: Tokens.ui-scale(root.width, root.height);
     private property <length> refresh-size: Tokens.touch-size(root.ui-s);
+    private property <image> background-image: root.world-phase == "night" ? @image-url("bg-world-london-night.png")
+        : root.world-phase == "dusk" ? @image-url("bg-world-london-dusk.png")
+        : root.world-phase == "dawn" ? @image-url("bg-world-london-dawn.png")
+        : @image-url("bg-world-london-day.png");
 
-    private property <image> background-image: root.world-scene == "london"
-        ? (root.world-phase == "night" ? @image-url("bg-world-london-night.png")
-            : root.world-phase == "dusk" ? @image-url("bg-world-london-dusk.png")
-            : root.world-phase == "dawn" ? @image-url("bg-world-london-dawn.png")
-            : @image-url("bg-world-london-day.png"))
-        : (root.world-phase == "night" ? @image-url("bg-world-sydney-night.png")
-            : root.world-phase == "dusk" ? @image-url("bg-world-sydney-dusk.png")
-            : root.world-phase == "dawn" ? @image-url("bg-world-sydney-dawn.png")
-            : @image-url("bg-world-sydney-day.png"));
-
-    // Sky first, then the scene: Kathmandu vector art for Home, the existing
-    // London and Sydney images, and the generic skyline for every other city.
-    private property <bool> city-image: root.world-scene == "london" || root.world-scene == "sydney";
-    private property <bool> kathmandu: root.world-scene == "kathmandu";
+    // Sky first, then the scene: the London picture, a drawn skyline, or the generic one.
+    private property <bool> city-image: root.world-scene == "london";
+    private property <bool> drawn-city: !root.city-image && root.world-scene != "generic";
 
     Rectangle {
         x: 0;
@@ -126,14 +136,15 @@ export component WorldPage inherits Rectangle {
         image-fit: cover;
         visible: root.show-art && root.city-image;
     }
-    KathmanduScene {
+    CityScene {
+        city: root.world-scene;
         x: 0;
         y: 0;
         width: 100%;
         height: 100%;
         phase: root.world-phase;
         portrait: root.world-portrait;
-        visible: root.show-art && root.kathmandu;
+        visible: root.show-art && root.drawn-city;
     }
     GenericScene {
         x: 0;
@@ -143,7 +154,7 @@ export component WorldPage inherits Rectangle {
         phase: root.world-phase;
         portrait: root.world-portrait;
         accent: root.world-scene-accent;
-        visible: root.show-art && !root.city-image && !root.kathmandu;
+        visible: root.show-art && !root.city-image && !root.drawn-city;
     }
 
     // Weather skies sit over the scene and under the dial and text.
@@ -154,6 +165,7 @@ export component WorldPage inherits Rectangle {
         height: 100%;
         phase: root.world-phase;
         mood: root.world-mood;
+        keep-art: root.show-art;
     }
 
     Dial {
@@ -230,10 +242,9 @@ export component WorldPage inherits Rectangle {
         text: root.world-hh;
         height: root.clock-line;
         vertical-alignment: center;
-        font-family: Tokens.font-deva;
+        font-family: Tokens.font-clock(root.world-hh);
         font-size: root.clock-size;
-        font-weight: 700;
-        letter-spacing: root.clock-size * 0.08;
+        font-weight: 400;
         color: root.info-ink;
         wrap: no-wrap;
     }
@@ -244,10 +255,9 @@ export component WorldPage inherits Rectangle {
         text: root.world-mm;
         height: root.clock-line;
         vertical-alignment: center;
-        font-family: Tokens.font-deva;
+        font-family: Tokens.font-clock(root.world-mm);
         font-size: root.clock-size;
-        font-weight: 700;
-        letter-spacing: root.clock-size * 0.08;
+        font-weight: 400;
         color: root.info-ink;
         wrap: no-wrap;
     }
@@ -364,7 +374,7 @@ export component WorldPage inherits Rectangle {
         overflow: clip;
     }
 
-    Text {
+    city-name := Text {
         x: root.info-left;
         y: root.portrait
             ? 468px * root.s
@@ -380,46 +390,30 @@ export component WorldPage inherits Rectangle {
         overflow: clip;
     }
 
-    WorldAction {
-        x: root.inset-left + 16px * root.s;
-        y: root.height - root.inset-bottom - 26px * root.s - self.height;
-        width: 96px * root.s;
-        height: 38px * root.s;
-        text-size: 14px * root.ts;
-        ink: root.info-ink;
-        label: "Add city";
-        clicked => { root.open-places(); }
-    }
-
-    // Manual refresh: quiet round button in the top-right corner.
-    Rectangle {
-        x: root.width - root.inset-right - 16px * root.ui-s - root.refresh-size;
-        y: root.inset-top + 16px * root.ui-s;
+    // Beside the city name, so nothing covers the skyline.
+    out property <length> add-cx: add-city.x + add-city.width / 2;
+    out property <length> add-cy: add-city.y + add-city.height / 2;
+    add-city := WorldAction {
+        x: min(city-name.x + city-name.preferred-width + 4px * root.s, root.width - root.inset-right - 2 * self.width);
+        y: city-name.y + (city-name.height - self.height) / 2;
         width: root.refresh-size;
         height: root.refresh-size;
-        border-radius: root.refresh-size / 2;
-        background: refresh-touch.pressed
-            ? root.info-ink.with-alpha(0.16)
-            : root.info-ink.with-alpha(0.08);
-        border-width: 1px;
-        border-color: root.info-ink.with-alpha(0.30);
-        animate background { duration: 120ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
-        transform-scale: refresh-touch.pressed ? 1.06 : 1.0;
-        animate transform-scale { duration: 160ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
-
-        Text {
-            width: 100%;
-            height: 100%;
-            text: "↻";
-            font-family: Tokens.font-sans;
-            font-size: 22px * root.ui-s;
-            font-weight: 600;
-            color: root.info-ink;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-        refresh-touch := TouchArea {
-            clicked => { root.refresh-requested(); }
-        }
+        disc: 32px * root.ui-s;
+        ink: root.info-ink;
+        plus: true;
+        accessible-role: button;
+        accessible-label: "Add city";
+        clicked => { root.open-places(); }
+    }
+    WorldAction {
+        x: min(city-name.x + city-name.preferred-width + 4px * root.s, root.width - root.inset-right - 2 * self.width) + self.width - 4px * root.s;
+        y: city-name.y + (city-name.height - self.height) / 2;
+        width: root.refresh-size;
+        height: root.refresh-size;
+        disc: 32px * root.ui-s;
+        ink: root.info-ink;
+        accessible-role: button;
+        accessible-label: "Refresh";
+        clicked => { root.refresh-requested(); }
     }
 }

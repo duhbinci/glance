@@ -28,6 +28,16 @@ struct DefaultPlace {
     longitude: f64,
 }
 
+/// Cities outside the defaults with their own skyline: name, zone, dial label and scene.
+const CITY_ART: [(&str, &str, &str, &str); 6] = [
+    ("Copenhagen", "Europe/Copenhagen", "CPH", "copenhagen"),
+    ("Hong Kong", "Asia/Hong_Kong", "HKG", "hongkong"),
+    ("Bangkok", "Asia/Bangkok", "BKK", "bangkok"),
+    ("Madrid", "Europe/Madrid", "MAD", "madrid"),
+    ("Coral Gables", "America/New_York", "CGB", "coralgables"),
+    ("Fairfax", "America/New_York", "FFX", "fairfax"),
+];
+
 const DEFAULT_PLACES: [DefaultPlace; 12] = [
     DefaultPlace {
         name: "London",
@@ -166,7 +176,7 @@ pub struct Place {
     pub region: String,
     /// Bearing from Home in degrees clockwise from north.
     pub bearing: f32,
-    /// Skyline scene id: `london`, `sydney` or `generic`.
+    /// Skyline scene id such as `london` or `bangkok`, else `generic`.
     pub scene: String,
     /// Latitude in degrees.
     pub latitude: f64,
@@ -365,6 +375,14 @@ fn fallback_place(name: &str, zone: &str) -> Place {
     while code.len() < 3 {
         code.push('X');
     }
+    let mut scene = "generic";
+    if let Some((_, _, label, art)) = CITY_ART
+        .iter()
+        .find(|(city, city_zone, _, _)| *city == name && *city_zone == zone)
+    {
+        code = (*label).to_owned();
+        scene = art;
+    }
     let hash = name.bytes().fold(0_u32, |value, byte| {
         value.wrapping_mul(33).wrapping_add(u32::from(byte))
     });
@@ -375,7 +393,7 @@ fn fallback_place(name: &str, zone: &str) -> Place {
         code,
         region: "Saved place".to_owned(),
         bearing: (hash % 360) as f32,
-        scene: "generic".to_owned(),
+        scene: scene.to_owned(),
         latitude: 0.0,
         longitude: 0.0,
     }
@@ -404,6 +422,34 @@ pub fn encode_places(places: &[Place]) -> String {
 /// Saves places to a local settings file.
 pub fn save_places(path: &Path, places: &[Place]) -> io::Result<()> {
     write_atomic(path, &encode_places(places))
+}
+
+/// City that stands for a time zone, for example Kathmandu for `Asia/Kathmandu`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ZoneCity {
+    /// City name shown on the World page.
+    pub name: String,
+    /// Three-letter dial label.
+    pub code: String,
+    /// Art key.
+    pub scene: String,
+}
+
+/// Names the city of an IANA time zone, with its dial code and art.
+pub fn zone_city(zone: &str) -> ZoneCity {
+    // Older systems still report the pre-2006 spelling.
+    let zone = if zone == "Asia/Katmandu" {
+        "Asia/Kathmandu"
+    } else {
+        zone
+    };
+    let name = zone.rsplit('/').next().unwrap_or(zone).replace('_', " ");
+    let place = fallback_place(&name, zone);
+    ZoneCity {
+        name: place.name,
+        code: place.code,
+        scene: place.scene,
+    }
 }
 
 /// Builds a World clock place from a place saved in app settings.
@@ -480,6 +526,46 @@ pub fn home_place() -> Place {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zone_city_names_the_zone_with_its_code_and_art() {
+        for (zone, name, code, scene) in [
+            ("Asia/Kathmandu", "Kathmandu", "KTM", "generic"),
+            ("Asia/Katmandu", "Kathmandu", "KTM", "generic"),
+            ("Europe/London", "London", "LON", "london"),
+            ("Australia/Sydney", "Sydney", "SYD", "sydney"),
+            ("America/New_York", "New York", "NYC", "generic"),
+            ("Europe/Copenhagen", "Copenhagen", "CPH", "copenhagen"),
+            ("Asia/Hong_Kong", "Hong Kong", "HKG", "hongkong"),
+            ("Asia/Bangkok", "Bangkok", "BKK", "bangkok"),
+            ("Europe/Madrid", "Madrid", "MAD", "madrid"),
+            ("UTC", "UTC", "UTC", "generic"),
+        ] {
+            let city = zone_city(zone);
+            assert_eq!(
+                (city.name.as_str(), city.code.as_str(), city.scene.as_str()),
+                (name, code, scene)
+            );
+        }
+    }
+
+    #[test]
+    fn a_city_gets_its_art_only_in_its_own_time_zone() {
+        let fairfax = fallback_place("Fairfax", "America/New_York");
+        assert_eq!(
+            (fairfax.code.as_str(), fairfax.scene.as_str()),
+            ("FFX", "fairfax")
+        );
+        let other = fallback_place("Fairfax", "America/Los_Angeles");
+        assert_eq!(
+            (other.code.as_str(), other.scene.as_str()),
+            ("FAI", "generic")
+        );
+        assert_eq!(
+            fallback_place("Coral Gables", "America/New_York").scene,
+            "coralgables"
+        );
+    }
 
     #[test]
     fn defaults_cover_the_sample_cities_scenes_and_coordinates() {

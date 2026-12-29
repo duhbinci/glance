@@ -17,6 +17,7 @@ use glance_core::Timestamp;
 use slint::{Color, ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
 use crate::GlanceApp;
+use crate::calendar_source::{DeviceSnapshot, SnapshotFetcher};
 use crate::cli::Options;
 use crate::secret_store::{SecretStore, default_secret_store};
 use crate::ui::{AccountRowData, CalendarRowData};
@@ -236,6 +237,8 @@ struct AccountState {
     read_only: bool,
     busy: bool,
     events: Vec<glance_calendar::Event>,
+    /// Bumped by every "Sync now", so an older startup phone read is dropped.
+    phone_generation: u64,
 }
 
 impl AccountState {
@@ -394,10 +397,13 @@ fn phone_account_label(label: &str) -> String {
 
 /// Adds or refreshes accounts discovered in Android's CalendarContract so the settings screen can
 /// hide, colour and exclude their calendars. Returns true when the settings changed.
-fn sync_phone_accounts(settings: &mut AppSettings, now: Timestamp) -> bool {
+fn sync_phone_accounts(
+    settings: &mut AppSettings,
+    snapshot: &DeviceSnapshot,
+    now: Timestamp,
+) -> bool {
     use crate::calendar_source::PermissionState;
 
-    let snapshot = crate::calendar_source::read_device_snapshot(now, false);
     if snapshot.permission != PermissionState::Granted {
         return false;
     }
@@ -488,6 +494,128 @@ fn sync_message(report: &SyncReport) -> String {
             failed
         )
     }
+}
+
+/// Reads the phone calendars on a worker thread, then hands the result to `apply` on the UI
+/// thread. `apply` gets `None` when the read could not run.
+fn read_phone_snapshot(
+    ui: &GlanceApp,
+    state: &Rc<RefCell<AccountState>>,
+    timer: &Rc<Timer>,
+    now: Timestamp,
+    mut apply: impl FnMut(&GlanceApp, &mut AccountState, Option<DeviceSnapshot>) + 'static,
+) {
+    let fetcher = SnapshotFetcher::new();
+    fetcher.request(now);
+    let timer_weak = Rc::downgrade(timer);
+    let state = state.clone();
+    let weak = ui.as_weak();
+    timer.start(TimerMode::Repeated, Duration::from_millis(150), move || {
+        let Some(ui) = weak.upgrade() else {
+            if let Some(timer) = timer_weak.upgrade() {
+                timer.stop();
+            }
+            return;
+        };
+        let Ok(mut guard) = state.try_borrow_mut() else {
+            return;
+        };
+        // Checked before taking: an idle fetcher has already stored its result.
+        let idle = fetcher.is_idle();
+        let snapshot = fetcher.take();
+        if snapshot.is_none() && !idle {
+            return;
+        }
+        if let Some(timer) = timer_weak.upgrade() {
+            timer.stop();
+        }
+        apply(&ui, &mut guard, snapshot);
+    });
+}
+
+/// Syncs every account: network accounts on a worker thread, device-only lists inline.
+fn run_sync(
+    ui: &GlanceApp,
+    state: &Rc<RefCell<AccountState>>,
+    guard: &mut AccountState,
+    sync_timer: &Rc<Timer>,
+    now: Timestamp,
+) {
+    let Some(range) = sync_range(now) else {
+        crate::logs::record("calendar", "Calendar sync range is out of bounds");
+        guard.message = "Calendar sync range is out of bounds".to_owned();
+        apply_to_ui(ui, guard);
+        return;
+    };
+    // Accounts that reach the network are synced on a worker thread: a slow or wedged
+    // calendar host must never block the UI thread. Device-only lists stay inline.
+    let needs_network = guard.settings.accounts.iter().any(|account| {
+        account.enabled && !matches!(account.provider, glance_calendar::ProviderKind::Device)
+    });
+    if !needs_network {
+        let result = match glance_calendar::BlockingHttpClient::new() {
+            Ok(client) => {
+                let AccountState {
+                    settings, vault, ..
+                } = guard;
+                Ok(sync_all(settings, vault, &client, now, range))
+            }
+            Err(error) => Err(CalendarError::Http(error)),
+        };
+        finish_sync(ui, guard, result);
+        return;
+    }
+    guard.busy = true;
+    apply_to_ui(ui, guard);
+    let settings = guard.settings.clone();
+    let data_dir = guard
+        .path
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_default();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut settings = settings;
+        let mut vault = CalendarVault::open(&data_dir.join(VAULT_DIR));
+        let result = match glance_calendar::BlockingHttpClient::new() {
+            Ok(client) => Ok(sync_all(&mut settings, &mut vault, &client, now, range)),
+            Err(error) => Err(CalendarError::Http(error)),
+        };
+        let _ = sender.send((settings, result));
+    });
+    guard.pending_sync = Some(receiver);
+    let state = state.clone();
+    let weak = ui.as_weak();
+    let stop_timer = sync_timer.clone();
+    sync_timer.start(TimerMode::Repeated, Duration::from_millis(150), move || {
+        let Some(ui) = weak.upgrade() else {
+            stop_timer.stop();
+            return;
+        };
+        let Ok(mut guard) = state.try_borrow_mut() else {
+            return;
+        };
+        let outcome = match guard.pending_sync.as_ref().map(|rx| rx.try_recv()) {
+            None => return,
+            Some(Ok(outcome)) => outcome,
+            Some(Err(std::sync::mpsc::TryRecvError::Empty)) => return,
+            Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
+                guard.pending_sync = None;
+                guard.busy = false;
+                crate::logs::record("calendar", "Calendar sync failed");
+                guard.message = "Calendar sync failed".to_owned();
+                apply_to_ui(&ui, &guard);
+                stop_timer.stop();
+                return;
+            }
+        };
+        guard.pending_sync = None;
+        guard.busy = false;
+        let (settings, result) = outcome;
+        guard.settings = settings;
+        finish_sync(&ui, &mut guard, result);
+        stop_timer.stop();
+    });
 }
 
 /// Applies a finished sync result to the account screen and the shared calendar cache.
@@ -865,6 +993,7 @@ pub struct AccountRuntime {
     _sign_in_timer: Rc<Timer>,
     _caldav_timer: Rc<Timer>,
     _sync_timer: Rc<Timer>,
+    _phone_timer: Rc<Timer>,
 }
 
 /// A calendar account the helper provisions to the phone. The secret itself (the ICS URL or the
@@ -1134,7 +1263,11 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
             }
         }
     }
-    crate::calendar_cache::init(&data_dir);
+    if options.at.is_some() {
+        crate::calendar_cache::init_blocking(&data_dir);
+    } else {
+        crate::calendar_cache::init(&data_dir);
+    }
     crate::calendar_cache::update_settings(&settings);
     let state = Rc::new(RefCell::new(AccountState {
         path,
@@ -1151,16 +1284,29 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
         read_only: options.at.is_some(),
         busy: false,
         events: Vec::new(),
+        phone_generation: 0,
     }));
     {
         let mut guard = state.borrow_mut();
-        if !guard.read_only && sync_phone_accounts(&mut guard.settings, Timestamp::now()) {
-            guard.persist();
-        }
         guard.select_default();
         let client_id = guard.settings.microsoft_client_id().to_owned();
         ui.set_client_id_input(SharedString::from(client_id.as_str()));
         apply_to_ui(ui, &guard);
+    }
+    let phone_timer = Rc::new(Timer::default());
+    if !state.borrow().read_only && crate::calendar_source::reads_block() {
+        let now = Timestamp::now();
+        let generation = state.borrow().phone_generation;
+        read_phone_snapshot(ui, &state, &phone_timer, now, move |ui, guard, snapshot| {
+            if guard.phone_generation == generation
+                && let Some(snapshot) = snapshot
+                && sync_phone_accounts(&mut guard.settings, &snapshot, now)
+            {
+                guard.persist();
+                guard.select_default();
+                apply_to_ui(ui, guard);
+            }
+        });
     }
     let timer = Rc::new(Timer::default());
     let sign_in_timer = Rc::new(Timer::default());
@@ -1649,6 +1795,7 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
         let state = state.clone();
         let weak = ui.as_weak();
         let sync_timer = sync_timer.clone();
+        let sync_phone_timer = Rc::new(Timer::default());
         ui.on_sync_now(move || {
             let Some(ui) = weak.upgrade() else {
                 return;
@@ -1660,86 +1807,31 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
             if guard.busy {
                 return;
             }
+            guard.phone_generation += 1;
             let now = Timestamp::now();
-            if !guard.read_only && sync_phone_accounts(&mut guard.settings, now) {
-                guard.persist();
-            }
-            let Some(range) = sync_range(now) else {
-                crate::logs::record("calendar", "Calendar sync range is out of bounds");
-                guard.message = "Calendar sync range is out of bounds".to_owned();
-                apply_to_ui(&ui, &guard);
-                return;
-            };
-            // Accounts that reach the network are synced on a worker thread: a slow or wedged
-            // calendar host must never block the UI thread. Device-only lists stay inline.
-            let needs_network = guard.settings.accounts.iter().any(|account| {
-                account.enabled
-                    && !matches!(account.provider, glance_calendar::ProviderKind::Device)
-            });
-            if !needs_network {
-                let result = match glance_calendar::BlockingHttpClient::new() {
-                    Ok(client) => {
-                        let AccountState {
-                            settings, vault, ..
-                        } = &mut *guard;
-                        Ok(sync_all(settings, vault, &client, now, range))
-                    }
-                    Err(error) => Err(CalendarError::Http(error)),
-                };
-                finish_sync(&ui, &mut guard, result);
+            if guard.read_only || !crate::calendar_source::reads_block() {
+                run_sync(&ui, &state, &mut guard, &sync_timer, now);
                 return;
             }
             guard.busy = true;
             apply_to_ui(&ui, &guard);
-            let settings = guard.settings.clone();
-            let data_dir = guard
-                .path
-                .parent()
-                .map(Path::to_path_buf)
-                .unwrap_or_default();
-            let (sender, receiver) = std::sync::mpsc::channel();
-            std::thread::spawn(move || {
-                let mut settings = settings;
-                let mut vault = CalendarVault::open(&data_dir.join(VAULT_DIR));
-                let result = match glance_calendar::BlockingHttpClient::new() {
-                    Ok(client) => Ok(sync_all(&mut settings, &mut vault, &client, now, range)),
-                    Err(error) => Err(CalendarError::Http(error)),
-                };
-                let _ = sender.send((settings, result));
-            });
-            guard.pending_sync = Some(receiver);
-            let state = state.clone();
-            let weak = weak.clone();
-            let stop_timer = sync_timer.clone();
-            sync_timer.start(TimerMode::Repeated, Duration::from_millis(150), move || {
-                let Some(ui) = weak.upgrade() else {
-                    stop_timer.stop();
-                    return;
-                };
-                let Ok(mut guard) = state.try_borrow_mut() else {
-                    return;
-                };
-                let outcome = match guard.pending_sync.as_ref().map(|rx| rx.try_recv()) {
-                    None => return,
-                    Some(Ok(outcome)) => outcome,
-                    Some(Err(std::sync::mpsc::TryRecvError::Empty)) => return,
-                    Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
-                        guard.pending_sync = None;
-                        guard.busy = false;
-                        crate::logs::record("calendar", "Calendar sync failed");
-                        guard.message = "Calendar sync failed".to_owned();
-                        apply_to_ui(&ui, &guard);
-                        stop_timer.stop();
-                        return;
+            let shared = state.clone();
+            let sync_timer = sync_timer.clone();
+            read_phone_snapshot(
+                &ui,
+                &state,
+                &sync_phone_timer,
+                now,
+                move |ui, guard, snapshot| {
+                    guard.busy = false;
+                    if let Some(snapshot) = snapshot
+                        && sync_phone_accounts(&mut guard.settings, &snapshot, now)
+                    {
+                        guard.persist();
                     }
-                };
-                guard.pending_sync = None;
-                guard.busy = false;
-                let (settings, result) = outcome;
-                guard.settings = settings;
-                finish_sync(&ui, &mut guard, result);
-                stop_timer.stop();
-            });
+                    run_sync(ui, &shared, guard, &sync_timer, now);
+                },
+            );
         });
     }
 
@@ -1755,6 +1847,7 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
         _sign_in_timer: sign_in_timer,
         _caldav_timer: caldav_timer,
         _sync_timer: sync_timer,
+        _phone_timer: phone_timer,
     }
 }
 
@@ -2009,6 +2102,7 @@ mod tests {
             read_only: true,
             busy: false,
             events: Vec::new(),
+            phone_generation: 0,
         });
         let rows = calendar_rows(&calendars);
         assert_eq!(rows.len(), 1);
@@ -2037,6 +2131,22 @@ mod tests {
             .find(|pref| pref.calendar_id == ICS_CALENDAR_ID)
             .cloned()
             .expect("calendar preference")
+    }
+
+    #[test]
+    fn phone_accounts_are_merged_only_from_a_granted_snapshot() {
+        use crate::calendar_source::PermissionState;
+
+        let now: Timestamp = "2026-12-16T12:00:00Z".parse().unwrap();
+        let mut snapshot = crate::calendar_source::sample_snapshot(now);
+        let mut settings = AppSettings::default();
+        assert!(!sync_phone_accounts(&mut settings, &snapshot, now));
+        assert!(settings.accounts.is_empty());
+
+        snapshot.permission = PermissionState::Granted;
+        assert!(sync_phone_accounts(&mut settings, &snapshot, now));
+        assert_eq!(settings.accounts.len(), snapshot.accounts.len());
+        assert!(!sync_phone_accounts(&mut settings, &snapshot, now));
     }
 
     #[test]

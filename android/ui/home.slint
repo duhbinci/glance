@@ -81,6 +81,7 @@ component HomeCard inherits GlassCard {
 }
 
 export component HomePage inherits Rectangle {
+    clip: true;
     in property <length> inset-left: 0px;
     in property <length> inset-top: 0px;
     in property <length> inset-right: 0px;
@@ -107,9 +108,10 @@ export component HomePage inherits Rectangle {
     background: transparent;
 
     Image {
-        x: 0;
+        // Upright, the picture is wider than the page: show the peak and temple.
+        x: root.width < root.height ? root.width / 2 - self.width * 0.79 : 0px;
         y: 0;
-        width: 100%;
+        width: root.width < root.height ? root.height * 2.2222 : root.width;
         height: 100%;
         visible: root.show-art;
         source: root.phase == "night" ? @image-url("bg-home-night.png")
@@ -126,6 +128,8 @@ export component HomePage inherits Rectangle {
         height: 100%;
         phase: root.phase;
         mood: root.home-mood;
+        // Keep the picture vivid on an overcast day.
+        keep-art: root.show-art;
     }
 
     // A day storm flips text to light ink and a lighter red, like PhoneBox.
@@ -160,10 +164,9 @@ export component HomePage inherits Rectangle {
         text: root.home-hh;
         height: root.clock-size * 0.94;
         vertical-alignment: center;
-        font-family: Tokens.font-deva;
-        font-size: root.clock-size;
-        font-weight: 600;
-        letter-spacing: root.clock-size * 0.08;
+        font-family: Tokens.font-clock(root.home-hh);
+        font-size: root.clock-size * 0.92;
+        font-weight: 400;
         color: root.info-ink;
     }
     if root.portrait : Text {
@@ -173,10 +176,9 @@ export component HomePage inherits Rectangle {
         text: root.home-mm;
         height: root.clock-size * 0.94;
         vertical-alignment: center;
-        font-family: Tokens.font-deva;
-        font-size: root.clock-size;
-        font-weight: 600;
-        letter-spacing: root.clock-size * 0.08;
+        font-family: Tokens.font-clock(root.home-mm);
+        font-size: root.clock-size * 0.92;
+        font-weight: 400;
         color: root.info-ink;
     }
 
@@ -504,10 +506,9 @@ export component HomePage inherits Rectangle {
         width: root.dw - root.inset-right - self.x;
         height: Tokens.cqh(root.dh, 36.0);
         text: root.home-hh + ":" + root.home-mm;
-        font-family: Tokens.font-deva;
+        font-family: Tokens.font-clock(root.home-hh);
         font-size: Tokens.cqh(root.dh, 34.0);
-        font-weight: 600;
-        letter-spacing: Tokens.cqh(root.dh, 34.0) * 0.08;
+        font-weight: 400;
         color: #ffffff;
         vertical-alignment: center;
         wrap: no-wrap;

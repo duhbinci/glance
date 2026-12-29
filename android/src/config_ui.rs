@@ -31,9 +31,9 @@ fn lock(shared: &Shared) -> MutexGuard<'_, ConfigState> {
 
 fn place_row(place: &SavedPlace, is_home: bool) -> SettingsPlace {
     let detail = if place.region.is_empty() {
-        place.timezone.clone()
+        zone_label(&place.timezone)
     } else {
-        format!("{} · {}", place.region, place.timezone)
+        format!("{} · {}", place.region, zone_label(&place.timezone))
     };
     SettingsPlace {
         id: SharedString::from(place.id.as_str()),
@@ -50,7 +50,6 @@ fn page_name(id: &str) -> &'static str {
         "world" => "World clock",
         "focus" => "Focus",
         "claude" => "AI Usages",
-        "sessions" => "Sessions",
         "ship" => "Ship",
         "music" => "Music",
         "system" => "System",
@@ -58,6 +57,11 @@ fn page_name(id: &str) -> &'static str {
         "calendar" => "Calendar",
         _ => "Custom pages",
     }
+}
+
+/// A time zone id for people to read: "Asia/Hong_Kong" becomes "Asia/Hong Kong".
+fn zone_label(zone: &str) -> String {
+    zone.replace('_', " ")
 }
 
 fn permission_summary() -> String {
@@ -85,9 +89,9 @@ fn apply_with(ui: &GlanceApp, settings: &AppSettings, state: &ConfigState) {
     ui.set_config_home_name(SharedString::from(home.name.as_str()));
     ui.set_config_home_detail(SharedString::from(
         if home.region.is_empty() {
-            home.timezone.clone()
+            zone_label(&home.timezone)
         } else {
-            format!("{} · {}", home.region, home.timezone)
+            format!("{} · {}", home.region, zone_label(&home.timezone))
         }
         .as_str(),
     ));
@@ -119,7 +123,7 @@ fn apply_with(ui: &GlanceApp, settings: &AppSettings, state: &ConfigState) {
         .map(|place| place_row(place, false))
         .collect();
     ui.set_config_results(ModelRc::new(VecModel::from(results)));
-    let pages: Vec<SettingsPageRow> = glance_core::settings::PAGE_IDS
+    let (shown, hidden): (Vec<SettingsPageRow>, Vec<_>) = glance_core::settings::PAGE_IDS
         .iter()
         .map(|id| SettingsPageRow {
             id: SharedString::from(*id),
@@ -128,8 +132,9 @@ fn apply_with(ui: &GlanceApp, settings: &AppSettings, state: &ConfigState) {
             art: !settings.pages.is_plain(id),
             can_hide: *id != "home",
         })
-        .collect();
-    ui.set_config_pages(ModelRc::new(VecModel::from(pages)));
+        .partition(|page| page.shown);
+    ui.set_config_pages(ModelRc::new(VecModel::from(shown)));
+    ui.set_config_hidden_pages(ModelRc::new(VecModel::from(hidden)));
 }
 
 fn refresh(ui: &GlanceApp, handle: &SettingsHandle, shared: &Shared) {
@@ -367,10 +372,16 @@ pub fn attach(ui: &GlanceApp, handle: SettingsHandle) {
             let Some(ui) = weak.upgrade() else {
                 return;
             };
-            let Some(place) = lock(&shared).results.get(index).cloned() else {
-                return;
+            let place = {
+                let mut state = lock(&shared);
+                let Some(place) = state.results.get(index).cloned() else {
+                    return;
+                };
+                // Closing the results shows the saved places again, with the new one.
+                state.results.clear();
+                state.search_status = format!("Added {}", place.name);
+                place
             };
-            lock(&shared).search_status = format!("Added {}", place.name);
             edit(&ui, &handle, &shared, |settings| settings.add_place(place));
         });
     }
@@ -426,6 +437,17 @@ mod tests {
             place("a", "Kathmandu", "Bagmati", "Asia/Kathmandu"),
             place("b", "London", "England", "Europe/London"),
         ]
+    }
+
+    #[test]
+    fn time_zones_are_shown_without_underscores() {
+        let row = place_row(&place("h", "Hong Kong", "", "Asia/Hong_Kong"), false);
+        assert_eq!(row.detail.as_str(), "Asia/Hong Kong");
+        let row = place_row(
+            &place("f", "Fairfax", "Virginia", "America/New_York"),
+            false,
+        );
+        assert_eq!(row.detail.as_str(), "Virginia · America/New York");
     }
 
     #[test]
@@ -589,19 +611,29 @@ mod tests {
         );
 
         let pages = ui.get_config_pages();
-        assert_eq!(pages.row_count(), 11);
+        assert_eq!(pages.row_count(), 10);
         assert_eq!(pages.row_data(0).unwrap().name.as_str(), "Home");
         assert!(!pages.row_data(0).unwrap().can_hide);
         assert!(pages.row_data(1).unwrap().can_hide);
         assert!(pages.row_data(1).unwrap().shown);
         ui.invoke_config_toggle_page("world".into());
         assert!(handle.settings().pages.is_hidden("world"));
-        assert!(!ui.get_config_pages().row_data(2).unwrap().shown);
+        // A hidden page moves to its own list, and back again when shown.
+        assert_eq!(ui.get_config_pages().row_count(), 9);
+        let hidden = ui.get_config_hidden_pages();
+        assert_eq!(hidden.row_count(), 1);
+        assert_eq!(hidden.row_data(0).unwrap().id.as_str(), "world");
+        ui.invoke_config_toggle_page("world".into());
+        assert_eq!(ui.get_config_hidden_pages().row_count(), 0);
+        assert_eq!(
+            ui.get_config_pages().row_data(2).unwrap().id.as_str(),
+            "world"
+        );
         ui.invoke_config_toggle_page("home".into());
         assert!(!handle.settings().pages.is_hidden("home"));
         ui.invoke_config_toggle_page_art("ship".into());
         assert!(handle.settings().pages.is_plain("ship"));
-        assert!(!ui.get_config_pages().row_data(5).unwrap().art);
+        assert!(!ui.get_config_pages().row_data(4).unwrap().art);
     }
 
     #[test]

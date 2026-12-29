@@ -1,40 +1,21 @@
-//! Views and empty states for the AI Usages, Sessions and Ship pages.
+//! Views and empty states for the AI Usages and Ship pages.
 //!
 //! OpenCode Go usage and GitHub data come from [`crate::remote`] when the user
-//! has saved a key in Settings. The helper protocol has no Claude usage or AI
-//! session module yet, so those parts show an honest empty state. Sample
-//! builders are kept for unit tests only and never reach the UI.
+//! has saved a key in Settings; Claude and Codex usage, AI sessions and GitHub
+//! work come from the helper. Sample builders are only for tests and previews.
+
+use std::cell::RefCell;
+use std::rc::Rc;
 
 use glance_core::Timestamp;
 use glance_core::clock::{ClockModel, ClockOptions};
-use slint::{ModelRc, SharedString, VecModel};
+use slint::{Color, ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::GlanceApp;
-use crate::remote::{GoUsage, RemoteSnapshot, SourceState, meter_window};
+use crate::remote::{GoUsage, RemoteSnapshot, SourceState};
 use crate::sample::HOME_ZONE;
-use crate::ui::{ClaudeAccountView, InsightRowData, LimitCardView};
-
-/// One Claude usage window: percent used and when it resets.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ClaudeWindow {
-    /// Percent of the window used, 0..=100.
-    pub pct: f64,
-    /// Reset instant.
-    pub resets_at: Timestamp,
-}
-
-/// One Claude profile/account reported by the helper.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ClaudeAccount {
-    /// Profile label such as `Personal` or `Work`.
-    pub label: String,
-    /// When this account's status line was last reported.
-    pub at: Timestamp,
-    /// Five-hour window, if reported.
-    pub five_hour: Option<ClaudeWindow>,
-    /// Weekly window, if reported.
-    pub weekly: Option<ClaudeWindow>,
-}
+use crate::ui::{InsightRowData, UsageColumnView, UsageMeterView, UsageTileView};
+use crate::usage_focus::{ProviderId, UsageFocus, UsageMeter, UsageProvider};
 
 /// One active AI coding session.
 #[derive(Clone, Debug, PartialEq)]
@@ -255,7 +236,11 @@ fn clock12(instant: Timestamp) -> (String, String) {
 
 fn short_reset(reset: Timestamp, now: Timestamp) -> String {
     let (weekday, time) = clock12(reset);
-    if millis(reset).saturating_sub(millis(now)) > 86_400_000 {
+    let ahead = millis(reset).saturating_sub(millis(now));
+    // A weekday alone would be ambiguous that far out.
+    if ahead >= 7 * 86_400_000 {
+        when_text(reset, now)
+    } else if ahead > 86_400_000 {
         format!("{weekday} {time}")
     } else {
         time
@@ -282,95 +267,6 @@ fn today_key(instant: Timestamp) -> Option<(String, String, String)> {
     let model = clock_model(instant)?;
     // Rebuild with English digits already guaranteed by clock_model.
     Some((model.year, model.month, model.day))
-}
-
-fn window_view(
-    window: &Option<ClaudeWindow>,
-    now: Timestamp,
-    include_span: bool,
-) -> (String, f32, String) {
-    match window {
-        None => ("\u{2013}".to_owned(), 0.0, "No data yet".to_owned()),
-        Some(window) => {
-            let reset_ms = millis(window.resets_at);
-            let now_ms = millis(now);
-            if reset_ms <= now_ms {
-                ("0".to_owned(), 0.0, "Reset".to_owned())
-            } else {
-                let pct = window.pct.clamp(0.0, 100.0);
-                let line = if include_span {
-                    format!(
-                        "Resets {} · in {}",
-                        short_reset(window.resets_at, now),
-                        span_text(reset_ms - now_ms)
-                    )
-                } else {
-                    format!("Resets {}", short_reset(window.resets_at, now))
-                };
-                ((pct.round() as i64).to_string(), (pct / 100.0) as f32, line)
-            }
-        }
-    }
-}
-
-/// Converts Claude accounts into Slint-ready columns with ages and reset lines.
-pub fn build_claude_view(accounts: &[ClaudeAccount], now: Timestamp) -> Vec<ClaudeAccountView> {
-    let visible: Vec<&ClaudeAccount> = accounts.iter().take(3).collect();
-    let include_span = visible.len() < 3;
-    visible
-        .into_iter()
-        .map(|account| {
-            let age = format!(
-                "{} ago",
-                age_compact(millis(now).saturating_sub(millis(account.at)))
-            );
-            let (five_pct, five_bar, five_reset) =
-                window_view(&account.five_hour, now, include_span);
-            let (weekly_pct, weekly_bar, weekly_reset) =
-                window_view(&account.weekly, now, include_span);
-            ClaudeAccountView {
-                label: SharedString::from(account.label.as_str()),
-                age: SharedString::from(age),
-                five_pct: SharedString::from(five_pct),
-                five_bar,
-                five_reset: SharedString::from(five_reset),
-                weekly_pct: SharedString::from(weekly_pct),
-                weekly_bar,
-                weekly_reset: SharedString::from(weekly_reset),
-            }
-        })
-        .collect()
-}
-
-/// Two sample Claude profiles used by the view tests.
-#[cfg(test)]
-pub fn sample_claude_accounts(now: Timestamp) -> Vec<ClaudeAccount> {
-    vec![
-        ClaudeAccount {
-            label: "Personal".to_owned(),
-            at: offset(now, -4 * 60),
-            five_hour: Some(ClaudeWindow {
-                pct: 38.0,
-                resets_at: offset(now, 2 * 3600 + 20 * 60),
-            }),
-            weekly: Some(ClaudeWindow {
-                pct: 61.0,
-                resets_at: offset(now, 3 * 86_400 + 4 * 3600),
-            }),
-        },
-        ClaudeAccount {
-            label: "Work".to_owned(),
-            at: offset(now, -2 * 3600),
-            five_hour: Some(ClaudeWindow {
-                pct: 82.0,
-                resets_at: offset(now, 3600 + 10 * 60),
-            }),
-            weekly: Some(ClaudeWindow {
-                pct: 27.0,
-                resets_at: offset(now, 5 * 86_400 + 2 * 3600),
-            }),
-        },
-    ]
 }
 
 fn capitalize_first(text: &str) -> String {
@@ -643,7 +539,7 @@ pub fn sample_ship(now: Timestamp) -> ShipData {
         error: None,
         shipped: vec![
             ShippedPullRequest {
-                title: "Add Claude usage page".to_owned(),
+                title: "Add AI Usages page".to_owned(),
                 repo: "glance".to_owned(),
                 number: 142,
                 at: offset(now, -2 * 3600),
@@ -691,135 +587,233 @@ pub fn sample_ship(now: Timestamp) -> ShipData {
 /// Slint-ready values for the AI Usages page.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UsagesView {
-    /// One column per source (Claude profiles, then OpenCode Go).
-    pub accounts: Vec<ClaudeAccountView>,
-    /// Landscape card row: every limit after the hero 5-hour figure.
-    pub cards: Vec<LimitCardView>,
-    /// Text shown when there are no columns.
+    /// Providers shown large, in display order.
+    pub featured: Vec<UsageColumnView>,
+    /// Every other provider, as compact tiles.
+    pub tiles: Vec<UsageTileView>,
+    /// Changes when the featured set does.
+    pub key: SharedString,
+    /// The featured provider was chosen by a tap.
+    pub pinned: bool,
+    /// Text shown when no provider has data.
     pub empty: SharedString,
 }
 
-/// Label used for the OpenCode Go column.
-pub const OPENCODE_LABEL: &str = "OpenCode Go";
-/// Empty state when no OpenCode Go key is stored.
-pub const OPENCODE_EMPTY: &str = "Add an OpenCode Go API key in Settings.";
+/// Empty state when no provider has any data.
+pub const USAGES_EMPTY: &str =
+    "Use Claude Code or Codex on your PC, or add an OpenCode Go key in Settings.";
+/// Meters at or above this percentage use the warning colour.
+const WARN_PCT: f64 = 80.0;
 
-fn go_meter<'a>(usage: &'a GoUsage, key: &str) -> Option<&'a crate::remote::GoMeter> {
-    usage.meters.iter().find(|meter| meter.key == key)
-}
-
-fn go_window(usage: &GoUsage, key: &str) -> Option<ClaudeWindow> {
-    go_meter(usage, key).and_then(meter_window)
-}
-
-fn go_column(
-    usage: &GoUsage,
-    at: Timestamp,
-    error: Option<&str>,
-    now: Timestamp,
-    include_span: bool,
-) -> (ClaudeAccountView, Option<LimitCardView>) {
-    let account = ClaudeAccount {
-        label: OPENCODE_LABEL.to_owned(),
+/// The fetched OpenCode Go figures as a provider; `None` without data.
+pub fn opencode_provider(source: &SourceState<GoUsage>) -> Option<UsageProvider> {
+    let (usage, at) = source.data()?;
+    let meters: Vec<UsageMeter> = [
+        ("rolling", "5-hour"),
+        ("weekly", "Weekly"),
+        ("monthly", "Monthly"),
+    ]
+    .into_iter()
+    .filter_map(|(key, label)| {
+        let meter = usage.meters.iter().find(|meter| meter.key == key)?;
+        Some(UsageMeter {
+            label: label.to_owned(),
+            pct: meter.percent.clamp(0.0, 100.0),
+            resets_at: meter.resets_at,
+            limited: meter.limited,
+        })
+    })
+    .collect();
+    (!meters.is_empty()).then(|| UsageProvider {
+        id: ProviderId::OpenCodeGo,
+        name: ProviderId::OpenCodeGo.name().to_owned(),
         at,
-        five_hour: go_window(usage, "rolling"),
-        weekly: go_window(usage, "weekly"),
+        meters,
+        error: source.error().map(str::to_owned),
+    })
+}
+
+/// Percent to show now: a passed reset is 0, a reached limit is 100.
+fn shown_pct(meter: &UsageMeter, now: Timestamp) -> f64 {
+    if meter
+        .resets_at
+        .is_some_and(|reset| millis(reset) <= millis(now))
+    {
+        0.0
+    } else if meter.limited {
+        100.0
+    } else {
+        meter.pct.clamp(0.0, 100.0)
+    }
+}
+
+fn meter_view(meter: &UsageMeter, now: Timestamp, include_span: bool) -> UsageMeterView {
+    let pct = shown_pct(meter, now);
+    let reset = match meter.resets_at {
+        Some(reset) if millis(reset) <= millis(now) => "Reset".to_owned(),
+        Some(reset) if meter.limited => {
+            format!("Limit reached \u{00b7} resets {}", short_reset(reset, now))
+        }
+        Some(reset) if include_span => format!(
+            "Resets {} \u{00b7} in {}",
+            short_reset(reset, now),
+            span_text(millis(reset) - millis(now))
+        ),
+        Some(reset) => format!("Resets {}", short_reset(reset, now)),
+        None if meter.limited => "Limit reached".to_owned(),
+        None => String::new(),
     };
-    let mut view = build_claude_view(std::slice::from_ref(&account), now)
-        .into_iter()
-        .next()
-        .unwrap_or_default();
-    view.label = SharedString::from(OPENCODE_LABEL);
-    for (key, pct, reset) in [
-        ("rolling", &mut view.five_pct, &mut view.five_reset),
-        ("weekly", &mut view.weekly_pct, &mut view.weekly_reset),
-    ] {
-        if go_meter(usage, key).is_some_and(|meter| meter.limited) {
-            *pct = SharedString::from("100");
-            *reset = SharedString::from(format!("Limit reached \u{00b7} {reset}"));
-        }
+    UsageMeterView {
+        label: SharedString::from(meter.label.as_str()),
+        pct: SharedString::from((pct.round() as i64).to_string()),
+        bar: (pct / 100.0) as f32,
+        reset: SharedString::from(reset),
+        warn: pct >= WARN_PCT,
     }
-    let monthly = go_meter(usage, "monthly").map(|meter| {
-        let (pct, bar, reset) = window_view(&meter_window(meter), now, include_span);
-        let reset = if meter.limited {
-            format!("Limit reached \u{00b7} {reset}")
-        } else {
-            reset
-        };
-        LimitCardView {
-            label: SharedString::from(format!("{OPENCODE_LABEL}  \u{00b7}  Monthly")),
-            pct: SharedString::from(pct),
-            bar,
-            reset: SharedString::from(reset),
-        }
-    });
-    let mut age = view.age.to_string();
-    if let Some(card) = &monthly {
-        age = format!("Monthly {}% \u{00b7} {age}", card.pct);
-    }
-    if let Some(error) = error {
+}
+
+fn accent(id: ProviderId) -> Color {
+    Color::from_argb_encoded(0xff00_0000 | id.accent())
+}
+
+fn column_view(provider: &UsageProvider, now: Timestamp, include_span: bool) -> UsageColumnView {
+    let mut age = format!(
+        "{} ago",
+        age_compact(millis(now).saturating_sub(millis(provider.at)))
+    );
+    if let Some(error) = &provider.error {
         age = format!("{error} \u{00b7} {age}");
     }
-    view.age = SharedString::from(age);
-    (view, monthly)
+    let mut meters = provider
+        .meters
+        .iter()
+        .map(|meter| meter_view(meter, now, include_span));
+    let hero = meters.next().unwrap_or_default();
+    let rest: Vec<UsageMeterView> = meters.collect();
+    UsageColumnView {
+        id: SharedString::from(provider.id.key()),
+        name: SharedString::from(provider.name.as_str()),
+        accent: accent(provider.id),
+        age: SharedString::from(age),
+        hero,
+        rest: ModelRc::new(VecModel::from(rest)),
+    }
 }
 
-/// Builds the AI Usages page from Claude accounts and the OpenCode Go source.
+fn tile_view(provider: &UsageProvider, now: Timestamp) -> UsageTileView {
+    let pct = provider
+        .meters
+        .iter()
+        .map(|meter| shown_pct(meter, now))
+        .fold(0.0, f64::max);
+    UsageTileView {
+        id: SharedString::from(provider.id.key()),
+        name: SharedString::from(provider.name.as_str()),
+        accent: accent(provider.id),
+        pct: SharedString::from((pct.round() as i64).to_string()),
+        bar: (pct / 100.0) as f32,
+        warn: pct >= WARN_PCT,
+    }
+}
+
+/// Builds the AI Usages page from what the tracker knows.
 pub fn build_usages_view(
-    claude: &[ClaudeAccount],
+    focus: &UsageFocus,
     opencode: &SourceState<GoUsage>,
     now: Timestamp,
 ) -> UsagesView {
-    let has_go = opencode.data().is_some();
-    let claude_take = if has_go { 2 } else { 3 };
-    let include_span = claude.len().min(claude_take) + usize::from(has_go) < 3;
-    let mut accounts = build_claude_view(&claude[..claude.len().min(claude_take)], now);
-    let mut monthly = None;
-    if let Some((usage, at)) = opencode.data() {
-        let (view, card) = go_column(usage, at, opencode.error(), now, include_span);
-        accounts.push(view);
-        monthly = card;
-    }
-    let mut cards = Vec::new();
-    for (index, account) in accounts.iter().enumerate() {
-        let solo = accounts.len() == 1;
-        if index > 0 {
-            cards.push(LimitCardView {
-                label: SharedString::from(format!("{}  \u{00b7}  5-hour", account.label)),
-                pct: account.five_pct.clone(),
-                bar: account.five_bar,
-                reset: account.five_reset.clone(),
-            });
+    let ids = focus.featured(now);
+    let include_span = ids.len() < 3;
+    let mut featured = Vec::new();
+    let mut tiles = Vec::new();
+    for provider in focus.providers() {
+        if ids.contains(&provider.id) {
+            featured.push(column_view(provider, now, include_span));
+        } else {
+            tiles.push(tile_view(provider, now));
         }
-        cards.push(LimitCardView {
-            label: SharedString::from(if solo {
-                "Weekly".to_owned()
-            } else {
-                format!("{}  \u{00b7}  Weekly", account.label)
-            }),
-            pct: account.weekly_pct.clone(),
-            bar: account.weekly_bar,
-            reset: account.weekly_reset.clone(),
-        });
     }
-    if let Some(mut card) = monthly {
-        if accounts.len() == 1 {
-            card.label = SharedString::from("Monthly");
-        }
-        cards.push(card);
-    }
-    cards.truncate(4);
+    let key: Vec<&str> = ids.iter().map(|id| id.key()).collect();
     let empty = match opencode {
-        SourceState::NoKey => OPENCODE_EMPTY.to_owned(),
+        _ if !featured.is_empty() => String::new(),
         SourceState::Loading => "Checking OpenCode Go usage\u{2026}".to_owned(),
         SourceState::Failed(message, None) => format!("OpenCode Go: {message}"),
-        _ => String::new(),
+        _ => USAGES_EMPTY.to_owned(),
     };
     UsagesView {
-        accounts,
-        cards,
+        featured,
+        tiles,
+        key: SharedString::from(key.join(",")),
+        pinned: focus.pinned().is_some(),
         empty: SharedString::from(empty),
     }
+}
+
+/// Feeds the latest helper and OpenCode figures into the tracker. Helper figures
+/// stay with their age once the helper stops sending them.
+pub fn observe_usages(
+    focus: &mut UsageFocus,
+    helper: &[UsageProvider],
+    opencode: &SourceState<GoUsage>,
+    now: Timestamp,
+) {
+    for provider in helper {
+        focus.observe(provider, now);
+    }
+    match opencode_provider(opencode) {
+        Some(provider) => focus.observe(&provider, now),
+        None => focus.forget(ProviderId::OpenCodeGo),
+    }
+}
+
+/// Copies the tracker's current page into the UI.
+pub fn render_usages(
+    ui: &GlanceApp,
+    focus: &mut UsageFocus,
+    opencode: &SourceState<GoUsage>,
+    now: Timestamp,
+) {
+    focus.expire(now);
+    let view = build_usages_view(focus, opencode, now);
+    ui.set_usage_featured(ModelRc::new(VecModel::from(view.featured)));
+    ui.set_usage_tiles(ModelRc::new(VecModel::from(view.tiles)));
+    ui.set_usage_pinned(view.pinned);
+    ui.set_usage_empty(view.empty);
+    ui.set_usage_key(view.key);
+}
+
+/// Wires tile taps (pin) and the pill (back to automatic).
+pub fn bind_usages(
+    ui: &GlanceApp,
+    focus: &Rc<RefCell<UsageFocus>>,
+    now: impl Fn() -> Timestamp + Clone + 'static,
+) {
+    {
+        let weak = ui.as_weak();
+        let focus = focus.clone();
+        let now = now.clone();
+        ui.on_usage_pin(move |id| {
+            if let Some(ui) = weak.upgrade()
+                && let Some(id) = ProviderId::from_key(&id)
+            {
+                let now = now();
+                let opencode = crate::remote::snapshot().opencode;
+                let mut focus = focus.borrow_mut();
+                focus.pin(id, now);
+                render_usages(&ui, &mut focus, &opencode, now);
+            }
+        });
+    }
+    let weak = ui.as_weak();
+    let focus = focus.clone();
+    ui.on_usage_auto(move || {
+        if let Some(ui) = weak.upgrade() {
+            let opencode = crate::remote::snapshot().opencode;
+            let mut focus = focus.borrow_mut();
+            focus.unpin();
+            render_usages(&ui, &mut focus, &opencode, now());
+        }
+    });
 }
 
 fn github_work_data(github: &SourceState<crate::remote::GithubSnapshot>) -> Option<WorkData> {
@@ -894,17 +888,13 @@ pub fn ship_from_remote(snapshot: &RemoteSnapshot, now: Timestamp) -> ShipView {
     }
 }
 
-/// Preview-only: shows sample OpenCode Go figures on the AI Usages page.
-pub fn apply_preview_usages(ui: &GlanceApp, now: Timestamp) {
-    use crate::remote::GoMeter;
-    let later = |seconds: i64| {
-        Timestamp::from_second(now.as_second().saturating_add(seconds)).unwrap_or(now)
-    };
-    let meter = |key: &str, percent: f64, seconds: i64| GoMeter {
+/// Sample OpenCode Go figures for previews and tests.
+fn sample_go(now: Timestamp) -> SourceState<GoUsage> {
+    let meter = |key: &str, percent: f64, seconds: i64| crate::remote::GoMeter {
         key: key.to_owned(),
         percent,
         limited: false,
-        resets_at: Some(later(seconds)),
+        resets_at: Some(offset(now, seconds)),
     };
     let usage = GoUsage {
         meters: vec![
@@ -913,13 +903,104 @@ pub fn apply_preview_usages(ui: &GlanceApp, now: Timestamp) {
             meter("monthly", 21.0, 12 * 86_400),
         ],
     };
-    let at = Timestamp::from_second(now.as_second().saturating_sub(180)).unwrap_or(now);
-    let state = SourceState::Ready(usage, at);
-    crate::remote::set_preview_opencode(state.clone());
-    let view = build_usages_view(&[], &state, now);
-    ui.set_claude_accounts(ModelRc::new(VecModel::from(view.accounts)));
-    ui.set_claude_cards(ModelRc::new(VecModel::from(view.cards)));
-    ui.set_claude_empty(view.empty);
+    SourceState::Ready(usage, offset(now, -180))
+}
+
+/// Sample helper providers: Claude and Codex.
+fn sample_helper_usage(now: Timestamp) -> Vec<UsageProvider> {
+    let provider = |id: ProviderId, age: i64, five: f64, weekly: f64| UsageProvider {
+        id,
+        name: id.name().to_owned(),
+        at: offset(now, -age),
+        meters: [
+            ("5-hour", five, 2 * 3600 + 20 * 60),
+            ("Weekly", weekly, 3 * 86_400 + 4 * 3600),
+        ]
+        .into_iter()
+        .map(|(label, pct, reset)| UsageMeter {
+            label: label.to_owned(),
+            pct,
+            resets_at: Some(offset(now, reset)),
+            limited: false,
+        })
+        .collect(),
+        error: None,
+    };
+    vec![
+        provider(ProviderId::Claude, 120, 38.0, 61.0),
+        provider(ProviderId::Codex, 540, 86.0, 27.0),
+    ]
+}
+
+/// Codex with a single monthly window, used up.
+fn sample_month(now: Timestamp) -> UsageProvider {
+    UsageProvider {
+        id: ProviderId::Codex,
+        name: ProviderId::Codex.name().to_owned(),
+        at: offset(now, -60),
+        meters: vec![UsageMeter {
+            label: "Monthly".to_owned(),
+            pct: 100.0,
+            resets_at: Some(offset(now, 29 * 86_400)),
+            limited: false,
+        }],
+        error: None,
+    }
+}
+
+/// Sample tracker where the given providers changed a minute ago.
+fn sample_focus(now: Timestamp, in_use: &[ProviderId]) -> UsageFocus {
+    let go = sample_go(now);
+    let mut providers = sample_helper_usage(now);
+    providers.extend(opencode_provider(&go));
+    let mut focus = UsageFocus::default();
+    for provider in &providers {
+        let mut before = provider.clone();
+        if in_use.contains(&before.id) {
+            for meter in &mut before.meters {
+                meter.pct -= 1.0;
+            }
+        }
+        focus.observe(&before, offset(now, -120));
+    }
+    for provider in &providers {
+        focus.observe(provider, offset(now, -60));
+    }
+    focus
+}
+
+/// Preview-only: shows one of the `usages-*` sample states, or `opencode` alone.
+pub fn apply_preview_usages(ui: &GlanceApp, state: &str, now: Timestamp) {
+    use ProviderId::{Claude, Codex, OpenCodeGo};
+    let go = sample_go(now);
+    let mut focus = match state {
+        "usages-one" => sample_focus(now, &[Claude]),
+        // Codex as a plan with one monthly window reports it.
+        "usages-month" => {
+            let mut focus = sample_focus(now, &[]);
+            focus.observe(&sample_month(now), now);
+            focus.pin(Codex, now);
+            focus
+        }
+        // Without Claude Code figures, the others in use share the page.
+        "usages-two" => {
+            let mut focus = sample_focus(now, &[Codex, OpenCodeGo]);
+            focus.forget(Claude);
+            focus
+        }
+        "usages-pinned" => {
+            let mut focus = sample_focus(now, &[Claude]);
+            focus.pin(Codex, now);
+            focus
+        }
+        _ => {
+            crate::remote::set_preview_opencode(go.clone());
+            let mut focus = UsageFocus::default();
+            observe_usages(&mut focus, &[], &go, now);
+            focus
+        }
+    };
+    render_usages(ui, &mut focus, &go, now);
 }
 
 /// Preview-only: shows sample AI sessions and GitHub queue on the Sessions page.
@@ -927,10 +1008,7 @@ pub fn apply_preview_sessions(ui: &GlanceApp, now: Timestamp) {
     let sessions = build_sessions_view(Some(&sample_work(now)), now);
     ui.set_sessions_working(sessions.working);
     ui.set_sessions_reviews(sessions.reviews);
-    ui.set_sessions_list(ModelRc::new(VecModel::from(sessions.sessions)));
     ui.set_sessions_github(ModelRc::new(VecModel::from(sessions.github)));
-    ui.set_sessions_list_empty(sessions.list_empty);
-    ui.set_sessions_github_empty(sessions.github_empty);
 }
 
 /// Preview-only: shows sample merged PRs and failed runs on the Ship page.
@@ -944,11 +1022,11 @@ pub fn apply_preview_ship(ui: &GlanceApp, now: Timestamp) {
     ui.set_ship_failed_empty(ship.failed_empty);
 }
 
-/// Fresh helper-owned data passed to the AI Usages, Sessions and Ship pages.
+/// Fresh helper-owned data passed to the AI Usages and Ship pages.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HelperWork {
-    /// Fresh Claude usage profiles from the selected helper.
-    pub claude: Vec<ClaudeAccount>,
+    /// Fresh AI usage from the selected helper.
+    pub usage: Vec<UsageProvider>,
     /// Fresh AI sessions and GitHub work from the selected helper.
     pub work: Option<WorkData>,
     /// Fresh merged PRs and failed runs from the selected helper.
@@ -983,22 +1061,23 @@ fn sessions_with_helper(
     build_sessions_view(Some(&data), now)
 }
 
-/// Applies AI Usages, Sessions and Ship values to the UI from the remote
+/// Applies AI Usages and Ship values to the UI from the remote
 /// snapshot, preferring fresh helper topics where present.
-pub fn apply_to_ui(ui: &GlanceApp, now: Timestamp, phase: &str, _empty: bool, helper: &HelperWork) {
+pub fn apply_to_ui(
+    ui: &GlanceApp,
+    now: Timestamp,
+    phase: &str,
+    helper: &HelperWork,
+    focus: &mut UsageFocus,
+) {
     let snapshot = crate::remote::snapshot();
-    let usages = build_usages_view(&helper.claude, &snapshot.opencode, now);
-    ui.set_claude_accounts(ModelRc::new(VecModel::from(usages.accounts)));
-    ui.set_claude_cards(ModelRc::new(VecModel::from(usages.cards)));
-    ui.set_claude_empty(usages.empty);
+    observe_usages(focus, &helper.usage, &snapshot.opencode, now);
+    render_usages(ui, focus, &snapshot.opencode, now);
 
     let sessions = sessions_with_helper(&snapshot, helper.work.as_ref(), now);
     ui.set_sessions_working(sessions.working);
     ui.set_sessions_reviews(sessions.reviews);
-    ui.set_sessions_list(ModelRc::new(VecModel::from(sessions.sessions)));
     ui.set_sessions_github(ModelRc::new(VecModel::from(sessions.github)));
-    ui.set_sessions_list_empty(sessions.list_empty);
-    ui.set_sessions_github_empty(sessions.github_empty);
 
     let ship = match &helper.ship {
         Some(ship) => ship_from_helper(ship, now),
@@ -1017,70 +1096,10 @@ pub fn apply_to_ui(ui: &GlanceApp, now: Timestamp, phase: &str, _empty: bool, he
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+    use slint::{ComponentHandle, Model};
 
     fn at(text: &str) -> Timestamp {
         text.parse().unwrap()
-    }
-
-    #[test]
-    fn two_claude_accounts_keep_separate_figures_and_ages() {
-        let now = at("2026-12-16T12:09:00Z");
-        let accounts = sample_claude_accounts(now);
-        assert_eq!(accounts.len(), 2);
-        let view = build_claude_view(&accounts, now);
-        assert_eq!(view.len(), 2);
-        assert_eq!(view[0].label.as_str(), "Personal");
-        assert_eq!(view[1].label.as_str(), "Work");
-        assert_eq!(view[0].five_pct.as_str(), "38");
-        assert_eq!(view[1].five_pct.as_str(), "82");
-        assert_eq!(view[0].weekly_pct.as_str(), "61");
-        assert_eq!(view[1].weekly_pct.as_str(), "27");
-        assert_eq!(view[0].age.as_str(), "4m ago");
-        assert_eq!(view[1].age.as_str(), "2h ago");
-        assert!((view[0].five_bar - 0.38).abs() < 1e-4);
-        assert!(view[0].five_reset.as_str().starts_with("Resets "));
-        assert!(view[0].five_reset.as_str().contains(" \u{00b7} in "));
-    }
-
-    #[test]
-    fn claude_past_reset_and_missing_window_are_handled() {
-        let now = at("2026-12-16T12:09:00Z");
-        let account = ClaudeAccount {
-            label: "Work".to_owned(),
-            at: offset(now, -3 * 3600),
-            five_hour: Some(ClaudeWindow {
-                pct: 91.0,
-                resets_at: offset(now, -60),
-            }),
-            weekly: None,
-        };
-        let view = build_claude_view(&[account], now);
-        assert_eq!(view[0].five_pct.as_str(), "0");
-        assert_eq!(view[0].five_bar, 0.0);
-        assert_eq!(view[0].five_reset.as_str(), "Reset");
-        assert_eq!(view[0].weekly_pct.as_str(), "\u{2013}");
-        assert_eq!(view[0].weekly_reset.as_str(), "No data yet");
-    }
-
-    #[test]
-    fn claude_three_accounts_slice_and_hide_span_in_reset_line() {
-        let now = at("2026-12-16T12:09:00Z");
-        let accounts: Vec<ClaudeAccount> = (0..4)
-            .map(|index| ClaudeAccount {
-                label: format!("Account {index}"),
-                at: now,
-                five_hour: Some(ClaudeWindow {
-                    pct: 10.0 * index as f64,
-                    resets_at: offset(now, 3600),
-                }),
-                weekly: None,
-            })
-            .collect();
-        let view = build_claude_view(&accounts, now);
-        assert_eq!(view.len(), 3);
-        assert_eq!(view[2].label.as_str(), "Account 2");
-        assert!(!view[2].five_reset.as_str().contains(" \u{00b7} in "));
-        assert!(view[2].five_reset.as_str().starts_with("Resets "));
     }
 
     #[test]
@@ -1159,7 +1178,7 @@ mod tests {
         assert_eq!(view.failed_runs.as_str(), "2");
         assert_eq!(view.shipped.len(), 4);
         assert_eq!(view.shipped[0].dot.as_str(), "success");
-        assert_eq!(view.shipped[0].title.as_str(), "Add Claude usage page");
+        assert_eq!(view.shipped[0].title.as_str(), "Add AI Usages page");
         assert_eq!(
             view.shipped[0].subtitle.as_str(),
             "glance #142 \u{00b7} deployed \u{00b7} 2 h ago"
@@ -1245,60 +1264,174 @@ mod tests {
     #[test]
     fn usages_empty_states_follow_the_opencode_source() {
         let now = at("2026-12-19T12:00:00Z");
-        let none = build_usages_view(&[], &SourceState::NoKey, now);
-        assert!(none.accounts.is_empty());
-        assert!(none.cards.is_empty());
-        assert_eq!(none.empty.as_str(), OPENCODE_EMPTY);
-        let loading = build_usages_view(&[], &SourceState::Loading, now);
+        let focus = UsageFocus::default();
+        let none = build_usages_view(&focus, &SourceState::NoKey, now);
+        assert!(none.featured.is_empty() && none.tiles.is_empty());
+        assert_eq!(none.empty.as_str(), USAGES_EMPTY);
+        let loading = build_usages_view(&focus, &SourceState::Loading, now);
         assert!(loading.empty.contains("Checking"));
-        let rejected = build_usages_view(
-            &[],
-            &SourceState::Failed("Key rejected".to_owned(), None),
-            now,
-        );
+        let failed = SourceState::Failed("Key rejected".to_owned(), None);
+        let rejected = build_usages_view(&focus, &failed, now);
         assert_eq!(rejected.empty.as_str(), "OpenCode Go: Key rejected");
     }
 
     #[test]
-    fn opencode_alone_fills_hero_and_three_cards() {
+    fn opencode_alone_is_featured_with_every_meter() {
         let now = at("2026-12-19T12:00:00Z");
         let state = SourceState::Ready(go_usage(now), offset(now, -120));
-        let view = build_usages_view(&[], &state, now);
-        assert_eq!(view.accounts.len(), 1);
-        let go = &view.accounts[0];
-        assert_eq!(go.label.as_str(), OPENCODE_LABEL);
-        assert_eq!(go.five_pct.as_str(), "12");
-        assert_eq!(go.weekly_pct.as_str(), "40");
-        assert!(go.age.starts_with("Monthly 100%"));
-        assert!(go.age.contains("2m ago"));
-        let labels: Vec<&str> = view.cards.iter().map(|card| card.label.as_str()).collect();
-        assert_eq!(labels, vec!["Weekly", "Monthly"]);
-        assert!(view.cards[1].reset.starts_with("Limit reached"));
-        assert!(view.empty.is_empty());
+        let mut focus = UsageFocus::default();
+        observe_usages(&mut focus, &[], &state, now);
+        let view = build_usages_view(&focus, &state, now);
+        assert_eq!(view.featured.len(), 1);
+        assert!(view.tiles.is_empty() && view.empty.is_empty());
+        let go = &view.featured[0];
+        assert_eq!(go.name.as_str(), "OpenCode Go");
+        assert_eq!(go.hero.label.as_str(), "5-hour");
+        assert_eq!(go.hero.pct.as_str(), "12");
+        assert_eq!(go.age.as_str(), "2m ago");
+        let rest: Vec<UsageMeterView> = go.rest.iter().collect();
+        assert_eq!(rest[0].pct.as_str(), "40");
+        assert_eq!(rest[1].label.as_str(), "Monthly");
+        assert!(rest[1].warn);
+        assert!(rest[1].reset.starts_with("Limit reached"));
     }
 
     #[test]
-    fn opencode_failure_keeps_old_figures_with_a_note() {
+    fn claude_code_leads_and_the_rest_are_tiles() {
+        use ProviderId::{Claude, Codex, OpenCodeGo};
+        let now = at("2026-12-19T12:00:00Z");
+        let go = sample_go(now);
+        let ids = |view: &UsagesView| -> Vec<String> {
+            view.featured.iter().map(|c| c.id.to_string()).collect()
+        };
+
+        let one = build_usages_view(&sample_focus(now, &[Claude]), &go, now);
+        assert_eq!(ids(&one), ["claude"]);
+        assert_eq!(one.tiles.len(), 2);
+        // The tile shows the highest meter.
+        assert_eq!(one.tiles[0].pct.as_str(), "86");
+        assert!(one.tiles[0].warn);
+        assert_eq!(one.tiles[1].pct.as_str(), "58");
+        assert!(one.featured[0].hero.reset.contains(" \u{00b7} in "));
+
+        // Without Claude Code figures the ones in use share the page.
+        let mut focus = sample_focus(now, &[Codex, OpenCodeGo]);
+        assert_eq!(ids(&build_usages_view(&focus, &go, now)), ["claude"]);
+        focus.forget(Claude);
+        let two = build_usages_view(&focus, &go, now);
+        assert_eq!(ids(&two), ["codex", "opencode"]);
+        assert!(two.tiles.is_empty());
+        assert_eq!(two.key.as_str(), "codex,opencode");
+    }
+
+    #[test]
+    fn helper_figures_stay_when_the_helper_stops_and_a_reset_reads_zero() {
+        let now = at("2026-12-19T12:00:00Z");
+        let mut focus = UsageFocus::default();
+        observe_usages(
+            &mut focus,
+            &sample_helper_usage(now),
+            &SourceState::NoKey,
+            now,
+        );
+        let later = offset(now, 4 * 3600);
+        observe_usages(&mut focus, &[], &SourceState::NoKey, later);
+        let view = build_usages_view(&focus, &SourceState::NoKey, later);
+        assert_eq!(view.featured.len() + view.tiles.len(), 2);
+        assert_eq!(view.featured[0].age.as_str(), "4h ago");
+        assert_eq!(view.featured[0].hero.pct.as_str(), "0");
+        assert_eq!(view.featured[0].hero.reset.as_str(), "Reset");
+    }
+
+    #[test]
+    fn a_single_monthly_meter_shows_its_reset_date() {
+        let now = at("2026-12-19T12:00:00Z");
+        let mut focus = UsageFocus::default();
+        focus.observe(&sample_month(now), now);
+        let view = build_usages_view(&focus, &SourceState::NoKey, now);
+        let codex = &view.featured[0];
+        assert_eq!(codex.hero.label.as_str(), "Monthly");
+        assert_eq!(codex.rest.row_count(), 0);
+        assert!(codex.hero.warn);
+        assert!(
+            codex.hero.reset.starts_with("Resets Jan 17"),
+            "{}",
+            codex.hero.reset
+        );
+    }
+
+    #[test]
+    fn opencode_failure_keeps_old_figures_and_a_removed_key_drops_them() {
         let now = at("2026-12-19T12:00:00Z");
         let state = SourceState::Failed(
             "Key rejected".to_owned(),
             Some((go_usage(now), offset(now, -600))),
         );
-        let view = build_usages_view(&[], &state, now);
-        assert_eq!(view.accounts.len(), 1);
-        assert!(view.accounts[0].age.starts_with("Key rejected"));
+        let mut focus = UsageFocus::default();
+        observe_usages(&mut focus, &[], &state, now);
+        let view = build_usages_view(&focus, &state, now);
+        assert!(view.featured[0].age.starts_with("Key rejected"));
+        observe_usages(&mut focus, &[], &SourceState::NoKey, now);
+        assert!(
+            build_usages_view(&focus, &SourceState::NoKey, now)
+                .featured
+                .is_empty()
+        );
     }
 
     #[test]
-    fn claude_and_opencode_share_the_card_row() {
+    fn a_tile_tap_pins_a_provider_and_the_pill_returns_to_auto() {
+        use slint::platform::{PointerEventButton, WindowEvent};
+        use slint::{LogicalPosition, LogicalSize};
+
+        let ui = crate::test_platform::test_ui();
+        ui.window().set_size(LogicalSize::new(800.0, 360.0));
+        // Jump to the page; otherwise it is still sliding in.
+        ui.set_page_dragging(true);
+        ui.set_page_position(3.0);
         let now = at("2026-12-19T12:00:00Z");
-        let claude = sample_claude_accounts(now);
-        let state = SourceState::Ready(go_usage(now), now);
-        let view = build_usages_view(&claude, &state, now);
-        assert_eq!(view.accounts.len(), 3);
-        assert_eq!(view.accounts[2].label.as_str(), OPENCODE_LABEL);
-        assert_eq!(view.cards.len(), 4);
-        assert_eq!(view.cards[0].label.as_str(), "Personal  \u{00b7}  Weekly");
+        let focus = Rc::new(RefCell::new(sample_focus(now, &[ProviderId::Claude])));
+        bind_usages(&ui, &focus, move || now);
+        let swipes = Rc::new(std::cell::Cell::new(0));
+        let counter = swipes.clone();
+        ui.on_pointer_down(move |_, _| counter.set(counter.get() + 1));
+        render_usages(&ui, &mut focus.borrow_mut(), &SourceState::NoKey, now);
+        slint::platform::update_timers_and_animations();
+
+        let pointer = |kind: u8, x: f32, y: f32| {
+            let position = LogicalPosition::new(x, y);
+            let button = PointerEventButton::Left;
+            ui.window().dispatch_event(match kind {
+                0 => WindowEvent::PointerPressed { position, button },
+                1 => WindowEvent::PointerMoved { position },
+                _ => WindowEvent::PointerReleased { position, button },
+            });
+        };
+        let (x, y) = (ui.get_layout_usage_tile_cx(), ui.get_layout_usage_tile_cy());
+
+        // A drag that starts on a tile is a swipe, not a tap.
+        pointer(0, x, y);
+        pointer(1, x - 60.0, y);
+        pointer(2, x - 60.0, y);
+        assert_eq!(swipes.get(), 1, "the press reaches the page swipe");
+        assert!(!ui.get_usage_pinned());
+
+        pointer(0, x, y);
+        pointer(2, x, y);
+        assert!(ui.get_usage_pinned());
+        assert_eq!(ui.get_usage_key().as_str(), "codex");
+
+        // The change fades in and settles.
+        slint::platform::update_timers_and_animations();
+        std::thread::sleep(std::time::Duration::from_millis(450));
+        slint::platform::update_timers_and_animations();
+        assert_eq!(ui.get_layout_usage_settle(), 1.0);
+
+        let (x, y) = (ui.get_layout_usage_pill_cx(), ui.get_layout_usage_pill_cy());
+        pointer(0, x, y);
+        pointer(2, x, y);
+        assert!(!ui.get_usage_pinned());
+        assert_eq!(ui.get_usage_key().as_str(), "claude");
     }
 
     #[test]

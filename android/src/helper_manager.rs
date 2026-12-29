@@ -29,10 +29,13 @@ use crate::server_model::{
     AlertInput, ConnectionState, MediaState, ServerData, ServerView, ServerViewInput, alerts,
     home_alert_line, placeholder_server_view, server_view,
 };
-use crate::work::{ClaudeAccount, ShipData, WorkData};
+use crate::usage_focus::UsageProvider;
+use crate::work::{ShipData, WorkData};
 
 const BACKOFF_START: Duration = Duration::from_secs(1);
 const BACKOFF_MAX: Duration = Duration::from_secs(30);
+/// Manual refreshes closer together than this are ignored.
+const REFRESH_COOLDOWN: Duration = Duration::from_secs(3);
 
 /// Error starting the background helper manager.
 #[derive(Debug)]
@@ -74,6 +77,7 @@ enum Command {
     NetworkChanged,
     Note(String),
     Media(String),
+    Refresh,
     Shutdown,
 }
 
@@ -387,8 +391,8 @@ pub struct ManagerSnapshot {
     pub permissions: Permissions,
     /// Fresh media value from the selected helper.
     pub media: Option<MediaState>,
-    /// Fresh Claude usage profiles from the selected helper.
-    pub claude: Vec<ClaudeAccount>,
+    /// Fresh AI usage from the selected helper.
+    pub usage: Vec<UsageProvider>,
     /// Fresh AI sessions and GitHub review work from the selected helper.
     pub work: Option<WorkData>,
     /// Fresh merged PRs and failed Actions runs from the selected helper.
@@ -463,6 +467,13 @@ impl ManagerHandle {
         self.send(Command::Media(action.into()))
     }
 
+    /// Manual page refresh for the selected helper. A connected one is asked to
+    /// send its latest values again; one waiting to reconnect retries now.
+    /// Never drops a live connection, and repeated presses are ignored.
+    pub fn refresh(&self) -> bool {
+        self.send(Command::Refresh)
+    }
+
     /// Takes the provisions received since the last call, oldest first. The UI thread shows
     /// them one at a time and answers each through its [`ProvisionReply`].
     pub fn take_provisions(&self) -> Vec<ProvisionRequest> {
@@ -530,11 +541,9 @@ impl ManagerHandle {
             .map(|slot| slot.permissions)
             .unwrap_or_default();
         let media = selected_slot.and_then(|slot| slot.data.media(now, slot.status.is_connected()));
-        let claude: Vec<ClaudeAccount> = selected_slot
-            .and_then(|slot| slot.data.claude(now, slot.status.is_connected()))
-            .cloned()
-            .into_iter()
-            .collect();
+        let usage = selected_slot
+            .map(|slot| slot.data.usage(now, slot.status.is_connected()))
+            .unwrap_or_default();
         let work = selected_slot
             .and_then(|slot| slot.data.work(now, slot.status.is_connected()))
             .cloned();
@@ -555,7 +564,7 @@ impl ManagerHandle {
             pairing_busy: state.pairing.busy,
             permissions,
             media,
-            claude,
+            usage,
             work,
             ship,
         }
@@ -719,15 +728,21 @@ fn bump_epoch(epoch: &watch::Sender<u64>) {
     epoch.send_modify(|value| *value = value.wrapping_add(1));
 }
 
+/// A helper's connection task and the signal for a manual refresh.
+struct WorkerTask {
+    abort: AbortHandle,
+    refresh: watch::Sender<()>,
+}
+
 fn spawn_worker(
     id: &str,
     shared: &Arc<Mutex<ManagerState>>,
     store: &Arc<PairingStore>,
-    tasks: &mut BTreeMap<String, AbortHandle>,
+    tasks: &mut BTreeMap<String, WorkerTask>,
     epoch: &watch::Sender<u64>,
 ) {
     if let Some(old) = tasks.remove(id) {
-        old.abort();
+        old.abort.abort();
     }
     let Ok(ident) = Ident::parse(id) else {
         return;
@@ -735,8 +750,15 @@ fn spawn_worker(
     let receiver = epoch.subscribe();
     let shared = Arc::clone(shared);
     let store = Arc::clone(store);
-    let join = tokio::spawn(run_worker(ident, shared, store, receiver));
-    tasks.insert(id.to_owned(), join.abort_handle());
+    let (refresh, refresh_receiver) = watch::channel(());
+    let join = tokio::spawn(run_worker(ident, shared, store, receiver, refresh_receiver));
+    tasks.insert(
+        id.to_owned(),
+        WorkerTask {
+            abort: join.abort_handle(),
+            refresh,
+        },
+    );
 }
 
 type PairSender = mpsc::UnboundedSender<PairOutcome>;
@@ -761,7 +783,8 @@ async fn run_supervisor(
     let (epoch, _) = watch::channel(0u64);
     let (pair_sender, mut pair_results) = mpsc::unbounded_channel::<PairOutcome>();
     let (discovery_sender, mut discovery_events) = mpsc::unbounded_channel::<DiscoveryEvent>();
-    let mut tasks: BTreeMap<String, AbortHandle> = BTreeMap::new();
+    let mut tasks: BTreeMap<String, WorkerTask> = BTreeMap::new();
+    let mut last_refresh: Option<Instant> = None;
     let mut discovery_task: Option<tokio::task::JoinHandle<()>> = if enable_discovery {
         let sender = discovery_sender.clone();
         Some(tokio::spawn(discovery::browse(sender)))
@@ -825,7 +848,7 @@ async fn run_supervisor(
                     }
                     Command::Forget(id) => {
                         if let Some(task) = tasks.remove(&id) {
-                            task.abort();
+                            task.abort.abort();
                         }
                         {
                             let mut state = lock_state(&shared);
@@ -876,6 +899,22 @@ async fn run_supervisor(
                     Command::Media(action) => {
                         send_media_action(&shared, &action);
                     }
+                    Command::Refresh => {
+                        if last_refresh.is_some_and(|at| at.elapsed() < REFRESH_COOLDOWN) {
+                            continue;
+                        }
+                        last_refresh = Some(Instant::now());
+                        let selected = {
+                            let state = lock_state(&shared);
+                            state
+                                .selected
+                                .clone()
+                                .or_else(|| state.slots.first().map(|slot| slot.id.as_str().to_owned()))
+                        };
+                        if let Some(task) = selected.and_then(|id| tasks.get(&id)) {
+                            task.refresh.send_replace(());
+                        }
+                    }
                     Command::Note(message) => {
                         let mut state = lock_state(&shared);
                         if !state.pairing.busy {
@@ -920,7 +959,7 @@ async fn run_supervisor(
     }
 
     for (_, task) in tasks {
-        task.abort();
+        task.abort.abort();
     }
     if let Some(task) = discovery_task.take() {
         task.abort();
@@ -1191,14 +1230,18 @@ fn set_actions(
 enum WaitOutcome {
     Elapsed,
     Woke,
+    /// Manual refresh: try again now, leaving the backoff as it was.
+    Retry,
     Closed,
 }
 
 async fn wait_epoch_or_timeout(
     receiver: &mut watch::Receiver<u64>,
+    refresh: &mut watch::Receiver<()>,
     duration: Duration,
 ) -> WaitOutcome {
     tokio::select! {
+        Ok(()) = refresh.changed() => WaitOutcome::Retry,
         changed = receiver.changed() => match changed {
             Ok(()) => WaitOutcome::Woke,
             Err(_) => WaitOutcome::Closed,
@@ -1216,6 +1259,7 @@ async fn run_worker(
     shared: Arc<Mutex<ManagerState>>,
     store: Arc<PairingStore>,
     mut epoch: watch::Receiver<u64>,
+    mut refresh: watch::Receiver<()>,
 ) {
     let mut backoff = BACKOFF_START;
     loop {
@@ -1271,11 +1315,14 @@ async fn run_worker(
                         );
                     }
                 }
-                match wait_epoch_or_timeout(&mut epoch, backoff).await {
+                // A press made while this attempt was running is already served.
+                refresh.mark_unchanged();
+                match wait_epoch_or_timeout(&mut epoch, &mut refresh, backoff).await {
                     WaitOutcome::Elapsed => {
                         backoff = (backoff * 2).min(BACKOFF_MAX);
                     }
                     WaitOutcome::Woke => backoff = BACKOFF_START,
+                    WaitOutcome::Retry => {}
                     WaitOutcome::Closed => return,
                 }
                 continue;
@@ -1312,9 +1359,9 @@ async fn run_worker(
                     message: "Reconnecting…".to_owned(),
                 },
             );
-            match wait_epoch_or_timeout(&mut epoch, backoff).await {
+            match wait_epoch_or_timeout(&mut epoch, &mut refresh, backoff).await {
                 WaitOutcome::Closed => return,
-                WaitOutcome::Woke | WaitOutcome::Elapsed => {
+                WaitOutcome::Woke | WaitOutcome::Retry | WaitOutcome::Elapsed => {
                     backoff = (backoff * 2).min(BACKOFF_MAX);
                     continue;
                 }
@@ -1384,6 +1431,12 @@ async fn run_worker(
                         Err(_) => break,
                     }
                 }
+                Ok(()) = refresh.changed() => {
+                    // The helper answers a subscribe with its latest value for every topic.
+                    if !topics.is_empty() && connection.subscribe(&topics).await.is_err() {
+                        break;
+                    }
+                }
                 changed = epoch.changed() => {
                     if changed.is_err() {
                         return;
@@ -1413,9 +1466,10 @@ async fn run_worker(
                 message: "Reconnecting…".to_owned(),
             },
         );
-        match wait_epoch_or_timeout(&mut epoch, backoff).await {
+        match wait_epoch_or_timeout(&mut epoch, &mut refresh, backoff).await {
             WaitOutcome::Elapsed => backoff = (backoff * 2).min(BACKOFF_MAX),
             WaitOutcome::Woke => backoff = BACKOFF_START,
+            WaitOutcome::Retry => {}
             WaitOutcome::Closed => return,
         }
     }
@@ -1850,21 +1904,160 @@ mod tests {
 
         assert!(handle.cycle_server(1));
         wait_until(|| handle.snapshot().selected.as_deref() == Some("hfedcba9876543210"));
-        assert_eq!(
-            pairing_store.load().unwrap().selected.as_deref(),
-            Some("hfedcba9876543210")
-        );
+        // The choice is saved just after the snapshot changes.
+        wait_until(|| {
+            pairing_store.load().unwrap().selected.as_deref() == Some("hfedcba9876543210")
+        });
 
         assert!(handle.cycle_server(1));
         wait_until(|| handle.snapshot().selected.as_deref() == Some("h0123456789abcdef"));
 
         assert!(handle.forget("h0123456789abcdef"));
         wait_until(|| handle.snapshot().helpers.len() == 1);
+        wait_until(|| pairing_store.load().unwrap().helpers.len() == 1);
         let loaded = pairing_store.load().unwrap();
         assert_eq!(loaded.helpers.len(), 1);
         assert_eq!(loaded.helpers[0].name, "Second");
         assert_eq!(loaded.selected.as_deref(), Some("hfedcba9876543210"));
         assert_eq!(handle.snapshot().pairing_status, "Forgot First");
+    }
+
+    #[test]
+    fn refresh_retries_an_unreachable_helper_once_however_often_it_is_pressed() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&attempts);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                drop(stream);
+                counter.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        let dir = TempDir::new();
+        let pairing_store = store(&dir);
+        let mut helper = stored("h0123456789abcdef", "Offline");
+        helper.addresses = vec![address];
+        pairing_store
+            .save(&[helper], Some("h0123456789abcdef"))
+            .unwrap();
+        let manager =
+            HelperManager::start_without_discovery(pairing_store, "Test phone".to_owned()).unwrap();
+        let handle = manager.handle();
+
+        // Attempts run at 0, 1 and 3 seconds, so the next is 4 seconds away.
+        let start = std::time::Instant::now();
+        while attempts.load(Ordering::SeqCst) < 3 {
+            assert!(start.elapsed() < StdDuration::from_secs(10));
+            std::thread::sleep(StdDuration::from_millis(10));
+        }
+        std::thread::sleep(StdDuration::from_millis(300));
+        let pressed = std::time::Instant::now();
+        for _ in 0..20 {
+            assert!(handle.refresh());
+        }
+        wait_until(|| attempts.load(Ordering::SeqCst) == 4);
+        assert!(pressed.elapsed() < StdDuration::from_secs(2));
+        for _ in 0..20 {
+            assert!(handle.refresh());
+            std::thread::sleep(StdDuration::from_millis(20));
+        }
+        assert_eq!(attempts.load(Ordering::SeqCst), 4);
+    }
+
+    /// Publishes once each time it becomes wanted, then stays quiet.
+    struct OnceModule;
+
+    impl glance_helper_core::Module for OnceModule {
+        fn info(&self) -> glance_protocol::Module {
+            glance_protocol::Module {
+                id: Ident::parse("test").unwrap(),
+                topics: vec![Topic::parse("system").unwrap()],
+                actions: Vec::new(),
+            }
+        }
+
+        fn action_permission(&self) -> glance_helper_core::ActionPermission {
+            glance_helper_core::ActionPermission::Actions
+        }
+
+        fn run(
+            &self,
+            ctx: glance_helper_core::ModuleContext,
+        ) -> glance_helper_core::BoxFuture<'_, ()> {
+            Box::pin(async move {
+                let topic = Topic::parse("system").unwrap();
+                ctx.wanted(&topic).await;
+                ctx.publish(&topic, serde_json::json!({}), StdDuration::from_secs(600));
+                std::future::pending::<()>().await;
+            })
+        }
+    }
+
+    #[test]
+    fn refresh_asks_a_connected_helper_again_without_reconnecting() {
+        let dir = TempDir::new();
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let config = glance_helper_core::HelperConfig {
+            data_dir: dir.0.join("helper"),
+            name: "Test helper".to_owned(),
+            version: "0.1.0".to_owned(),
+            listen: vec!["127.0.0.1:0".parse().unwrap()],
+            max_signed_in: 4,
+            max_pending: 4,
+            max_pending_per_peer: 4,
+            announce: false,
+        };
+        let helper = runtime
+            .block_on(glance_helper_core::Helper::start(
+                config,
+                vec![Box::new(OnceModule)],
+            ))
+            .unwrap();
+        let address = helper.local_addrs()[0].to_string();
+        let pairing = helper
+            .open_pairing(
+                Permissions {
+                    view: true,
+                    media: false,
+                    actions: false,
+                },
+                vec![address.clone()],
+            )
+            .unwrap();
+        let manager =
+            HelperManager::start_without_discovery(store(&dir), "Test phone".to_owned()).unwrap();
+        let handle = manager.handle();
+        assert!(handle.pair_typed(address, pairing.offer().code.display()));
+
+        let has_system = || {
+            lock_state(&handle.shared)
+                .slots
+                .first()
+                .is_some_and(|slot| slot.data.system().is_some())
+        };
+        wait_until(has_system);
+        let actions = lock_state(&handle.shared).slots[0].actions.clone().unwrap();
+
+        // Forget the figures: only the helper sending them again brings them back.
+        lock_state(&handle.shared).slots[0].data = ServerData::default();
+        assert!(handle.refresh());
+        wait_until(has_system);
+        let state = lock_state(&handle.shared);
+        assert!(state.slots[0].status.is_connected());
+        assert!(
+            state.slots[0]
+                .actions
+                .as_ref()
+                .is_some_and(|sender| sender.same_channel(&actions))
+        );
+        drop(state);
+        drop(manager);
+        runtime.block_on(helper.shutdown());
     }
 
     fn wait_until<F: Fn() -> bool>(predicate: F) {

@@ -1,9 +1,14 @@
 //! Standalone data and small view helpers for the Music, System and Shortcuts pages.
 
-use slint::{ModelRc, SharedString, VecModel};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use slint::{ComponentHandle, ModelRc, Rgb8Pixel, SharedPixelBuffer, SharedString, VecModel};
+
+use glance_core::Timestamp;
+use glance_core::clock::{ClockModel, ClockOptions};
 
 use crate::GlanceApp;
-use crate::server_model::{GpuData, MediaState, ServerView};
+use crate::server_model::{GpuData, MediaCover, MediaState, ServerView};
 use crate::ui::ShortcutItem;
 
 /// Slint-ready values for the System page.
@@ -292,8 +297,8 @@ pub fn apply_to_ui(ui: &GlanceApp, empty: bool, playing: bool, volume: f32) {
     ui.set_music_artist(SharedString::from(""));
     ui.set_music_album(SharedString::from(""));
     ui.set_music_progress(0.0);
-    ui.set_music_position(SharedString::from(""));
-    ui.set_music_duration(SharedString::from(""));
+    ui.set_music_time(SharedString::from(""));
+    ui.set_music_ends(SharedString::from(""));
     ui.set_music_playing(playing);
     ui.set_music_has_track(false);
     ui.set_music_volume(volume);
@@ -317,25 +322,45 @@ pub struct MusicViewModel {
     pub has_track: bool,
     /// Position over duration, 0 to 1.
     pub progress: f32,
-    /// Position as `m:ss`.
-    pub position: String,
-    /// Duration as `m:ss`.
-    pub duration: String,
+    /// Time left such as `-03:42`, or the time played when the length is unknown.
+    pub time: String,
+    /// Milliseconds until the track ends, when known.
+    pub remaining_ms: Option<u64>,
     /// Output volume, 0 to 1 (0 when muted).
     pub volume: f32,
     /// True when the helper reports a volume level (or mute), even with no track.
     pub has_volume: bool,
 }
 
-/// Formats milliseconds as `m:ss`, or `h:mm:ss` past an hour.
-pub fn format_track_time(ms: u64) -> String {
+/// Formats milliseconds as `mm:ss`, or `hh:mm:ss` from an hour up or when `with_hours` is set.
+pub fn format_track_time(ms: u64, with_hours: bool) -> String {
     let seconds = ms / 1000;
     let (hours, minutes, seconds) = (seconds / 3600, (seconds / 60) % 60, seconds % 60);
-    if hours > 0 {
-        format!("{hours}:{minutes:02}:{seconds:02}")
+    if hours > 0 || with_hours {
+        format!("{hours:02}:{minutes:02}:{seconds:02}")
     } else {
-        format!("{minutes}:{seconds:02}")
+        format!("{minutes:02}:{seconds:02}")
     }
+}
+
+/// Clock time at which a track with `left_ms` to go ends, such as `Ends at 02:39 PM`.
+fn ends_at(now: Timestamp, left_ms: u64, zone: &str, twelve_hour: bool) -> String {
+    let left = i64::try_from(left_ms / 1000).unwrap_or(0);
+    Timestamp::from_second(now.as_second().saturating_add(left))
+        .ok()
+        .and_then(|end| {
+            let options = ClockOptions {
+                twelve_hour,
+                nepali_digits: false,
+            };
+            ClockModel::from_instant(end, zone, options).ok()
+        })
+        .map(|clock| {
+            format!("Ends at {} {}", clock.time, clock.am_pm.to_uppercase())
+                .trim_end()
+                .to_owned()
+        })
+        .unwrap_or_default()
 }
 
 /// Builds Music page values from the helper's `media` topic at `now`.
@@ -361,8 +386,8 @@ pub fn music_view(media: Option<&MediaState>, now: std::time::Instant) -> MusicV
             playing: false,
             has_track: false,
             progress: 0.0,
-            position: String::new(),
-            duration: String::new(),
+            time: String::new(),
+            remaining_ms: None,
             volume,
             has_volume,
         };
@@ -375,6 +400,12 @@ pub fn music_view(media: Option<&MediaState>, now: std::time::Instant) -> MusicV
         }
         _ => 0.0,
     };
+    // A long video keeps its hours to the end, so the text never changes shape.
+    let long = data.duration_ms.is_some_and(|ms| ms >= 3_600_000);
+    let remaining_ms = match (position, data.duration_ms) {
+        (Some(position), Some(duration)) if duration > 0 => Some(duration.saturating_sub(position)),
+        _ => None,
+    };
     MusicViewModel {
         source: data
             .source
@@ -386,53 +417,209 @@ pub fn music_view(media: Option<&MediaState>, now: std::time::Instant) -> MusicV
         playing: data.playing,
         has_track: true,
         progress,
-        position: position.map(format_track_time).unwrap_or_default(),
-        duration: data.duration_ms.map(format_track_time).unwrap_or_default(),
+        time: match (remaining_ms, position) {
+            (Some(left), _) => format!("-{}", format_track_time(left, long)),
+            (None, Some(position)) => format_track_time(position, false),
+            (None, None) => String::new(),
+        },
+        remaining_ms,
         volume,
         has_volume,
     }
 }
 
 /// Copies the selected helper's `media` value into the Music page.
-pub fn apply_music_to_ui(ui: &GlanceApp, media: Option<&MediaState>) {
+/// `zone` is the Home time zone, used for the time the track ends.
+pub fn apply_music_to_ui(
+    ui: &GlanceApp,
+    media: Option<&MediaState>,
+    covers: &CoverLoader,
+    zone: &str,
+) {
     let view = music_view(media, std::time::Instant::now());
     ui.set_music_source(SharedString::from(view.source));
     ui.set_music_title(SharedString::from(view.title));
     ui.set_music_artist(SharedString::from(view.artist));
     ui.set_music_album(SharedString::from(view.album));
     ui.set_music_progress(view.progress);
-    ui.set_music_position(SharedString::from(view.position));
-    ui.set_music_duration(SharedString::from(view.duration));
+    ui.set_music_time(SharedString::from(view.time));
+    let ends = view.remaining_ms.map_or_else(String::new, |left| {
+        ends_at(Timestamp::now(), left, zone, ui.get_config_twelve_hour())
+    });
+    ui.set_music_ends(SharedString::from(ends));
     ui.set_music_playing(view.playing);
     ui.set_music_has_track(view.has_track);
     ui.set_music_volume(view.volume);
     ui.set_music_has_volume(view.has_volume);
-    apply_cover(ui, media.and_then(|state| state.cover.as_ref()));
+    let song = media.and_then(|state| {
+        let title = state.data.title.as_deref()?;
+        Some((
+            title,
+            state.data.artist.as_deref().unwrap_or_default(),
+            state.levels.as_slice(),
+        ))
+    });
+    crate::ridge::show(ui, song);
+    covers.show(ui, media.and_then(|state| state.cover.as_ref()));
 }
 
-thread_local! {
-    /// Track id of the cover currently shown, so each cover is decoded once.
-    static SHOWN_COVER: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+/// What the UI thread has to do after the wanted cover was looked at.
+#[derive(Debug, PartialEq)]
+enum CoverStep {
+    /// Same cover as last time: it is shown, decoding, or known to be bad.
+    Keep,
+    /// No cover is wanted: empty the tile.
+    Clear,
+    /// Decode `jpeg` and hand the result back with `generation`.
+    Decode {
+        generation: u64,
+        jpeg: Arc<[u8]>,
+        /// True for another track, whose cover must not stay up while decoding.
+        clear: bool,
+    },
 }
 
-/// Shows `cover` in the Music page's cover tile, decoding only when the track changes.
-fn apply_cover(ui: &GlanceApp, cover: Option<&crate::server_model::MediaCover>) {
-    let wanted = cover.map(|cover| cover.track_id.clone());
-    let changed = SHOWN_COVER.with(|shown| *shown.borrow() != wanted);
-    if !changed {
-        return;
+/// Which cover the Music page wants, and which decode may still deliver it.
+#[derive(Debug, Default)]
+struct CoverTracker {
+    wanted: Option<MediaCover>,
+    generation: u64,
+}
+
+impl CoverTracker {
+    /// Records `cover` as wanted. A changed track id or changed bytes start a new
+    /// generation, which makes every earlier decode stale.
+    fn want(&mut self, cover: Option<&MediaCover>) -> CoverStep {
+        if self.wanted.as_ref() == cover {
+            return CoverStep::Keep;
+        }
+        let same_track = matches!(
+            (&self.wanted, cover),
+            (Some(old), Some(new)) if old.track_id == new.track_id
+        );
+        self.wanted = cover.cloned();
+        self.generation = self.generation.wrapping_add(1);
+        match cover.and_then(|cover| cover.jpeg.clone()) {
+            Some(jpeg) => CoverStep::Decode {
+                generation: self.generation,
+                jpeg,
+                clear: !same_track,
+            },
+            None => CoverStep::Clear,
+        }
     }
-    let image = cover.and_then(|cover| decode_jpeg(cover.jpeg.as_deref()?));
-    ui.set_music_has_cover(image.is_some());
-    ui.set_music_cover(image.unwrap_or_default());
-    SHOWN_COVER.with(|shown| *shown.borrow_mut() = wanted);
+
+    /// True when the decode started as `generation` is still the wanted one.
+    fn is_current(&self, generation: u64) -> bool {
+        self.generation == generation
+    }
+}
+
+/// Decodes Music page covers off the UI thread, once per cover.
+#[derive(Clone, Debug, Default)]
+pub struct CoverLoader {
+    tracker: Arc<Mutex<CoverTracker>>,
+}
+
+impl CoverLoader {
+    fn tracker(&self) -> MutexGuard<'_, CoverTracker> {
+        self.tracker.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Shows `cover` in the Music page's cover tile. Call on the UI thread.
+    fn show(&self, ui: &GlanceApp, cover: Option<&MediaCover>) {
+        let step = self.tracker().want(cover);
+        match step {
+            CoverStep::Keep => {}
+            CoverStep::Clear => set_cover(ui, None),
+            CoverStep::Decode {
+                generation,
+                jpeg,
+                clear,
+            } => {
+                if clear {
+                    set_cover(ui, None);
+                }
+                let covers = self.clone();
+                let weak = ui.as_weak();
+                let spawned = std::thread::Builder::new()
+                    .name("glance-cover".to_owned())
+                    .spawn(move || {
+                        let pixels = CoverPixels::decode(&jpeg);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = weak.upgrade() {
+                                covers.finish(&ui, generation, pixels);
+                            }
+                        });
+                    });
+                if let Err(error) = spawned {
+                    eprintln!("Glance: cover decoder failed to start: {error}");
+                    self.finish(ui, generation, None);
+                }
+            }
+        }
+    }
+
+    /// Puts a decode result on screen unless a newer cover has been wanted since.
+    fn finish(&self, ui: &GlanceApp, generation: u64, pixels: Option<CoverPixels>) {
+        if self.tracker().is_current(generation) {
+            set_cover(ui, pixels);
+        }
+    }
+}
+
+/// A decoded cover and the colour wash the Music page stretches over its sky.
+struct CoverPixels {
+    cover: SharedPixelBuffer<Rgb8Pixel>,
+    ambient: SharedPixelBuffer<Rgb8Pixel>,
+}
+
+impl CoverPixels {
+    fn decode(jpeg: &[u8]) -> Option<Self> {
+        let cover = decode_jpeg(jpeg)?;
+        let ambient = ambient(&cover);
+        Some(Self { cover, ambient })
+    }
+}
+
+/// Averages a cover down to a few colours and smooths them into a small picture that can be
+/// stretched over the whole page.
+pub fn ambient(cover: &SharedPixelBuffer<Rgb8Pixel>) -> SharedPixelBuffer<Rgb8Pixel> {
+    use image::imageops::{FilterType, resize};
+    let Some(full) =
+        image::RgbImage::from_raw(cover.width(), cover.height(), cover.as_bytes().to_vec())
+    else {
+        return SharedPixelBuffer::new(1, 1);
+    };
+    let mut colours = resize(&full, 5, 4, FilterType::Triangle);
+    // Averaging greys the colours, so push them away from their brightness again.
+    for pixel in colours.pixels_mut() {
+        let grey = pixel.0.iter().map(|&value| f32::from(value)).sum::<f32>() / 3.0;
+        for value in &mut pixel.0 {
+            *value = (grey + (f32::from(*value) - grey) * 1.9).clamp(0.0, 255.0) as u8;
+        }
+    }
+    let smooth = resize(&colours, 96, 48, FilterType::CatmullRom);
+    SharedPixelBuffer::clone_from_slice(smooth.as_raw(), smooth.width(), smooth.height())
+}
+
+fn set_cover(ui: &GlanceApp, pixels: Option<CoverPixels>) {
+    ui.set_music_has_cover(pixels.is_some());
+    let (cover, ambient) = pixels.map_or_else(Default::default, |pixels| {
+        (
+            slint::Image::from_rgb8(pixels.cover),
+            slint::Image::from_rgb8(pixels.ambient),
+        )
+    });
+    ui.set_music_cover(cover);
+    ui.set_music_ambient(ambient);
 }
 
 const COVER_MAX_DIMENSION: u32 = 1024;
 const COVER_MAX_ALLOC: u64 = 16 * 1024 * 1024;
 
-/// Decodes JPEG bytes into a Slint image; malformed or oversized data gives `None`.
-pub fn decode_jpeg(bytes: &[u8]) -> Option<slint::Image> {
+/// Decodes JPEG bytes into pixels; malformed or oversized data gives `None`.
+pub fn decode_jpeg(bytes: &[u8]) -> Option<SharedPixelBuffer<Rgb8Pixel>> {
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(COVER_MAX_DIMENSION);
     limits.max_image_height = Some(COVER_MAX_DIMENSION);
@@ -441,12 +628,11 @@ pub fn decode_jpeg(bytes: &[u8]) -> Option<slint::Image> {
         image::ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::Jpeg);
     reader.limits(limits);
     let rgb = reader.decode().ok()?.into_rgb8();
-    let buffer = slint::SharedPixelBuffer::<slint::Rgb8Pixel>::clone_from_slice(
+    Some(SharedPixelBuffer::clone_from_slice(
         rgb.as_raw(),
         rgb.width(),
         rgb.height(),
-    );
-    Some(slint::Image::from_rgb8(buffer))
+    ))
 }
 
 /// Adjusts a 0 to 1 volume level and clamps it to the valid range.
@@ -461,6 +647,17 @@ pub fn adjust_volume(volume: f32, delta: f32) -> f32 {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+    use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+    use slint::platform::{Platform, PlatformError, WindowAdapter};
+    use std::rc::Rc;
+
+    struct TestPlatform;
+
+    impl Platform for TestPlatform {
+        fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
+            Ok(MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer))
+        }
+    }
 
     fn encode_jpeg(width: u32, height: u32) -> Vec<u8> {
         let img = image::RgbImage::new(width, height);
@@ -469,6 +666,87 @@ mod tests {
             .encode_image(&img)
             .unwrap();
         out
+    }
+
+    fn cover(track: &str, jpeg: &[u8]) -> MediaCover {
+        MediaCover {
+            track_id: track.to_owned(),
+            jpeg: Some(Arc::from(jpeg)),
+        }
+    }
+
+    fn decode_of(step: CoverStep) -> (u64, bool) {
+        match step {
+            CoverStep::Decode {
+                generation, clear, ..
+            } => (generation, clear),
+            other => panic!("expected a decode, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn each_cover_is_decoded_once_even_after_a_failure() {
+        let mut tracker = CoverTracker::default();
+        assert_eq!(tracker.want(None), CoverStep::Keep);
+        let bad = cover("t1", b"not a jpeg");
+        decode_of(tracker.want(Some(&bad)));
+        // A failed decode leaves the tracker alone, so later ticks do nothing.
+        assert_eq!(tracker.want(Some(&bad)), CoverStep::Keep);
+        // Equal bytes in a new allocation, as after a reconnect, are not new.
+        let resent = cover("t1", b"not a jpeg");
+        assert_eq!(tracker.want(Some(&resent)), CoverStep::Keep);
+    }
+
+    #[test]
+    fn new_bytes_for_a_track_are_decoded_without_blanking_the_tile() {
+        let mut tracker = CoverTracker::default();
+        let missing = MediaCover {
+            track_id: "t1".to_owned(),
+            jpeg: None,
+        };
+        assert_eq!(tracker.want(Some(&missing)), CoverStep::Clear);
+        assert_eq!(tracker.want(Some(&missing)), CoverStep::Keep);
+        let (first, clear) = decode_of(tracker.want(Some(&cover("t1", b"a"))));
+        assert!(!clear);
+        let (second, clear) = decode_of(tracker.want(Some(&cover("t1", b"b"))));
+        assert!(!clear);
+        assert!(!tracker.is_current(first));
+        assert!(tracker.is_current(second));
+    }
+
+    #[test]
+    fn a_track_change_clears_the_tile_and_outdates_the_old_decode() {
+        let mut tracker = CoverTracker::default();
+        let (old, clear) = decode_of(tracker.want(Some(&cover("t1", b"a"))));
+        assert!(clear);
+        let (new, clear) = decode_of(tracker.want(Some(&cover("t2", b"a"))));
+        assert!(clear);
+        assert!(!tracker.is_current(old));
+        assert!(tracker.is_current(new));
+
+        assert_eq!(tracker.want(None), CoverStep::Clear);
+        assert!(!tracker.is_current(new));
+        // The same cover coming back is decoded again; the old result stays stale.
+        let (again, _) = decode_of(tracker.want(Some(&cover("t2", b"a"))));
+        assert!(!tracker.is_current(new));
+        assert!(tracker.is_current(again));
+    }
+
+    #[test]
+    fn a_slow_decode_never_replaces_a_newer_cover() {
+        // The Slint platform lives per thread; reuse it if this test thread has one.
+        let _ = slint::platform::set_platform(Box::new(TestPlatform));
+        let ui = GlanceApp::new().unwrap();
+        let covers = CoverLoader::default();
+        let (old, _) = decode_of(covers.tracker().want(Some(&cover("t1", b"a"))));
+        let (new, _) = decode_of(covers.tracker().want(Some(&cover("t2", b"b"))));
+
+        covers.finish(&ui, new, CoverPixels::decode(&encode_jpeg(6, 6)));
+        covers.finish(&ui, old, CoverPixels::decode(&encode_jpeg(8, 8)));
+        assert!(ui.get_music_has_cover());
+        assert_eq!(ui.get_music_cover().size().width, 6);
+        covers.finish(&ui, old, None);
+        assert!(ui.get_music_has_cover());
     }
 
     #[test]
@@ -539,10 +817,25 @@ mod tests {
     }
 
     #[test]
+    fn end_time_follows_the_zone_and_clock_setting() {
+        let now: Timestamp = "2026-12-28T08:50:30Z".parse().unwrap();
+        assert_eq!(
+            ends_at(now, 222_000, "Asia/Kathmandu", true),
+            "Ends at 02:39 PM"
+        );
+        assert_eq!(
+            ends_at(now, 222_000, "Asia/Kathmandu", false),
+            "Ends at 14:39"
+        );
+        assert_eq!(ends_at(now, 222_000, "Nowhere/None", false), "");
+    }
+
+    #[test]
     fn track_time_formats_minutes_and_hours() {
-        assert_eq!(format_track_time(0), "0:00");
-        assert_eq!(format_track_time(61_999), "1:01");
-        assert_eq!(format_track_time(3_725_000), "1:02:05");
+        assert_eq!(format_track_time(0, false), "00:00");
+        assert_eq!(format_track_time(61_999, false), "01:01");
+        assert_eq!(format_track_time(3_725_000, false), "01:02:05");
+        assert_eq!(format_track_time(61_999, true), "00:01:01");
     }
 
     #[test]
@@ -560,7 +853,7 @@ mod tests {
         let cover = crate::server_model::parse_media_cover(&value).unwrap();
         assert_eq!(cover.track_id, "t1");
         let image = decode_jpeg(cover.jpeg.as_deref().unwrap()).unwrap();
-        assert_eq!((image.size().width, image.size().height), (4, 3));
+        assert_eq!((image.width(), image.height()), (4, 3));
         assert!(decode_jpeg(b"not a jpeg").is_none());
         let none = crate::server_model::parse_media_cover(
             &serde_json::json!({"trackId": "t2", "jpeg": null}),
@@ -590,12 +883,13 @@ mod tests {
             age_ms: 0,
             received_at: now,
             cover: None,
+            levels: Vec::new(),
         };
         let view = music_view(Some(&state), now);
         assert_eq!(view.source, "Spotify");
         assert!(view.has_track && view.playing);
-        assert_eq!(view.position, "1:00");
-        assert_eq!(view.duration, "4:00");
+        assert_eq!(view.time, "-03:00");
+        assert_eq!(view.remaining_ms, Some(180_000));
         assert!((view.progress - 0.25).abs() < 1e-6);
         assert!((view.volume - 0.4).abs() < 1e-6);
 

@@ -8,9 +8,11 @@ use std::time::{Duration, Instant};
 use glance_core::Timestamp;
 use serde_json::Value;
 
+use crate::usage_focus::{ProviderId, UsageMeter, UsageProvider};
+
 use crate::work::{
-    AiSession, ClaudeAccount, ClaudeWindow, FailedAction, GithubWork, MyPullRequest, ReviewRequest,
-    ShipData, ShippedPullRequest, WorkData, when_text,
+    AiSession, FailedAction, GithubWork, MyPullRequest, ReviewRequest, ShipData,
+    ShippedPullRequest, WorkData, when_text,
 };
 
 /// Disk usage fraction that raises an alert on Home.
@@ -140,6 +142,8 @@ pub struct MediaState {
     pub received_at: Instant,
     /// Cover for this track from `media.cover`, when the helper sent one.
     pub cover: Option<MediaCover>,
+    /// Loudness of each part of this track from `media.levels`; empty when unknown.
+    pub levels: Vec<Option<u8>>,
 }
 
 impl MediaState {
@@ -328,12 +332,35 @@ pub struct ServerData {
     docker: Option<TopicEntry<DockerData>>,
     media: Option<TopicEntry<MediaData>>,
     cover: Option<MediaCover>,
-    claude: Option<TopicEntry<ClaudeAccount>>,
+    levels: Option<MediaLevels>,
+    usage: std::collections::BTreeMap<ProviderId, TopicEntry<UsageProvider>>,
     work: Option<TopicEntry<WorkData>>,
     ship: Option<TopicEntry<ShipData>>,
     downloads: Option<TopicEntry<DownloadsData>>,
     activity: Option<TopicEntry<MediaItemsData>>,
     upcoming: Option<TopicEntry<MediaItemsData>>,
+}
+
+/// Parsed `media.levels` topic: how loud each part of a track was.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MediaLevels {
+    title: String,
+    bins: Vec<Option<u8>>,
+}
+
+/// Parses the `media.levels` value; malformed values give `None`.
+fn parse_media_levels(value: &Value) -> Option<MediaLevels> {
+    let bins = value.get("bins")?.as_array()?;
+    if bins.len() != crate::ridge::BINS {
+        return None;
+    }
+    Some(MediaLevels {
+        title: value.get("title")?.as_str()?.trim().to_owned(),
+        bins: bins
+            .iter()
+            .map(|bin| u8::try_from(bin.as_u64()?.min(100)).ok())
+            .collect(),
+    })
 }
 
 /// Parsed `media.cover` topic: the current track's thumbnail as JPEG bytes.
@@ -399,17 +426,22 @@ impl ServerData {
                 });
                 true
             }
+            "media.levels" => {
+                self.levels = parse_media_levels(value);
+                true
+            }
             "media.cover" => {
                 self.cover = parse_media_cover(value);
                 true
             }
             "ai.claude" => {
-                self.claude = parse_ai_claude(value).map(|data| TopicEntry {
-                    data,
-                    age_ms,
-                    ttl_ms,
-                    received_at,
-                });
+                let data = parse_ai_claude(value);
+                self.set_usage(ProviderId::Claude, data, age_ms, ttl_ms, received_at);
+                true
+            }
+            "ai.codex" => {
+                let data = parse_ai_codex(value);
+                self.set_usage(ProviderId::Codex, data, age_ms, ttl_ms, received_at);
                 true
             }
             "work" => {
@@ -461,6 +493,32 @@ impl ServerData {
         }
     }
 
+    fn set_usage(
+        &mut self,
+        id: ProviderId,
+        data: Option<UsageProvider>,
+        age_ms: u64,
+        ttl_ms: u64,
+        received_at: Instant,
+    ) {
+        match data {
+            Some(data) => {
+                self.usage.insert(
+                    id,
+                    TopicEntry {
+                        data,
+                        age_ms,
+                        ttl_ms,
+                        received_at,
+                    },
+                );
+            }
+            None => {
+                self.usage.remove(&id);
+            }
+        }
+    }
+
     /// The cover for `track_id`, if the helper sent one for that track.
     pub fn cover_for(&self, track_id: Option<&str>) -> Option<&MediaCover> {
         let cover = self.cover.as_ref()?;
@@ -475,6 +533,15 @@ impl ServerData {
             age_ms: entry.age_ms,
             received_at: entry.received_at,
             cover: self.cover_for(entry.data.track_id.as_deref()).cloned(),
+            // Levels of the previous track must not shape the new one.
+            levels: self
+                .levels
+                .as_ref()
+                .filter(|levels| {
+                    entry.data.title.as_deref().map(str::trim) == Some(levels.title.as_str())
+                })
+                .map(|levels| levels.bins.clone())
+                .unwrap_or_default(),
         })
     }
 
@@ -502,10 +569,10 @@ impl ServerData {
         self.docker.as_ref().map(|entry| &entry.data)
     }
 
-    /// Freshness of the `ai.claude` topic.
-    pub fn claude_freshness(&self, now: Instant, connected: bool) -> Freshness {
-        self.claude
-            .as_ref()
+    /// Freshness of one AI usage topic.
+    pub fn usage_freshness(&self, id: ProviderId, now: Instant, connected: bool) -> Freshness {
+        self.usage
+            .get(&id)
             .map_or(Freshness::Missing, |entry| entry.freshness(now, connected))
     }
 
@@ -544,10 +611,13 @@ impl ServerData {
             .map_or(Freshness::Missing, |entry| entry.freshness(now, connected))
     }
 
-    /// Fresh Claude usage from this helper; stale or disconnected values give `None`.
-    pub fn claude(&self, now: Instant, connected: bool) -> Option<&ClaudeAccount> {
-        let entry = self.claude.as_ref()?;
-        (entry.freshness(now, connected) == Freshness::Fresh).then_some(&entry.data)
+    /// Fresh AI usage from this helper; stale or disconnected values are left out.
+    pub fn usage(&self, now: Instant, connected: bool) -> Vec<UsageProvider> {
+        self.usage
+            .values()
+            .filter(|entry| entry.freshness(now, connected) == Freshness::Fresh)
+            .map(|entry| entry.data.clone())
+            .collect()
     }
 
     /// Fresh GitHub work and sessions from this helper.
@@ -754,33 +824,81 @@ fn non_negative_u64(value: Option<&Value>) -> Option<u64> {
     })
 }
 
-fn parse_claude_window(value: &Value) -> Option<ClaudeWindow> {
-    let map = value.as_object()?;
-    let pct = map
-        .get("pct")
+fn parse_pct(value: Option<&Value>) -> Option<f64> {
+    value
         .and_then(Value::as_f64)
-        .filter(|pct| pct.is_finite())?
-        .clamp(0.0, 100.0);
-    let resets_at = timestamp_ms(map.get("resetsAt"))?;
-    Some(ClaudeWindow { pct, resets_at })
+        .filter(|pct| pct.is_finite())
+        .map(|pct| pct.clamp(0.0, 100.0))
 }
 
-/// Parses the `ai.claude` topic into one Claude profile.
-pub fn parse_ai_claude(value: &Value) -> Option<ClaudeAccount> {
+fn parse_claude_window(value: &Value, label: &str) -> Option<UsageMeter> {
     let map = value.as_object()?;
-    let label = optional_text(map.get("label"), 48).unwrap_or_else(|| "Claude".to_owned());
-    let at = timestamp_ms(map.get("at"))?;
-    let five_hour = map.get("fiveHour").and_then(parse_claude_window);
-    let weekly = map.get("weekly").and_then(parse_claude_window);
-    if five_hour.is_none() && weekly.is_none() {
-        return None;
-    }
-    Some(ClaudeAccount {
-        label,
-        at,
-        five_hour,
-        weekly,
+    Some(UsageMeter {
+        label: label.to_owned(),
+        pct: parse_pct(map.get("pct"))?,
+        resets_at: Some(timestamp_ms(map.get("resetsAt"))?),
+        limited: false,
     })
+}
+
+fn usage_provider(id: ProviderId, at: Timestamp, meters: Vec<UsageMeter>) -> Option<UsageProvider> {
+    (!meters.is_empty()).then(|| UsageProvider {
+        id,
+        name: id.name().to_owned(),
+        at,
+        meters,
+        error: None,
+    })
+}
+
+/// Parses the `ai.claude` topic.
+pub fn parse_ai_claude(value: &Value) -> Option<UsageProvider> {
+    let map = value.as_object()?;
+    let at = timestamp_ms(map.get("at"))?;
+    let meters = [("fiveHour", "5-hour"), ("weekly", "Weekly")]
+        .into_iter()
+        .filter_map(|(key, label)| parse_claude_window(map.get(key)?, label))
+        .collect();
+    usage_provider(ProviderId::Claude, at, meters)
+}
+
+/// Window name for a length in minutes.
+pub fn window_label(minutes: u64) -> String {
+    match minutes {
+        300 => "5-hour".to_owned(),
+        1440 => "Daily".to_owned(),
+        10_080 => "Weekly".to_owned(),
+        43_200 => "Monthly".to_owned(),
+        m if m >= 1440 && m % 1440 == 0 => format!("{}-day", m / 1440),
+        m => format!("{}-hour", (m.saturating_add(30) / 60).max(1)),
+    }
+}
+
+/// Parses the `ai.codex` topic.
+pub fn parse_ai_codex(value: &Value) -> Option<UsageProvider> {
+    let map = value.as_object()?;
+    let at = timestamp_ms(map.get("at"))?;
+    let mut windows: Vec<(u64, UsageMeter)> = map
+        .get("meters")?
+        .as_array()?
+        .iter()
+        .take(8)
+        .filter_map(|meter| {
+            let minutes = non_negative_u64(meter.get("minutes")).filter(|m| *m > 0)?;
+            let meter = UsageMeter {
+                label: window_label(minutes),
+                pct: parse_pct(meter.get("pct"))?,
+                resets_at: timestamp_ms(meter.get("resetsAt")),
+                limited: false,
+            };
+            Some((minutes, meter))
+        })
+        .collect();
+    windows.sort_by_key(|(minutes, _)| *minutes);
+    windows.dedup_by(|a, b| a.1.label == b.1.label);
+    windows.truncate(3);
+    let meters = windows.into_iter().map(|(_, meter)| meter).collect();
+    usage_provider(ProviderId::Codex, at, meters)
 }
 
 /// Converts helper CI wording (`pass|fail|pending|none`) to the phone wording.
@@ -1775,6 +1893,7 @@ mod tests {
             age_ms: 200,
             received_at: start,
             cover: None,
+            levels: Vec::new(),
         };
         let later = start + Duration::from_millis(1800);
         assert_eq!(state.position_at(later), Some(3000));
@@ -2111,19 +2230,19 @@ mod tests {
             "fiveHour": {"pct": 23.56, "resetsAt": now_ms + 3_600_000u64},
             "weekly": {"pct": 140.0, "resetsAt": now_ms + 86_400_000u64}
         });
-        let account = parse_ai_claude(&value).unwrap();
-        assert_eq!(account.label, "server");
+        let claude = parse_ai_claude(&value).unwrap();
+        assert_eq!(claude.name, "Claude Code");
         assert_eq!(
-            account.at,
+            claude.at,
             Timestamp::from_millisecond(now_ms as i64).unwrap()
         );
-        let five = account.five_hour.unwrap();
-        assert_eq!(five.pct, 23.56);
+        assert_eq!(claude.meters[0].label, "5-hour");
+        assert_eq!(claude.meters[0].pct, 23.56);
         assert_eq!(
-            five.resets_at,
-            Timestamp::from_millisecond((now_ms + 3_600_000) as i64).unwrap()
+            claude.meters[0].resets_at,
+            Some(Timestamp::from_millisecond((now_ms + 3_600_000) as i64).unwrap())
         );
-        assert_eq!(account.weekly.unwrap().pct, 100.0);
+        assert_eq!(claude.meters[1].pct, 100.0);
 
         let minimal = parse_ai_claude(&json!({
             "at": now_ms,
@@ -2131,9 +2250,9 @@ mod tests {
             "weekly": {"pct": -5, "resetsAt": 1}
         }))
         .unwrap();
-        assert_eq!(minimal.label, "Claude");
-        assert!(minimal.five_hour.is_none());
-        assert_eq!(minimal.weekly.unwrap().pct, 0.0);
+        assert_eq!(minimal.meters.len(), 1);
+        assert_eq!(minimal.meters[0].label, "Weekly");
+        assert_eq!(minimal.meters[0].pct, 0.0);
         assert!(
             parse_ai_claude(&json!({"at": now_ms, "fiveHour": null, "weekly": null})).is_none()
         );
@@ -2145,8 +2264,53 @@ mod tests {
             "weekly": {"pct": 10, "resetsAt": 1}
         }))
         .unwrap();
-        assert!(partial.five_hour.is_none());
-        assert!(partial.weekly.is_some());
+        assert_eq!(partial.meters.len(), 1);
+    }
+
+    #[test]
+    fn parses_codex_usage_topic_defensively() {
+        let at = 1_800_000_000_000u64;
+        let codex = parse_ai_codex(&json!({
+            "label": "Codex",
+            "at": at,
+            "meters": [
+                {"minutes": 10_080, "pct": 180.0},
+                {"minutes": 0, "pct": 1},
+                {"pct": 1},
+                {"minutes": 1440},
+                "junk",
+                {"minutes": 300, "pct": 23.5, "resetsAt": at + 1000}
+            ]
+        }))
+        .unwrap();
+        assert_eq!(codex.id, ProviderId::Codex);
+        let labels: Vec<&str> = codex.meters.iter().map(|m| m.label.as_str()).collect();
+        assert_eq!(labels, ["5-hour", "Weekly"]);
+        assert_eq!(codex.meters[0].pct, 23.5);
+        assert!(codex.meters[0].resets_at.is_some());
+        assert_eq!(codex.meters[1].pct, 100.0);
+        assert!(codex.meters[1].resets_at.is_none());
+        assert!(parse_ai_codex(&json!({"at": at, "meters": []})).is_none());
+        assert!(parse_ai_codex(&json!({"at": at, "meters": [{"minutes": 300}]})).is_none());
+        assert!(parse_ai_codex(&json!({"meters": [{"minutes": 300, "pct": 1}]})).is_none());
+        assert!(parse_ai_codex(&json!({"at": at})).is_none());
+        assert!(parse_ai_codex(&json!(3)).is_none());
+    }
+
+    #[test]
+    fn window_labels_follow_the_length() {
+        for (minutes, label) in [
+            (300, "5-hour"),
+            (1440, "Daily"),
+            (10_080, "Weekly"),
+            (43_200, "Monthly"),
+            (60, "1-hour"),
+            (720, "12-hour"),
+            (4320, "3-day"),
+            (10, "1-hour"),
+        ] {
+            assert_eq!(window_label(minutes), label, "{minutes}");
+        }
     }
 
     #[test]
@@ -2728,6 +2892,35 @@ mod tests {
     }
 
     #[test]
+    fn media_levels_only_shape_their_own_track() {
+        let now = Instant::now();
+        let mut data = ServerData::default();
+        let mut bins = vec![Value::Null; crate::ridge::BINS];
+        bins[3] = json!(40);
+        bins[4] = json!(900);
+        let levels = json!({"track": "a", "title": "One", "bins": bins});
+        assert!(data.apply_update("media.levels", &levels, 0, 600_000, now));
+        data.apply_update(
+            "media",
+            &json!({"title": "One", "playing": true}),
+            0,
+            5000,
+            now,
+        );
+        let media = data.media(now, true).unwrap();
+        assert_eq!(media.levels[2..5], [None, Some(40), Some(100)]);
+        data.apply_update(
+            "media",
+            &json!({"title": "Two", "playing": true}),
+            0,
+            5000,
+            now,
+        );
+        assert!(data.media(now, true).unwrap().levels.is_empty());
+        assert!(parse_media_levels(&json!({"title": "One", "bins": [1]})).is_none());
+    }
+
+    #[test]
     fn server_view_reads_only_fresh_work_and_ship_for_other_pages() {
         let now = Instant::now();
         let connection = connected_modules(&["github", "claude_usage"]);
@@ -2758,21 +2951,24 @@ mod tests {
             600_000,
             now,
         );
-        assert!(data.claude(now, true).is_some());
+        assert_eq!(data.usage(now, true).len(), 1);
         assert!(data.work(now, true).is_some());
         assert!(data.ship(now, true).is_some());
-        assert!(data.claude(now, false).is_none());
+        assert!(data.usage(now, false).is_empty());
         assert!(data.work(now, false).is_none());
         assert!(data.ship(now, false).is_none());
         let later = now + Duration::from_millis(601_000);
-        assert!(data.claude(later, true).is_none());
+        assert!(data.usage(later, true).is_empty());
         assert!(data.work(later, true).is_none());
         assert!(data.ship(later, true).is_none());
-        assert_eq!(data.claude_freshness(later, true), Freshness::Stale);
+        assert_eq!(
+            data.usage_freshness(ProviderId::Claude, later, true),
+            Freshness::Stale
+        );
         assert_eq!(data.work_freshness(later, true), Freshness::Stale);
         assert_eq!(data.ship_freshness(later, true), Freshness::Stale);
         assert!(data.apply_update("ai.claude", &json!("bad"), 0, 600_000, now));
-        assert!(data.claude(now, true).is_none());
+        assert!(data.usage(now, true).is_empty());
         let _ = connection;
     }
 }

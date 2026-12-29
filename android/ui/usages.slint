@@ -1,0 +1,653 @@
+// AI Usages page: the providers in use shown large, every other one as a tappable tile.
+
+import { Tokens } from "tokens.slint";
+import { GlassCard, HeroScrim } from "components.slint";
+import { UsageMeterView, UsageColumnView, UsageTileView } from "work-types.slint";
+import { WorkPalette } from "work-components.slint";
+
+component Label inherits Text {
+    in property <length> size: 14px;
+    font-family: Tokens.font-sans;
+    font-size: self.size;
+    height: self.size * 1.3;
+    color: #ffffff;
+    vertical-alignment: center;
+    wrap: no-wrap;
+    overflow: elide;
+}
+
+component UsageBar inherits Rectangle {
+    in property <float> value;
+    in property <bool> warn;
+
+    border-radius: self.height / 2;
+    background: #ffffff38;
+    Rectangle {
+        x: 0;
+        width: parent.width * clamp(root.value, 0.0, 1.0);
+        border-radius: self.height / 2;
+        background: root.warn ? WorkPalette.warn("day") : #ffffff;
+    }
+}
+
+component AccentDot inherits Rectangle {
+    in property <length> size: 10px;
+    width: self.size;
+    height: self.size;
+    border-radius: self.size / 2;
+}
+
+/// Frosted card with a darkening layer so white text reads over bright art.
+component UsageCard inherits GlassCard {
+    in property <float> s: 1;
+    radius: 20px * root.s;
+    Rectangle {
+        width: root.width;
+        height: root.height;
+        border-radius: root.radius;
+        background: #0a122455;
+    }
+}
+
+/// A featured provider: name and age, the shortest window large, the others as slim rows.
+component ProviderCard inherits UsageCard {
+    in property <UsageColumnView> column;
+    // Alone on the page: a bigger figure, and the other windows get their own cards.
+    in property <bool> solo: false;
+
+    private property <bool> tall: root.height >= 262px * root.s;
+    private property <bool> roomy: root.height >= 300px * root.s;
+    private property <length> pad: 16px * root.s;
+    private property <length> inner: root.width - 2 * root.pad;
+    private property <length> base-size: (root.solo ? 112px : root.roomy ? 88px : root.tall ? 68px
+        : root.width >= 300px * root.s ? 58px : 52px) * root.s;
+    // Room left for the figure beside the window name.
+    private property <length> hero-room: root.inner - window-name.preferred-width - 10px * root.s;
+    private property <length> hero-size: root.base-size * min(1.0, root.hero-room / measure.preferred-width);
+    private property <length> hero-h: root.hero-size * 1.12;
+    private property <length> solo-top: max(0px, (root.height - root.hero-h - 112px * root.s) / 2);
+    private property <length> hero-y: root.solo ? root.solo-top + 42px * root.s : root.pad + 26px * root.s;
+    private property <length> bar-y: root.hero-y + root.hero-h + 2px * root.s;
+    private property <length> reset-y: root.bar-y + 14px * root.s;
+    private property <length> rows-y: root.reset-y + 26px * root.s;
+    private property <length> row-h: (root.tall ? 46px : 28px) * root.s;
+
+    AccentDot {
+        x: root.pad;
+        y: root.pad + 7px * root.s;
+        size: 10px * root.s;
+        background: root.column.accent;
+    }
+    name := Label {
+        x: root.pad + 18px * root.s;
+        y: root.pad;
+        width: min(self.preferred-width, root.inner * 0.62);
+        size: 18px * root.s;
+        font-weight: 600;
+        text: root.column.name;
+    }
+    Label {
+        x: name.x + name.width + 8px * root.s;
+        y: root.pad;
+        width: root.width - root.pad - self.x;
+        height: name.height;
+        size: 13px * root.s;
+        color: #ffffffb3;
+        horizontal-alignment: right;
+        text: root.column.age;
+    }
+    measure := Text {
+        visible: false;
+        text: root.column.hero.pct + "%";
+        font-family: Tokens.font-sans;
+        font-size: root.base-size;
+        font-weight: 600;
+    }
+    hero := Label {
+        x: root.pad - root.hero-size * 0.04;
+        y: root.hero-y;
+        width: self.preferred-width;
+        height: root.hero-h;
+        size: root.hero-size;
+        font-weight: 600;
+        letter-spacing: -(root.hero-size * 0.035);
+        color: root.column.hero.warn ? WorkPalette.warn("day") : #ffffff;
+        overflow: clip;
+        text: root.column.hero.pct + "%";
+    }
+    window-name := Label {
+        x: hero.x + hero.width + 8px * root.s;
+        y: root.hero-y + root.hero-h - self.height - root.hero-size * 0.14;
+        width: root.width - root.pad - self.x;
+        size: 15px * root.s;
+        color: #ffffffcc;
+        text: root.column.hero.label;
+    }
+    UsageBar {
+        x: root.pad;
+        y: root.bar-y;
+        width: root.inner;
+        height: 6px * root.s;
+        value: root.column.hero.bar;
+        warn: root.column.hero.warn;
+    }
+    Label {
+        x: root.pad;
+        y: root.reset-y;
+        width: root.inner;
+        size: (root.solo ? 16px : 13.5px) * root.s;
+        color: #ffffffd9;
+        text: root.column.hero.reset;
+    }
+    for meter[i] in root.column.rest : Rectangle {
+        visible: !root.solo;
+        x: root.pad;
+        y: root.rows-y + i * root.row-h;
+        width: root.inner;
+        height: root.row-h;
+
+        Label {
+            x: 0;
+            y: 0;
+            width: parent.width * 0.6;
+            size: 13.5px * root.s;
+            color: #ffffffd9;
+            text: meter.label;
+        }
+        Label {
+            x: parent.width * 0.6;
+            y: 0;
+            width: parent.width * 0.4;
+            size: 15px * root.s;
+            font-weight: 600;
+            color: meter.warn ? WorkPalette.warn("day") : #ffffff;
+            horizontal-alignment: right;
+            text: meter.pct + "%";
+        }
+        UsageBar {
+            x: 0;
+            y: 21px * root.s;
+            width: parent.width;
+            height: 4px * root.s;
+            value: meter.bar;
+            warn: meter.warn;
+        }
+        if root.tall : Label {
+            x: 0;
+            y: 27px * root.s;
+            width: parent.width;
+            size: 11.5px * root.s;
+            color: #ffffffa6;
+            text: meter.reset;
+        }
+    }
+}
+
+/// One longer window of the only featured provider.
+component MeterCard inherits UsageCard {
+    in property <UsageMeterView> meter;
+    private property <length> pad: 14px * root.s;
+    private property <length> top: max(6px * root.s, (root.height - 86px * root.s) / 2);
+
+    Label {
+        x: root.pad;
+        y: root.top;
+        width: root.width - 2 * root.pad;
+        size: 14px * root.s;
+        color: #ffffffd9;
+        text: root.meter.label;
+    }
+    Label {
+        x: root.pad;
+        y: root.top + 15px * root.s;
+        width: root.width - 2 * root.pad;
+        size: 32px * root.s;
+        font-weight: 600;
+        color: root.meter.warn ? WorkPalette.warn("day") : #ffffff;
+        text: root.meter.pct + "%";
+    }
+    UsageBar {
+        x: root.pad;
+        y: root.top + 58px * root.s;
+        width: root.width - 2 * root.pad;
+        height: 4px * root.s;
+        value: root.meter.bar;
+        warn: root.meter.warn;
+    }
+    Label {
+        x: root.pad;
+        y: root.top + 67px * root.s;
+        width: root.width - 2 * root.pad;
+        size: 12.5px * root.s;
+        color: #ffffffbf;
+        text: root.meter.reset;
+    }
+}
+
+/// A provider that is not featured; a tap shows it alone.
+component ProviderTile inherits UsageCard {
+    in property <UsageTileView> tile;
+    callback chosen();
+    callback pointer-down(length, length);
+    callback pointer-move(length, length);
+    callback pointer-up(length, length);
+    callback pointer-cancel();
+
+    private property <bool> moved: false;
+    private property <length> start-x: 0px;
+    private property <length> start-y: 0px;
+    private property <length> pad: 14px * root.s;
+
+    radius: 16px * root.s;
+    transform-scale: touch.pressed ? 0.97 : 1.0;
+
+    AccentDot {
+        x: root.pad;
+        y: root.height * 0.38 - self.size / 2;
+        size: 9px * root.s;
+        background: root.tile.accent;
+    }
+    Label {
+        x: root.pad + 17px * root.s;
+        y: root.height * 0.38 - self.height / 2;
+        width: root.width - self.x - root.pad - 70px * root.s;
+        size: 15px * root.s;
+        font-weight: 500;
+        text: root.tile.name;
+    }
+    Label {
+        x: root.width - root.pad - self.width;
+        y: root.height * 0.38 - self.height / 2;
+        width: 70px * root.s;
+        size: 21px * root.s;
+        font-weight: 600;
+        color: root.tile.warn ? WorkPalette.warn("day") : #ffffff;
+        horizontal-alignment: right;
+        text: root.tile.pct + "%";
+    }
+    UsageBar {
+        x: root.pad;
+        y: root.height - 13px * root.s;
+        width: root.width - 2 * root.pad;
+        height: 4px * root.s;
+        value: root.tile.bar;
+        warn: root.tile.warn;
+    }
+    touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        // Also forwarded so a swipe that starts on a tile still turns the page.
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                root.start-x = self.mouse-x;
+                root.start-y = self.mouse-y;
+                root.moved = false;
+                root.pointer-down(root.x + self.mouse-x, root.y + self.mouse-y);
+            } else if (event.kind == PointerEventKind.move) {
+                if (abs((self.mouse-x - root.start-x) / 1px) > 8
+                    || abs((self.mouse-y - root.start-y) / 1px) > 8) {
+                    root.moved = true;
+                }
+                root.pointer-move(root.x + self.mouse-x, root.y + self.mouse-y);
+            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                root.pointer-up(root.x + self.mouse-x, root.y + self.mouse-y);
+                if (!root.moved) {
+                    root.chosen();
+                }
+            } else if (event.kind == PointerEventKind.cancel) {
+                root.moved = false;
+                root.pointer-cancel();
+            }
+        }
+    }
+}
+
+export component UsagesPage inherits Rectangle {
+    in property <length> inset-left: 0px;
+    in property <length> inset-top: 0px;
+    in property <length> inset-right: 0px;
+    in property <length> inset-bottom: 0px;
+    // Background art switch from Settings.
+    in property <bool> show-art: true;
+    in property <[UsageColumnView]> featured;
+    in property <[UsageTileView]> tiles;
+    // Changes when the featured set does, to play the transition.
+    in property <string> featured-key;
+    in property <bool> pinned: false;
+    // AI sessions busy right now, or a dash.
+    in property <string> working: "–";
+    private property <string> running: root.working == "–" || root.working == "0" || root.working == "" ? ""
+        : "  ·  " + root.working + (root.working == "1" ? " session running" : " sessions running");
+    in property <string> empty-text: "";
+    in property <string> phase: "day";
+    callback refresh-requested();
+    callback pin(string);
+    callback auto();
+    callback pointer-down(length, length);
+    callback pointer-move(length, length);
+    callback pointer-up(length, length);
+    callback pointer-cancel();
+
+    private property <bool> portrait: root.width < root.height;
+    private property <float> s: root.portrait
+        ? min(root.width / 360px, root.height / 740px)
+        : min(root.height / 360px, root.width / 800px);
+    private property <int> count: root.featured.length;
+    private property <int> others: root.tiles.length;
+    private property <bool> solo: root.count == 1;
+    private property <float> ui-s: Tokens.ui-scale(root.width, root.height);
+    private property <length> refresh-size: Tokens.touch-size(root.ui-s);
+    private property <color> ink: Tokens.ink-for(root.phase);
+
+    private property <length> left: root.inset-left + (root.portrait ? 16px : 32px) * root.s;
+    private property <length> right: root.width - root.inset-right - 16px * root.s;
+    private property <length> wide: root.right - root.left;
+    private property <length> top: root.inset-top + 14px * root.s;
+    private property <length> bottom: root.height - root.inset-bottom - 14px * root.s;
+    private property <length> gap: 12px * root.s;
+    private property <length> content-y: root.top + root.refresh-size + 8px * root.s;
+
+    // Tiles: along the bottom; beside a lone landscape provider's cards they stack.
+    private property <bool> row-tiles: !root.portrait && root.solo;
+    private property <length> meter-h-wide: 100px * root.s;
+    private property <length> tile-h: root.row-tiles
+        ? (root.others > 1 ? (root.meter-h-wide - 8px * root.s) / 2 : root.meter-h-wide)
+        : (root.portrait ? 60px : 52px) * root.s;
+    private property <length> tile-w: root.portrait ? root.wide
+        : (root.row-tiles ? root.meter-w : 250px * root.s);
+    private property <length> tiles-y: root.portrait
+        ? root.bottom - root.others * root.tile-h - (root.others - 1) * root.gap
+        : root.bottom - root.tile-h;
+    // Lowest point of the large content above the tile row.
+    private property <length> floor-y: root.others > 0 && !root.row-tiles ? root.tiles-y - root.gap : root.bottom;
+
+    public pure function tile-x(i: int) -> length {
+        root.row-tiles ? root.left + root.meters * (root.meter-w + root.gap)
+            : root.portrait ? root.left : root.left + i * (root.tile-w + root.gap)
+    }
+    public pure function tile-y(i: int) -> length {
+        root.row-tiles ? root.bottom - root.meter-h-wide + i * (root.tile-h + 8px * root.s)
+            : root.portrait ? root.tiles-y + i * (root.tile-h + root.gap) : root.tiles-y
+    }
+    out property <length> tile-cx: root.tile-x(0) + root.tile-w / 2;
+    out property <length> tile-cy: root.tile-y(0) + root.tile-h / 2;
+
+    // Equal columns in landscape; the same cards stacked in portrait.
+    private property <length> column-w: root.portrait ? root.wide
+        : (root.wide - root.gap * max(0, root.count - 1)) / max(1, root.count);
+    private property <length> column-h: root.portrait
+        ? min(306px * root.s, (root.floor-y - root.content-y - root.gap * max(0, root.count - 1)) / max(1, root.count))
+        : root.floor-y - root.content-y;
+
+    // Portrait with one provider: a hero card, then one card per longer window.
+    private property <int> meters: root.solo ? root.featured[0].rest.length : 0;
+    private property <length> meter-h: 126px * root.s;
+    private property <length> solo-h: min(370px * root.s,
+        root.floor-y - root.content-y - root.meters * (root.meter-h + root.gap));
+
+    // Landscape with one provider: the figure sits directly on the art.
+    private property <length> meter-w: (root.wide - 2 * root.gap) / 3;
+
+    private property <image> art: root.phase == "night" ? @image-url("bg-claude-night.png")
+        : root.phase == "dusk" ? @image-url("bg-claude-dusk.png")
+        : root.phase == "dawn" ? @image-url("bg-claude-dawn.png")
+        : @image-url("bg-claude-day.png");
+    private property <image> blur-art: root.phase == "night" ? @image-url("bg-claude-night-blur.png")
+        : root.phase == "dusk" ? @image-url("bg-claude-dusk-blur.png")
+        : root.phase == "dawn" ? @image-url("bg-claude-dawn-blur.png")
+        : @image-url("bg-claude-day-blur.png");
+
+    // A short fade and rise when the featured set changes; nothing moves otherwise.
+    out property <float> settle: 1.0;
+    private property <duration> settle-time: 0ms;
+    private property <string> shown-key: "";
+    animate settle { duration: root.settle-time; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+    changed featured-key => {
+        if (root.shown-key != "") {
+            root.settle-time = 0ms;
+            root.settle = 0.0;
+            root.settle-time = 260ms;
+            root.settle = 1.0;
+        }
+        root.shown-key = root.featured-key;
+    }
+
+    background: Tokens.sky-1;
+
+    Image {
+        width: 100%;
+        height: 100%;
+        visible: root.show-art;
+        source: root.art;
+        image-fit: cover;
+    }
+    if !root.portrait : HeroScrim {
+        width: root.width;
+        height: root.height;
+    }
+
+    if root.portrait || !root.solo : Label {
+        x: root.left;
+        y: root.top + (root.refresh-size - self.height) / 2;
+        width: root.wide * 0.55;
+        size: (root.portrait ? 26px : 22px) * root.s;
+        font-weight: 600;
+        color: root.portrait ? root.ink : #ffffff;
+        text: "AI Usages" + root.running;
+    }
+
+    if root.count == 0 : Label {
+        x: root.left;
+        y: root.content-y;
+        width: root.portrait ? root.wide : root.wide * 0.6;
+        height: root.bottom - root.content-y - 40px * root.s;
+        size: 22px * root.s;
+        font-weight: 600;
+        color: root.portrait ? root.ink : #ffffff;
+        wrap: word-wrap;
+        horizontal-alignment: root.portrait ? TextHorizontalAlignment.center : TextHorizontalAlignment.left;
+        text: root.empty-text;
+    }
+
+    Rectangle {
+        x: 0;
+        y: (1.0 - root.settle) * 10px;
+        width: root.width;
+        height: root.height;
+        opacity: root.settle;
+
+        // Two or three in use.
+        for column[i] in root.featured : ProviderCard {
+            visible: !root.solo;
+            x: root.portrait ? root.left : root.left + i * (root.column-w + root.gap);
+            y: root.portrait ? root.content-y + i * (root.column-h + root.gap) : root.content-y;
+            width: root.column-w;
+            height: root.column-h;
+            s: root.s;
+            phase: root.phase;
+            backdrop: root.blur-art;
+            page-w: root.width;
+            page-h: root.height;
+            column: column;
+        }
+
+        if root.portrait && root.solo : ProviderCard {
+            x: root.left;
+            y: root.content-y;
+            width: root.wide;
+            height: root.solo-h;
+            s: root.s;
+            solo: true;
+            phase: root.phase;
+            backdrop: root.blur-art;
+            page-w: root.width;
+            page-h: root.height;
+            column: root.featured[0];
+        }
+
+        if !root.portrait && root.solo : Rectangle {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+
+            private property <UsageColumnView> column: root.featured[0];
+
+            AccentDot {
+                x: root.left;
+                y: root.top + (root.refresh-size - self.height) / 2;
+                size: 11px * root.s;
+                background: parent.column.accent;
+            }
+            Label {
+                x: root.left + 20px * root.s;
+                y: root.top + (root.refresh-size - self.height) / 2;
+                width: root.wide * 0.6;
+                size: 18px * root.s;
+                font-weight: 500;
+                color: #ffffffe6;
+                text: "AI Usages  ·  " + parent.column.name + "  ·  " + parent.column.hero.label;
+            }
+            Label {
+                x: root.left - 5px * root.s;
+                y: root.content-y - 12px * root.s;
+                width: root.wide * 0.6;
+                height: 122px * root.s;
+                size: 112px * root.s;
+                font-weight: 600;
+                letter-spacing: -4px * root.s;
+                color: parent.column.hero.warn ? WorkPalette.warn("day") : #ffffff;
+                overflow: clip;
+                text: parent.column.hero.pct + "%";
+            }
+            UsageBar {
+                x: root.left;
+                y: root.content-y + 112px * root.s;
+                width: 320px * root.s;
+                height: 6px * root.s;
+                value: parent.column.hero.bar;
+                warn: parent.column.hero.warn;
+            }
+            Label {
+                x: root.left;
+                y: root.content-y + 123px * root.s;
+                width: root.wide * 0.6;
+                size: 16px * root.s;
+                color: #ffffffe6;
+                text: parent.column.hero.reset;
+            }
+            Label {
+                x: root.left;
+                y: root.content-y + 145px * root.s;
+                width: root.wide * 0.6;
+                size: 13.5px * root.s;
+                color: #ffffffa6;
+                text: "Updated " + parent.column.age + root.running;
+            }
+        }
+
+        for meter[i] in root.featured[0].rest : MeterCard {
+            visible: root.solo;
+            x: root.portrait ? root.left : root.left + i * (root.meter-w + root.gap);
+            y: root.portrait
+                ? root.content-y + root.solo-h + root.gap + i * (root.meter-h + root.gap)
+                : root.bottom - self.height;
+            width: root.portrait ? root.wide : root.meter-w;
+            height: root.portrait ? root.meter-h : root.meter-h-wide;
+            s: root.s;
+            phase: root.phase;
+            backdrop: root.blur-art;
+            page-w: root.width;
+            page-h: root.height;
+            meter: meter;
+        }
+
+        for tile[i] in root.tiles : ProviderTile {
+            x: root.tile-x(i);
+            y: root.tile-y(i);
+            width: root.tile-w;
+            height: root.tile-h;
+            s: root.s;
+            phase: root.phase;
+            backdrop: root.blur-art;
+            page-w: root.width;
+            page-h: root.height;
+            tile: tile;
+            chosen => { root.pin(tile.id); }
+            pointer-down(x, y) => { root.pointer-down(x, y); }
+            pointer-move(x, y) => { root.pointer-move(x, y); }
+            pointer-up(x, y) => { root.pointer-up(x, y); }
+            pointer-cancel => { root.pointer-cancel(); }
+        }
+    }
+
+    private property <length> refresh-x: root.right - root.refresh-size;
+    private property <length> pill-w: 92px * root.ui-s;
+    out property <length> pill-cx: root.refresh-x - 8px * root.s - root.pill-w / 2;
+    out property <length> pill-cy: root.top + root.refresh-size / 2;
+
+    // Shown while a tapped provider is pinned; a tap returns to the main one.
+    if root.pinned : Rectangle {
+        x: root.pill-cx - root.pill-w / 2;
+        y: root.top;
+        width: root.pill-w;
+        height: root.refresh-size;
+
+        Rectangle {
+            width: parent.width;
+            height: 32px * root.ui-s;
+            y: (parent.height - self.height) / 2;
+            border-radius: self.height / 2;
+            background: #ffffff;
+            border-width: 1px;
+            border-color: #ffffff59;
+            transform-scale: pill-touch.pressed ? 0.97 : 1.0;
+            animate transform-scale { duration: 140ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+
+            Text {
+                width: 100%;
+                height: 100%;
+                text: "Pinned  ×";
+                font-family: Tokens.font-sans;
+                font-size: 14px * root.ui-s;
+                font-weight: 600;
+                color: #141414;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        pill-touch := TouchArea {
+            clicked => { root.auto(); }
+        }
+    }
+
+    // Manual refresh: re-fetches AI usage and GitHub data from the top-right corner.
+    Rectangle {
+        x: root.refresh-x;
+        y: root.top;
+        width: root.refresh-size;
+        height: root.refresh-size;
+        border-radius: root.refresh-size / 2;
+        background: refresh-touch.pressed ? root.ink.with-alpha(0.16) : root.ink.with-alpha(0.08);
+        border-width: 1px;
+        border-color: root.ink.with-alpha(0.30);
+        animate background { duration: 120ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+        transform-scale: refresh-touch.pressed ? 0.97 : 1.0;
+        animate transform-scale { duration: 160ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+
+        Text {
+            width: 100%;
+            height: 100%;
+            text: "↻";
+            font-family: Tokens.font-sans;
+            font-size: 22px * root.ui-s;
+            font-weight: 600;
+            color: root.ink;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        refresh-touch := TouchArea {
+            clicked => { root.refresh-requested(); }
+        }
+    }
+}

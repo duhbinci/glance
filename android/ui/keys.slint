@@ -1,4 +1,4 @@
-// API keys screen: OpenCode Go key for AI Usages and a GitHub token for Sessions and Ship.
+// API keys screen: OpenCode Go key for AI Usages and a GitHub token for Ship.
 // Same tvOS look as Calendars: title column with Done on the left, frosted cards on the right.
 // Keys are typed into masked fields and never shown back; only the last four characters are.
 
@@ -266,7 +266,7 @@ export component KeysPage inherits Rectangle {
                 Body {
                     s: root.s;
                     muted: true;
-                    text: "Use your OpenCode Go API key from the OpenCode console. Glance reads your 5-hour, weekly and monthly usage from opencode.ai every 5 minutes.";
+                    text: "Use your OpenCode Go API key from the OpenCode console. Glance reads your 5-hour, weekly and monthly usage from opencode.ai at the refresh interval set in Settings.";
                 }
                 Field {
                     s: root.s;
@@ -295,7 +295,7 @@ export component KeysPage inherits Rectangle {
 
             Card {
                 s: root.s;
-                title: "GITHUB  \u{00b7}  SESSIONS AND SHIP";
+                title: "GITHUB  \u{00b7}  SHIP";
                 Body { s: root.s; text: root.github-status; }
                 Body {
                     s: root.s;

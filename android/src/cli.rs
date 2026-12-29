@@ -16,10 +16,8 @@ pub enum Page {
     World,
     /// Focus Pomodoro page.
     Focus,
-    /// Claude usage page.
+    /// AI Usages page.
     Claude,
-    /// Sessions (AI sessions and GitHub) page.
-    Sessions,
     /// Ship (merged PRs and failed runs) page.
     Ship,
     /// Music playback controls page.
@@ -133,7 +131,7 @@ impl fmt::Display for CliError {
             Self::InvalidPage { value } => {
                 write!(
                     formatter,
-                    "invalid --page value (expected home, world, focus, claude, sessions, ship, music, system, shortcuts, settings or custom): {value}"
+                    "invalid --page value (expected home, world, focus, claude, ship, music, system, shortcuts, settings or custom): {value}"
                 )
             }
             Self::InvalidTime { value } => {
@@ -177,8 +175,7 @@ where
                     "home" => Page::Home,
                     "world" => Page::World,
                     "focus" => Page::Focus,
-                    "claude" => Page::Claude,
-                    "sessions" => Page::Sessions,
+                    "claude" | "usages" => Page::Claude,
                     "ship" => Page::Ship,
                     "music" => Page::Music,
                     "system" => Page::System,
@@ -482,7 +479,7 @@ mod tests {
             ("world", Page::World),
             ("focus", Page::Focus),
             ("claude", Page::Claude),
-            ("sessions", Page::Sessions),
+            ("usages", Page::Claude),
             ("ship", Page::Ship),
             ("music", Page::Music),
             ("system", Page::System),
@@ -539,7 +536,7 @@ mod tests {
         );
         assert_eq!(
             parse(&["--page", "notes"]).unwrap_err().to_string(),
-            "invalid --page value (expected home, world, focus, claude, sessions, ship, music, system, shortcuts, settings or custom): notes"
+            "invalid --page value (expected home, world, focus, claude, ship, music, system, shortcuts, settings or custom): notes"
         );
         assert_eq!(
             parse(&["--at", "soon"]).unwrap_err().to_string(),

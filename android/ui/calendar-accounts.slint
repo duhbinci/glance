@@ -2,6 +2,7 @@
 // Same tvOS look as Settings: title column with Done on the left, frosted cards on the right.
 
 import { Tokens } from "tokens.slint";
+import { Switch } from "switch.slint";
 
 export struct AccountRowData {
     id: string,
@@ -157,51 +158,6 @@ component Field inherits VerticalLayout {
     }
 }
 
-// iOS-style switch with a caption, 44 px touch target.
-component Switch inherits Rectangle {
-    in property <bool> on;
-    in property <string> caption;
-    in property <float> s: 1.0;
-    callback toggled();
-
-    min-height: Tokens.touch-size(root.s);
-    width: 58px * root.s;
-    horizontal-stretch: 0;
-
-    Text {
-        y: 0;
-        width: parent.width;
-        height: 14px * root.s;
-        text: root.caption;
-        font-family: Tokens.font-sans;
-        font-size: 10.5px * root.s;
-        font-weight: 600;
-        color: #aab4c0;
-        horizontal-alignment: center;
-    }
-    track := Rectangle {
-        x: (parent.width - self.width) / 2;
-        y: 17px * root.s;
-        width: 44px * root.s;
-        height: 26px * root.s;
-        border-radius: self.height / 2;
-        background: root.on ? #ffffffee : #ffffff24;
-        animate background { duration: 160ms; }
-        Rectangle {
-            x: root.on ? parent.width - self.width - 3px * root.s : 3px * root.s;
-            y: 3px * root.s;
-            width: 20px * root.s;
-            height: 20px * root.s;
-            border-radius: self.height / 2;
-            background: root.on ? #0d1220 : #eef2f8;
-            animate x { duration: 160ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
-        }
-    }
-    TouchArea {
-        clicked => { root.toggled(); }
-    }
-}
-
 // One segment of the provider selector.
 component Segment inherits Rectangle {
     in property <string> label;
@@ -295,10 +251,10 @@ export component CalendarAccountsPage inherits Rectangle {
     Image {
         width: 100%;
         height: 100%;
-        source: root.phase == "night" ? @image-url("bg-home-night-blur.png")
-            : root.phase == "dusk" ? @image-url("bg-home-dusk-blur.png")
-            : root.phase == "dawn" ? @image-url("bg-home-dawn-blur.png")
-            : @image-url("bg-home-day-blur.png");
+        source: root.phase == "night" ? @image-url("bg-calendar-night-blur.png")
+            : root.phase == "dusk" ? @image-url("bg-calendar-dusk-blur.png")
+            : root.phase == "dawn" ? @image-url("bg-calendar-dawn-blur.png")
+            : @image-url("bg-calendar-day-blur.png");
         image-fit: cover;
         opacity: root.phase == "night" ? 0.55 : 0.22;
     }

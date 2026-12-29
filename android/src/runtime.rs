@@ -89,7 +89,6 @@ struct AppState {
     dial: DialSession,
     highlighted_dot: i32,
     gesture: Gesture,
-    empty: bool,
     music_playing: bool,
     music_volume: f32,
     weather_cache: HashMap<String, CachedWeather>,
@@ -102,10 +101,12 @@ struct AppState {
     calendar: crate::calendar_page::CalendarRuntime,
     theme_phase: Option<&'static str>,
     server: Rc<crate::server_ui::ServerRuntime>,
+    /// What each AI provider last reported, and which to feature.
+    usage: Rc<RefCell<crate::usage_focus::UsageFocus>>,
     /// Dashboard pages hidden in Settings.
-    hidden_pages: [bool; 11],
+    hidden_pages: [bool; 10],
     /// Visible slot of each page, or -1000 while hidden.
-    page_slots: [i32; 11],
+    page_slots: [i32; 10],
     /// Healthy auto-refresh interval in seconds from Settings.
     refresh_seconds: i64,
 }
@@ -226,12 +227,11 @@ fn page_index(page: Page) -> i32 {
         Page::Calendar => 1,
         Page::World => 2,
         Page::Claude => 3,
-        Page::Sessions => 4,
-        Page::Ship => 5,
-        Page::Music => 6,
-        Page::System => 7,
-        Page::Shortcuts => 8,
-        Page::Focus => 9,
+        Page::Ship => 4,
+        Page::Music => 5,
+        Page::System => 6,
+        Page::Shortcuts => 7,
+        Page::Focus => 8,
         Page::Custom => crate::CUSTOM_PAGE_INDEX,
     }
 }
@@ -246,12 +246,11 @@ fn page_from_index(index: usize) -> Page {
         1 => Page::Calendar,
         2 => Page::World,
         3 => Page::Claude,
-        4 => Page::Sessions,
-        5 => Page::Ship,
-        6 => Page::Music,
-        7 => Page::System,
-        8 => Page::Shortcuts,
-        9 => Page::Focus,
+        4 => Page::Ship,
+        5 => Page::Music,
+        6 => Page::System,
+        7 => Page::Shortcuts,
+        8 => Page::Focus,
         _ => Page::Custom,
     }
 }
@@ -261,8 +260,7 @@ fn next_page(page: Page) -> Option<Page> {
         Page::Home | Page::Settings => Some(Page::Calendar),
         Page::Calendar => Some(Page::World),
         Page::World => Some(Page::Claude),
-        Page::Claude => Some(Page::Sessions),
-        Page::Sessions => Some(Page::Ship),
+        Page::Claude => Some(Page::Ship),
         Page::Ship => Some(Page::Music),
         Page::Music => Some(Page::System),
         Page::System => Some(Page::Shortcuts),
@@ -278,8 +276,7 @@ fn previous_page(page: Page) -> Option<Page> {
         Page::Calendar => Some(Page::Home),
         Page::World => Some(Page::Calendar),
         Page::Claude => Some(Page::World),
-        Page::Sessions => Some(Page::Claude),
-        Page::Ship => Some(Page::Sessions),
+        Page::Ship => Some(Page::Claude),
         Page::Music => Some(Page::Ship),
         Page::System => Some(Page::Music),
         Page::Shortcuts => Some(Page::System),
@@ -323,8 +320,8 @@ fn previous_visible(page: Page, hidden: &[bool]) -> Option<Page> {
 }
 
 /// Slot for each page in the visible strip, or -1000 while hidden.
-fn page_slots(hidden: &[bool; 11]) -> [i32; 11] {
-    let mut slots = [-1000; 11];
+fn page_slots(hidden: &[bool; 10]) -> [i32; 10] {
+    let mut slots = [-1000; 10];
     let mut slot = 0;
     for (index, hidden) in hidden.iter().enumerate() {
         if !hidden {
@@ -335,7 +332,7 @@ fn page_slots(hidden: &[bool; 11]) -> [i32; 11] {
     slots
 }
 
-fn visible_count(hidden: &[bool; 11]) -> usize {
+fn visible_count(hidden: &[bool; 10]) -> usize {
     hidden.iter().filter(|hidden| !**hidden).count()
 }
 
@@ -448,10 +445,11 @@ fn apply_settings(
     };
     state.theme_phase = settings.theme.phase();
     state.refresh_seconds = i64::from(settings.refresh.effective_minutes()) * 60;
+    crate::remote::set_refresh_minutes(settings.refresh.effective_minutes());
     state.dial = DialSession::new(0.0);
 
-    let mut hidden = [false; 11];
-    let mut art = Vec::with_capacity(11);
+    let mut hidden = [false; 10];
+    let mut art = Vec::with_capacity(10);
     for (index, id) in glance_core::settings::PAGE_IDS.iter().enumerate() {
         hidden[index] = settings.pages.is_hidden(id);
         art.push(!settings.pages.is_plain(id));
@@ -467,7 +465,7 @@ fn apply_settings(
         page = (0..index)
             .rev()
             .find(|candidate| !hidden[*candidate])
-            .or_else(|| (index + 1..11).find(|candidate| !hidden[*candidate]))
+            .or_else(|| (index + 1..10).find(|candidate| !hidden[*candidate]))
             .map_or(Page::Home, page_from_index);
     }
     set_page_now(ui, state, page);
@@ -484,20 +482,25 @@ fn refresh_all(ui: &GlanceApp, state: &AppState) {
         ui.set_home_month_year(view.month_year);
         ui.set_home_np_day(view.np_day);
         ui.set_home_np_month_year(view.np_month_year);
+        // The same digits as the clock; only Bikram Sambat dates are always Nepali.
+        let nepali = state.world_options.nepali_digits;
         let home_weather =
             weather::display_for(&state.weather_cache, &state.home_place, now_seconds);
-        let temp = home_weather
-            .temperature
-            .map_or_else(|| "–".to_owned(), |value| localize_temperature(value, true));
+        let temp = home_weather.temperature.map_or_else(
+            || "–".to_owned(),
+            |value| localize_temperature(value, nepali),
+        );
         let detail = if home_weather.missing {
             String::new()
         } else {
-            let high = home_weather
-                .high
-                .map_or_else(|| "–".to_owned(), |value| localize_temperature(value, true));
-            let low = home_weather
-                .low
-                .map_or_else(|| "–".to_owned(), |value| localize_temperature(value, true));
+            let high = home_weather.high.map_or_else(
+                || "–".to_owned(),
+                |value| localize_temperature(value, nepali),
+            );
+            let low = home_weather.low.map_or_else(
+                || "–".to_owned(),
+                |value| localize_temperature(value, nepali),
+            );
             let mut line = format!("H {high} · L {low}");
             if home_weather.stale {
                 line.push_str(" · old");
@@ -528,7 +531,7 @@ fn refresh_all(ui: &GlanceApp, state: &AppState) {
     );
     let helper_snapshot = state.server.snapshot();
     let helper = crate::work::HelperWork {
-        claude: helper_snapshot.claude,
+        usage: helper_snapshot.usage,
         work: helper_snapshot.work,
         ship: helper_snapshot.ship,
     };
@@ -542,9 +545,15 @@ fn refresh_all(ui: &GlanceApp, state: &AppState) {
     ui.set_focus_progress(focus_view.progress);
     ui.set_focus_sessions(ModelRc::new(VecModel::from(focus_view.sessions)));
     ui.set_focus_phase(slint::SharedString::from(phase.as_str()));
-    crate::work::apply_to_ui(ui, state.instant, &phase, state.empty, &helper);
+    crate::work::apply_to_ui(
+        ui,
+        state.instant,
+        &phase,
+        &helper,
+        &mut state.usage.borrow_mut(),
+    );
     state.custom.refresh(ui);
-    state.calendar.apply_to_ui(ui, now_instant(state));
+    state.calendar.apply_to_ui(ui, now_instant(state), &phase);
     ui.set_page_index(page_index(state.page));
     ui.set_highlighted_dot(state.highlighted_dot);
 }
@@ -756,7 +765,7 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
     let settings_handle = crate::settings_ui::SettingsHandle::open(options);
     let server_runtime = Rc::new(crate::server_ui::ServerRuntime::start(options));
     server_runtime.bind_callbacks(ui);
-    server_runtime.sync_to_ui(ui);
+    server_runtime.sync_to_ui(ui, "UTC");
 
     let data_dir = options.data_dir.clone();
     let weather_path = data_dir
@@ -788,7 +797,6 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
         dial: DialSession::new(0.0),
         highlighted_dot: page_index(options.page),
         gesture: Gesture::None,
-        empty: options.empty,
         music_playing: false,
         music_volume: 0.0,
         weather_cache,
@@ -796,13 +804,14 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
         weather_path,
         weather_last_attempt: 0,
         theme_phase: None,
+        usage: Rc::default(),
         focus,
         focus_path,
         custom,
         calendar,
         server: server_runtime.clone(),
-        hidden_pages: [false; 11],
-        page_slots: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+        hidden_pages: [false; 10],
+        page_slots: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
         refresh_seconds: i64::from(
             glance_core::settings::RefreshSettings::default().effective_minutes(),
         ) * 60,
@@ -840,6 +849,7 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
         }
     }
 
+    crate::ridge::attach(ui);
     pages::apply_to_ui(ui, options.empty, false, 0.0);
     crate::settings_ui::attach(ui, settings_handle.clone());
     crate::config_ui::attach(ui, settings_handle.clone());
@@ -857,6 +867,18 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
     {
         let state_ref = state.borrow();
         refresh_all(ui, &state_ref);
+    }
+
+    {
+        let state = state.borrow();
+        let (usage, fixed, instant) = (state.usage.clone(), state.fixed, state.instant);
+        crate::work::bind_usages(
+            ui,
+            &usage,
+            move || {
+                if fixed { instant } else { Timestamp::now() }
+            },
+        );
     }
 
     let weak = ui.as_weak();
@@ -1057,7 +1079,8 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
     {
         let state = state.clone();
         let weak = weak.clone();
-        let remote = remote_worker;
+        let remote = remote_worker.clone();
+        let helpers = server_runtime.handle();
         ui.on_refresh_page(move |index| {
             let Some(ui) = weak.upgrade() else {
                 return;
@@ -1081,15 +1104,25 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
                         refresh_all(&ui, &state_ref);
                     }
                 }
-                3..=5 => {
+                // AI Usages and Ship: from the web, or pushed by the helper.
+                3 | 4 => {
                     if let Some(worker) = &remote {
                         worker.wake();
+                    }
+                    if let Some(handle) = &helpers {
+                        handle.refresh();
                     }
                     if let Ok(state_ref) = state.try_borrow() {
                         refresh_all(&ui, &state_ref);
                     }
                 }
-                // Music and System show the helper's pushed snapshot; it has no manual poll.
+                // Music and System: the helper pushes these, so ask it to send
+                // them again, or retry now if it is not connected.
+                5 | 6 => {
+                    if let Some(handle) = &helpers {
+                        handle.refresh();
+                    }
+                }
                 _ => {}
             }
         });
@@ -1117,17 +1150,25 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
         let settings_handle = settings_handle.clone();
         let weak = weak.clone();
         let world_timer = world_timer.clone();
+        let remote = remote_worker;
         let timer = slint::Timer::default();
         let mut last_helper: Option<crate::work::HelperWork> = None;
+        let usage = state.borrow().usage.clone();
         timer.start(
             slint::TimerMode::Repeated,
             Duration::from_secs(1),
             move || {
                 if let Some(ui) = weak.upgrade() {
-                    server.sync_to_ui(&ui);
+                    let zone = state
+                        .try_borrow()
+                        .map(|state_ref| state_ref.home_place.zone.clone());
+                    // Busy state: the next tick, a second later, does it.
+                    if let Ok(zone) = zone {
+                        server.sync_to_ui(&ui, &zone);
+                    }
                     let snapshot = server.snapshot();
                     let helper = crate::work::HelperWork {
-                        claude: snapshot.claude,
+                        usage: snapshot.usage,
                         work: snapshot.work,
                         ship: snapshot.ship,
                     };
@@ -1145,13 +1186,22 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
                         },
                     );
                     if last_helper.as_ref() != Some(&helper) {
-                        crate::work::apply_to_ui(&ui, now, &phase, false, &helper);
+                        crate::work::apply_to_ui(
+                            &ui,
+                            now,
+                            &phase,
+                            &helper,
+                            &mut usage.borrow_mut(),
+                        );
                         last_helper = Some(helper);
                     }
                     if settings_handle.take_dirty()
                         && let Ok(mut state_ref) = state.try_borrow_mut()
                     {
                         apply_settings(&ui, &mut state_ref, &settings_handle.settings());
+                        if let Some(worker) = &remote {
+                            worker.reschedule();
+                        }
                         let now_seconds = Timestamp::now().as_second();
                         start_weather_fetch(&mut state_ref, now_seconds);
                         refresh_all(&ui, &state_ref);
@@ -1290,6 +1340,11 @@ fn handle_down(ui: &GlanceApp, state: &mut AppState, x: f32, y: f32) {
     state.highlighted_dot = state.page_slots[dot_index(state.page)].max(0);
     ui.set_highlighted_dot(state.highlighted_dot);
     ui.set_page_dragging(false);
+    // A touch on AI Usages restarts the pin timeout.
+    if state.page == Page::Claude {
+        let now = now_instant(state);
+        state.usage.borrow_mut().touch(now);
+    }
 
     if state.page == Page::World {
         let dial_geo = DialGeometry::new(ui.get_world_portrait(), ui.get_world_scale());
@@ -1452,12 +1507,11 @@ mod tests {
         assert_eq!(page_index(Page::Calendar), 1);
         assert_eq!(page_index(Page::World), 2);
         assert_eq!(page_index(Page::Claude), 3);
-        assert_eq!(page_index(Page::Sessions), 4);
-        assert_eq!(page_index(Page::Ship), 5);
-        assert_eq!(page_index(Page::Music), 6);
-        assert_eq!(page_index(Page::System), 7);
-        assert_eq!(page_index(Page::Shortcuts), 8);
-        assert_eq!(page_index(Page::Focus), 9);
+        assert_eq!(page_index(Page::Ship), 4);
+        assert_eq!(page_index(Page::Music), 5);
+        assert_eq!(page_index(Page::System), 6);
+        assert_eq!(page_index(Page::Shortcuts), 7);
+        assert_eq!(page_index(Page::Focus), 8);
         assert_eq!(page_index(Page::Settings), 0);
         assert_eq!(page_index(Page::Custom), crate::CUSTOM_PAGE_INDEX);
     }
@@ -1470,7 +1524,7 @@ mod tests {
             ..Options::default()
         };
         let _runtime = attach(&ui, &options).unwrap();
-        for index in 0..=7 {
+        for index in 0..=6 {
             ui.invoke_refresh_page(index);
         }
         ui.invoke_refresh_page(99);
@@ -1491,7 +1545,7 @@ mod tests {
             page = next;
             seen.push(page_index(page));
         }
-        assert_eq!(seen, (0..=10).collect::<Vec<_>>());
+        assert_eq!(seen, (0..=9).collect::<Vec<_>>());
     }
 
     #[test]
@@ -1505,7 +1559,7 @@ mod tests {
 
     #[test]
     fn hidden_pages_are_skipped_and_get_no_slot() {
-        let mut hidden = [false; 11];
+        let mut hidden = [false; 10];
         hidden[2] = true; // World
         assert_eq!(next_visible(Page::Calendar, &hidden), Some(Page::Claude));
         assert_eq!(
@@ -1520,8 +1574,8 @@ mod tests {
         assert_eq!(slots[1], -1000);
         assert_eq!(slots[2], -1000);
         assert_eq!(slots[3], 1);
-        assert_eq!(slots[10], 8);
-        assert_eq!(visible_count(&hidden), 9);
+        assert_eq!(slots[9], 7);
+        assert_eq!(visible_count(&hidden), 8);
         assert_eq!(
             swipe_target(Page::Home, -500.0, 100.0, &hidden),
             Some(Page::Claude)
@@ -1529,13 +1583,13 @@ mod tests {
         assert_eq!(swipe_target(Page::Home, 500.0, 100.0, &hidden), None);
 
         // Only Home is left.
-        let mut all = [true; 11];
+        let mut all = [true; 10];
         all[0] = false;
         assert_eq!(next_visible(Page::Home, &all), None);
         assert_eq!(previous_visible(Page::Home, &all), None);
         assert_eq!(page_slots(&all)[0], 0);
         assert_eq!(visible_count(&all), 1);
         assert_eq!(page_from_index(0), Page::Home);
-        assert_eq!(page_from_index(10), Page::Custom);
+        assert_eq!(page_from_index(9), Page::Custom);
     }
 }

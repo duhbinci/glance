@@ -8,6 +8,7 @@ use glance_calendar::{AppSettings, Event, EventStatus as ProviderStatus, Provide
 use glance_core::calendar::{Account, Calendar, CalendarEvent, EventStatus, Provider, SignInState};
 
 use crate::calendar_source::DeviceSnapshot;
+use crate::coalesce::Coalescer;
 
 const EVENTS_FILE: &str = "calendar-events.json";
 const MAX_CACHE_BYTES: usize = 4 * 1024 * 1024;
@@ -17,6 +18,31 @@ struct CacheData {
     events: Vec<Event>,
     settings: Option<AppSettings>,
     path: Option<PathBuf>,
+    /// Bumped whenever the events get a newer source, so a slower disk load is dropped.
+    generation: u64,
+}
+
+impl CacheData {
+    /// Remembers where to save and returns the token a load from there must present.
+    fn begin_load(&mut self, path: PathBuf) -> u64 {
+        self.path = Some(path);
+        self.generation += 1;
+        self.generation
+    }
+
+    /// Takes loaded events unless a sync or another load started since `token` was issued.
+    fn finish_load(&mut self, token: u64, events: Vec<Event>) -> bool {
+        if token != self.generation || events.is_empty() {
+            return false;
+        }
+        self.events = events;
+        true
+    }
+
+    fn replace_events(&mut self, events: &[Event]) {
+        self.events = events.to_vec();
+        self.generation += 1;
+    }
 }
 
 static CACHE: OnceLock<Mutex<CacheData>> = OnceLock::new();
@@ -32,33 +58,68 @@ fn lock() -> std::sync::MutexGuard<'static, CacheData> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Loads cached direct-provider events from the app data folder and remembers where to save them.
-pub fn init(data_dir: &Path) {
-    let path = data_dir.join(EVENTS_FILE);
-    let loaded = match std::fs::read(&path) {
+fn read_events(path: &Path) -> Vec<Event> {
+    match std::fs::read(path) {
         Ok(bytes) if bytes.len() <= MAX_CACHE_BYTES => {
             serde_json::from_slice::<Vec<Event>>(&bytes).unwrap_or_default()
         }
         _ => Vec::new(),
-    };
-    let mut data = lock();
-    data.path = Some(path);
-    if !loaded.is_empty() {
-        data.events = loaded;
     }
-    VERSION.fetch_add(1, Ordering::Relaxed);
+}
+
+fn load(token: u64, path: &Path) {
+    let events = read_events(path);
+    if lock().finish_load(token, events) {
+        VERSION.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+fn save((path, events): (PathBuf, Vec<Event>)) {
+    if let Ok(json) = serde_json::to_vec(&events)
+        && json.len() <= MAX_CACHE_BYTES
+        && let Err(error) = crate::storage::write_atomic(&path, &String::from_utf8_lossy(&json))
+    {
+        crate::logs::record("calendar", format!("Could not save events: {error}"));
+    }
+}
+
+/// The only writer of the events file, so saves land in order and the newest one wins.
+fn saver() -> &'static Coalescer<(PathBuf, Vec<Event>)> {
+    static SAVER: OnceLock<Coalescer<(PathBuf, Vec<Event>)>> = OnceLock::new();
+    SAVER.get_or_init(|| Coalescer::new("calendar-save", save))
+}
+
+/// Starts loading cached direct-provider events from the app data folder on a worker thread and
+/// remembers where to save them. [`version`] changes once the events arrive.
+pub fn init(data_dir: &Path) {
+    let path = data_dir.join(EVENTS_FILE);
+    let token = lock().begin_load(path.clone());
+    if let Err(error) = std::thread::Builder::new()
+        .name("calendar-load".to_owned())
+        .spawn(move || load(token, &path))
+    {
+        crate::logs::record("calendar", format!("Could not load saved events: {error}"));
+    }
+}
+
+/// Like [`init`], but loads before returning, for one-off renders that never redraw.
+pub fn init_blocking(data_dir: &Path) {
+    let path = data_dir.join(EVENTS_FILE);
+    let token = lock().begin_load(path.clone());
+    load(token, &path);
 }
 
 /// Stores the latest synced direct-provider events and settings-derived calendar preferences.
+/// The file is written on a worker thread.
 pub fn set_events(events: &[Event], settings: &AppSettings) {
     let mut data = lock();
-    data.events = events.to_vec();
+    data.replace_events(events);
     data.settings = Some(settings.clone());
+    // Queued under the lock so that saves keep the order of the updates.
     if let Some(path) = data.path.clone()
-        && let Ok(json) = serde_json::to_vec(&data.events)
-        && json.len() <= MAX_CACHE_BYTES
+        && let Err(error) = saver().submit((path, data.events.clone()))
     {
-        let _ = crate::storage::write_atomic(&path, &String::from_utf8_lossy(&json));
+        crate::logs::record("calendar", format!("Could not save events: {error}"));
     }
     VERSION.fetch_add(1, Ordering::Relaxed);
 }
@@ -264,6 +325,7 @@ mod tests {
             events,
             settings: Some(settings),
             path: None,
+            generation: 0,
         }
     }
 
@@ -543,8 +605,40 @@ mod tests {
                 events: vec![stale],
                 settings: None,
                 path: None,
+                generation: 0,
             },
         );
         assert_eq!(early.events.len(), 1);
+    }
+
+    #[test]
+    fn a_late_load_never_replaces_newer_events() {
+        let event = |uid: &str| {
+            provider_event(
+                "a",
+                "c",
+                uid,
+                uid,
+                "2026-12-16T13:00:00Z",
+                "2026-12-16T14:00:00Z",
+            )
+        };
+        let mut data = CacheData::default();
+        let token = data.begin_load(PathBuf::from("events"));
+        data.replace_events(&[event("synced")]);
+        assert!(!data.finish_load(token, vec![event("disk")]));
+        assert_eq!(data.events[0].uid, "synced");
+
+        // A sync that returned nothing is newer than the file too.
+        let token = data.begin_load(PathBuf::from("events"));
+        data.replace_events(&[]);
+        assert!(!data.finish_load(token, vec![event("disk")]));
+        assert!(data.events.is_empty());
+
+        let older = data.begin_load(PathBuf::from("old"));
+        let newer = data.begin_load(PathBuf::from("new"));
+        assert!(data.finish_load(newer, vec![event("new")]));
+        assert!(!data.finish_load(older, vec![event("old")]));
+        assert_eq!(data.events[0].uid, "new");
     }
 }

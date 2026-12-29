@@ -1,0 +1,100 @@
+// City scenes with their own drawn skyline for the World clock page.
+//
+// The art is drawn by a script; regenerate it with
+//   python scripts/city_scenes.py android/ui
+// The night stars were traced earlier (scripts/trace_scene.py, scripts/phase_scene.py).
+//
+// Layout: the page keeps its text on the left, so the picture (skyline, sun or moon, clouds) sits on
+// the right and the left holds only sky above and ground and water below. Each picture file is
+// already extended to the left with that ground and water and fades its own left edge into it. The
+// sky is painted here as a gradient, and the night stars are a separate layer over the whole page.
+// Slint rasterises each file once and caches it, so the page redraws cheaply under rain and the dial.
+
+export component CityScene inherits Rectangle {
+    // Scene id from `scene_for` in world_dial.rs.
+    in property <string> city: "kathmandu";
+    in property <string> phase: "day";   // dawn, day, dusk or night
+    in property <bool> portrait: false;
+
+    clip: true;
+
+    private property <bool> night: root.phase == "night";
+    // Picture files are 2333 x 672 (a 3.47 : 1 strip), fitted to the page width along the bottom.
+    private property <length> art-height: min(root.width / 3.472, root.height);
+    // Where the ground starts, as a share of the page height (78% down the picture).
+    private property <float> horizon: 1.0 - 0.22 * root.art-height / root.height;
+
+    background:
+        root.night ? @linear-gradient(180deg, #131F38 0%, #131F38 100%) :
+        root.phase == "dusk" ? @linear-gradient(180deg, #E8A06B 0%, #FDE6A6 root.horizon * 100%, #FDE6A6 100%) :
+        root.phase == "dawn" ? @linear-gradient(180deg, #9A88D0 0%, #F6CFDC root.horizon * 100%, #F6CFDC 100%) :
+        @linear-gradient(180deg, #6FA5DF 0%, #CFE3F5 root.horizon * 100%, #CFE3F5 100%);
+
+    // Night stars cover the whole page, behind the picture, dial and text.
+    Image {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        source: @image-url("scene-kathmandu-stars.svgz");
+        image-fit: cover;
+        horizontal-alignment: center;
+        vertical-alignment: top;
+        visible: root.night;
+    }
+
+    Image {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        source:
+            root.city == "paris" ? (
+                root.phase == "night" ? @image-url("scene-paris-night.svgz") :
+                root.phase == "dusk" ? @image-url("scene-paris-dusk.svgz") :
+                root.phase == "dawn" ? @image-url("scene-paris-dawn.svgz") :
+                @image-url("scene-paris-day.svgz")) :
+            root.city == "copenhagen" ? (
+                root.phase == "night" ? @image-url("scene-copenhagen-night.svgz") :
+                root.phase == "dusk" ? @image-url("scene-copenhagen-dusk.svgz") :
+                root.phase == "dawn" ? @image-url("scene-copenhagen-dawn.svgz") :
+                @image-url("scene-copenhagen-day.svgz")) :
+            root.city == "hongkong" ? (
+                root.phase == "night" ? @image-url("scene-hongkong-night.svgz") :
+                root.phase == "dusk" ? @image-url("scene-hongkong-dusk.svgz") :
+                root.phase == "dawn" ? @image-url("scene-hongkong-dawn.svgz") :
+                @image-url("scene-hongkong-day.svgz")) :
+            root.city == "sydney" ? (
+                root.phase == "night" ? @image-url("scene-sydney-night.svgz") :
+                root.phase == "dusk" ? @image-url("scene-sydney-dusk.svgz") :
+                root.phase == "dawn" ? @image-url("scene-sydney-dawn.svgz") :
+                @image-url("scene-sydney-day.svgz")) :
+            root.city == "bangkok" ? (
+                root.phase == "night" ? @image-url("scene-bangkok-night.svgz") :
+                root.phase == "dusk" ? @image-url("scene-bangkok-dusk.svgz") :
+                root.phase == "dawn" ? @image-url("scene-bangkok-dawn.svgz") :
+                @image-url("scene-bangkok-day.svgz")) :
+            root.city == "madrid" ? (
+                root.phase == "night" ? @image-url("scene-madrid-night.svgz") :
+                root.phase == "dusk" ? @image-url("scene-madrid-dusk.svgz") :
+                root.phase == "dawn" ? @image-url("scene-madrid-dawn.svgz") :
+                @image-url("scene-madrid-day.svgz")) :
+            root.city == "coralgables" ? (
+                root.phase == "night" ? @image-url("scene-coralgables-night.svgz") :
+                root.phase == "dusk" ? @image-url("scene-coralgables-dusk.svgz") :
+                root.phase == "dawn" ? @image-url("scene-coralgables-dawn.svgz") :
+                @image-url("scene-coralgables-day.svgz")) :
+            root.city == "fairfax" ? (
+                root.phase == "night" ? @image-url("scene-fairfax-night.svgz") :
+                root.phase == "dusk" ? @image-url("scene-fairfax-dusk.svgz") :
+                root.phase == "dawn" ? @image-url("scene-fairfax-dawn.svgz") :
+                @image-url("scene-fairfax-day.svgz")) :
+            root.phase == "night" ? @image-url("scene-kathmandu-night.svgz") :
+            root.phase == "dusk" ? @image-url("scene-kathmandu-dusk.svgz") :
+            root.phase == "dawn" ? @image-url("scene-kathmandu-dawn.svgz") :
+            @image-url("scene-kathmandu-day.svgz");
+        image-fit: contain;
+        horizontal-alignment: right;
+        vertical-alignment: bottom;
+    }
+}

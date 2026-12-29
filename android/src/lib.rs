@@ -6,6 +6,7 @@ pub mod calendar_cache;
 pub mod calendar_page;
 pub mod calendar_source;
 pub mod cli;
+pub mod coalesce;
 pub mod config_ui;
 pub mod custom_ui;
 pub mod discovery;
@@ -26,8 +27,10 @@ pub mod platform;
 pub mod provision_ui;
 pub mod qr;
 pub mod remote;
+pub mod ridge;
 pub mod runtime;
 pub mod sample;
+pub mod secret_jobs;
 pub mod secret_store;
 pub mod server_model;
 pub mod server_ui;
@@ -36,6 +39,7 @@ pub mod snapshot;
 pub mod storage;
 pub mod timer;
 pub mod update;
+pub mod usage_focus;
 pub mod weather;
 pub mod work;
 pub mod world_dial;
@@ -49,7 +53,7 @@ pub mod ui {
 pub use ui::GlanceApp;
 
 /// Page index used by the custom-pages screen; built-in pages keep 0 to 9.
-pub const CUSTOM_PAGE_INDEX: i32 = 10;
+pub const CUSTOM_PAGE_INDEX: i32 = 9;
 
 #[cfg(target_os = "android")]
 use slint::ComponentHandle;

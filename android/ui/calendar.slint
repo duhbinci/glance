@@ -188,10 +188,10 @@ export component CalendarPage inherits Rectangle {
         width: 100%;
         height: 100%;
         visible: root.show-art;
-        source: root.phase == "night" ? @image-url("bg-home-night.png")
-            : root.phase == "dusk" ? @image-url("bg-home-dusk.png")
-            : root.phase == "dawn" ? @image-url("bg-home-dawn.png")
-            : @image-url("bg-home-day.png");
+        source: root.phase == "night" ? @image-url("bg-calendar-night.png")
+            : root.phase == "dusk" ? @image-url("bg-calendar-dusk.png")
+            : root.phase == "dawn" ? @image-url("bg-calendar-dawn.png")
+            : @image-url("bg-calendar-day.png");
         image-fit: cover;
     }
 
@@ -535,10 +535,10 @@ export component CalendarPage inherits Rectangle {
     private property <length> t-gap: TvGeom.card-gap(root.dw);
     private property <length> t-card-y: TvGeom.card-y(root.dh) - root.inset-bottom;
     private property <length> t-card-w: TvGeom.card-w(root.t-row-w, 2, root.dw);
-    private property <image> blur-art: root.phase == "night" ? @image-url("bg-home-night-blur.png")
-        : root.phase == "dusk" ? @image-url("bg-home-dusk-blur.png")
-        : root.phase == "dawn" ? @image-url("bg-home-dawn-blur.png")
-        : @image-url("bg-home-day-blur.png");
+    private property <image> blur-art: root.phase == "night" ? @image-url("bg-calendar-night-blur.png")
+        : root.phase == "dusk" ? @image-url("bg-calendar-dusk-blur.png")
+        : root.phase == "dawn" ? @image-url("bg-calendar-dawn-blur.png")
+        : @image-url("bg-calendar-day-blur.png");
 
     if !root.portrait : HeroScrim {
         width: root.width;

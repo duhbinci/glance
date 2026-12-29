@@ -1,26 +1,37 @@
-// Shared data shapes for the AI Usages, Sessions and Ship pages.
+// Shared data shapes for the AI Usages and Ship pages.
 
-export struct ClaudeAccountView {
+// One usage window of a provider, ready to draw.
+export struct UsageMeterView {
     label: string,
+    pct: string,
+    bar: float,
+    reset: string,
+    // At 80% or more: draw in the warning colour.
+    warn: bool,
+}
+
+// A featured provider: its shortest window and the others.
+export struct UsageColumnView {
+    id: string,
+    name: string,
+    accent: color,
     age: string,
-    five_pct: string,
-    five_bar: float,
-    five_reset: string,
-    weekly_pct: string,
-    weekly_bar: float,
-    weekly_reset: string,
+    hero: UsageMeterView,
+    rest: [UsageMeterView],
+}
+
+// A provider that is not featured.
+export struct UsageTileView {
+    id: string,
+    name: string,
+    accent: color,
+    pct: string,
+    bar: float,
+    warn: bool,
 }
 
 export struct InsightRowData {
     dot: string,
     title: string,
     subtitle: string,
-}
-
-// One frosted limit card in the AI Usages landscape card row.
-export struct LimitCardView {
-    label: string,
-    pct: string,
-    bar: float,
-    reset: string,
 }

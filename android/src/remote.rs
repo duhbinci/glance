@@ -1,4 +1,4 @@
-//! Direct HTTPS sources for the AI Usages, Sessions and Ship pages.
+//! Direct HTTPS sources for the AI Usages and Ship pages.
 //!
 //! * OpenCode Go: `GET https://opencode.ai/inference/go/v1/usage` with the
 //!   user's Go API key (documented at <https://opencode.ai/docs/go/>).
@@ -6,10 +6,11 @@
 //!   personal access token.
 //!
 //! Keys live in the platform secret store and never appear in errors, logs or
-//! debug output. A single background thread refreshes both sources at most
-//! every five minutes, or straight away after a key is saved.
+//! debug output. A single background thread refreshes both sources on the
+//! Settings auto-refresh interval, or straight away after a key is saved.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
@@ -17,12 +18,12 @@ use std::time::{Duration, Instant};
 use glance_calendar::SecretString;
 use glance_calendar::{BlockingHttpClient, HttpError, HttpRequest, HttpResponse, HttpTransport};
 use glance_core::Timestamp;
+use glance_core::settings::RefreshSettings;
 use serde_json::Value;
 
 use crate::secret_store::{SecretStore, named_secret_store};
 use crate::work::{
-    ClaudeWindow, FailedAction, GithubWork, MyPullRequest, ReviewRequest, ShipData,
-    ShippedPullRequest,
+    FailedAction, GithubWork, MyPullRequest, ReviewRequest, ShipData, ShippedPullRequest,
 };
 
 /// OpenCode Go usage endpoint.
@@ -30,8 +31,9 @@ pub const OPENCODE_USAGE_URL: &str = "https://opencode.ai/inference/go/v1/usage"
 /// GitHub GraphQL endpoint.
 pub const GITHUB_GRAPHQL_URL: &str = "https://api.github.com/graphql";
 const GITHUB_API: &str = "https://api.github.com";
-/// Shortest gap between two automatic fetches of one source.
-pub const REFRESH_INTERVAL: Duration = Duration::from_secs(5 * 60);
+/// Shortest wait before retrying a source after a failure or a rate limit,
+/// however short the auto-refresh interval is.
+pub const BACKOFF_FLOOR: Duration = Duration::from_secs(5 * 60);
 /// Largest response body accepted from either service.
 pub const MAX_BODY_BYTES: usize = 1024 * 1024;
 const MAX_KEY_CHARS: usize = 512;
@@ -242,7 +244,7 @@ repository{name nameWithOwner} mergeCommit{statusCheckRollup{state}}}}}}\
 fragment P on PullRequest{title number reviewDecision repository{name nameWithOwner} \
 commits(last:1){nodes{commit{statusCheckRollup{state}}}}}";
 
-/// Everything the Sessions and Ship pages need from GitHub.
+/// Everything the Ship page needs from GitHub.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GithubSnapshot {
     /// Review queue and the user's open PRs.
@@ -691,6 +693,7 @@ impl KeyStore {
         let store = self
             .store(kind)
             .ok_or_else(|| "No private storage on this device.".to_owned())?;
+        let _io = lock_key_io();
         store
             .save(key.as_str())
             .map_err(|_| "Could not save the key securely.".to_owned())
@@ -698,6 +701,7 @@ impl KeyStore {
 
     /// Deletes a key.
     pub fn remove(&self, kind: KeyKind) -> Result<(), String> {
+        let _io = lock_key_io();
         match self.store(kind) {
             Some(store) => store
                 .clear()
@@ -709,26 +713,91 @@ impl KeyStore {
 
 // ------------------------------------------------------------------ worker
 
-/// Handle used by Settings to wake the worker after a key change.
+/// Minutes between healthy fetches, copied from the Settings auto-refresh
+/// interval. Neither provider needs a longer clamp: OpenCode Go documents no
+/// request limit for its usage endpoint (<https://opencode.ai/docs/go/>), and a
+/// one minute GitHub cadence (one GraphQL query and at most `MAX_RUN_REPOS`
+/// REST calls) stays far below the hourly limit of 5,000.
+static INTERVAL_MINUTES: AtomicU32 = AtomicU32::new(5);
+
+/// Sets the healthy cadence. Call [`RemoteWorker::reschedule`] afterwards to
+/// apply it to a wait already in progress.
+pub fn set_refresh_minutes(minutes: u32) {
+    let settings = RefreshSettings {
+        interval_minutes: minutes,
+    };
+    INTERVAL_MINUTES.store(settings.effective_minutes(), Ordering::Relaxed);
+}
+
+fn refresh_interval() -> Duration {
+    Duration::from_secs(u64::from(INTERVAL_MINUTES.load(Ordering::Relaxed)) * 60)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Wake {
+    /// Fetch both sources now.
+    Fetch,
+    /// Work out the due times again; fetch only what is due.
+    Reschedule,
+}
+
+/// Handle used by Settings to wake the worker after a change.
 #[derive(Clone)]
 pub struct RemoteWorker {
-    wake: Sender<()>,
+    wake: Sender<Wake>,
 }
 
 impl RemoteWorker {
     /// Asks the worker to re-read keys and fetch now.
     pub fn wake(&self) {
-        let _ = self.wake.send(());
+        let _ = self.wake.send(Wake::Fetch);
+    }
+
+    /// Applies a changed refresh interval without forcing a fetch.
+    pub fn reschedule(&self) {
+        let _ = self.wake.send(Wake::Reschedule);
+    }
+}
+
+/// When one source was last tried, and the backoff if that try failed.
+#[derive(Clone, Copy)]
+struct Schedule {
+    fetched: Instant,
+    backoff: Option<Duration>,
+}
+
+impl Schedule {
+    fn due_now() -> Self {
+        Self {
+            fetched: Instant::now(),
+            backoff: Some(Duration::ZERO),
+        }
+    }
+
+    /// A healthy source follows `interval`; a failed one keeps its backoff.
+    fn due(&self, interval: Duration) -> Instant {
+        self.fetched + self.backoff.unwrap_or(interval)
     }
 }
 
 struct Due {
-    opencode: Instant,
-    github: Instant,
+    opencode: Schedule,
+    github: Schedule,
+}
+
+/// Held while a key file is written, and from reading the keys to publishing their masks, so a
+/// slow refresh can neither read a half-written key nor overwrite a newer mask. Never taken on
+/// the UI thread.
+fn lock_key_io() -> MutexGuard<'static, ()> {
+    static KEY_IO: Mutex<()> = Mutex::new(());
+    KEY_IO
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Re-reads both keys, updates the masks and resets sources whose key went away.
 pub fn refresh_masks(keys: &KeyStore) -> (Option<SecretString>, Option<SecretString>) {
+    let _io = lock_key_io();
     let opencode = keys.load(KeyKind::OpenCodeGo);
     let github = keys.load(KeyKind::Github);
     let mut snap = lock_snapshot();
@@ -753,66 +822,81 @@ fn delay_for(error: &FetchError) -> Duration {
             let wait = reset
                 .saturating_sub(Timestamp::now().as_second())
                 .clamp(60, 3600);
-            Duration::from_secs(u64::try_from(wait).unwrap_or(3600)).max(REFRESH_INTERVAL)
+            Duration::from_secs(u64::try_from(wait).unwrap_or(3600)).max(BACKOFF_FLOOR)
         }
-        _ => REFRESH_INTERVAL,
+        _ => BACKOFF_FLOOR,
     }
 }
 
-fn run_once(transport: &dyn HttpTransport, keys: &KeyStore, due: &mut Due, force: bool) {
+fn run_once(
+    transport: &dyn HttpTransport,
+    keys: &KeyStore,
+    due: &mut Due,
+    force: bool,
+    interval: Duration,
+) {
     let (opencode, github) = refresh_masks(keys);
     let now = Instant::now();
     if let Some(key) = opencode
-        && (force || now >= due.opencode)
+        && (force || now >= due.opencode.due(interval))
     {
         let result = fetch_go_usage(transport, &key);
-        let mut next = REFRESH_INTERVAL;
+        let mut backoff = None;
         let mut snap = lock_snapshot();
         snap.opencode = match result {
             Ok(usage) => SourceState::Ready(usage, Timestamp::now()),
             Err(error) => {
-                next = delay_for(&error);
+                backoff = Some(delay_for(&error));
                 snap.opencode.fail(error.message("Key rejected"))
             }
         };
-        due.opencode = Instant::now() + next;
+        due.opencode = Schedule {
+            fetched: Instant::now(),
+            backoff,
+        };
     }
     if let Some(token) = github
-        && (force || now >= due.github)
+        && (force || now >= due.github.due(interval))
     {
         let result = fetch_github(transport, &token, Timestamp::now());
-        let mut next = REFRESH_INTERVAL;
+        let mut backoff = None;
         let mut snap = lock_snapshot();
         snap.github = match result {
             Ok(data) => SourceState::Ready(data, Timestamp::now()),
             Err(error) => {
-                next = delay_for(&error);
+                backoff = Some(delay_for(&error));
                 snap.github.fail(error.message("Token rejected"))
             }
         };
-        due.github = Instant::now() + next;
+        due.github = Schedule {
+            fetched: Instant::now(),
+            backoff,
+        };
     }
 }
 
-fn worker_loop(keys: KeyStore, wake: Receiver<()>) {
+fn worker_loop(keys: KeyStore, wake: Receiver<Wake>) {
     let Ok(client) = BlockingHttpClient::new() else {
+        // Still publish the masks so Settings shows the saved keys.
+        refresh_masks(&keys);
         return;
     };
     let mut due = Due {
-        opencode: Instant::now(),
-        github: Instant::now(),
+        opencode: Schedule::due_now(),
+        github: Schedule::due_now(),
     };
     let mut force = true;
     loop {
-        run_once(&client, &keys, &mut due, force);
-        let next = due.opencode.min(due.github);
+        run_once(&client, &keys, &mut due, force, refresh_interval());
+        let interval = refresh_interval();
+        let next = due.opencode.due(interval).min(due.github.due(interval));
         let wait = next
             .saturating_duration_since(Instant::now())
             .max(Duration::from_secs(5));
         match wake.recv_timeout(wait) {
-            Ok(()) => {
-                while wake.try_recv().is_ok() {}
-                force = true;
+            Ok(first) => {
+                let queued: Vec<Wake> = std::iter::once(first).chain(wake.try_iter()).collect();
+                force = queued.contains(&Wake::Fetch);
             }
             Err(RecvTimeoutError::Timeout) => force = false,
             Err(RecvTimeoutError::Disconnected) => return,
@@ -823,21 +907,12 @@ fn worker_loop(keys: KeyStore, wake: Receiver<()>) {
 /// Starts the background worker for `dir`. Returns `None` without storage.
 pub fn start(dir: Option<&Path>) -> Option<RemoteWorker> {
     let dir = dir?.to_path_buf();
-    refresh_masks(&KeyStore::new(Some(&dir)));
     let (wake, receiver) = channel();
     std::thread::Builder::new()
         .name("glance-remote".to_owned())
         .spawn(move || worker_loop(KeyStore::new(Some(&dir)), receiver))
         .ok()?;
     Some(RemoteWorker { wake })
-}
-
-/// Converts a Go meter into the shared usage window shape.
-pub fn meter_window(meter: &GoMeter) -> Option<ClaudeWindow> {
-    meter.resets_at.map(|resets_at| ClaudeWindow {
-        pct: meter.percent,
-        resets_at,
-    })
 }
 
 #[cfg(test)]
@@ -1106,6 +1181,34 @@ mod tests {
         assert!(!valid_repo_path("me"));
         assert!(!valid_repo_path("a/b?c"));
         assert!(!valid_repo_path("a/b/c"));
+    }
+
+    #[test]
+    fn healthy_sources_follow_the_interval_and_backoffs_do_not_shrink() {
+        let minute = Duration::from_secs(60);
+        let hour = Duration::from_secs(3600);
+        let fetched = Instant::now();
+        let healthy = Schedule {
+            fetched,
+            backoff: None,
+        };
+        assert_eq!(healthy.due(minute), fetched + minute);
+        assert_eq!(healthy.due(hour), fetched + hour);
+
+        for error in [
+            FetchError::Rejected,
+            FetchError::Other("offline".to_owned()),
+            FetchError::RateLimited(None),
+            FetchError::RateLimited(Some(0)),
+        ] {
+            let failed = Schedule {
+                fetched,
+                backoff: Some(delay_for(&error)),
+            };
+            assert_eq!(failed.due(minute), fetched + BACKOFF_FLOOR);
+        }
+        let reset = Timestamp::now().as_second() + 1800;
+        assert!(delay_for(&FetchError::RateLimited(Some(reset))) > BACKOFF_FLOOR * 5);
     }
 
     #[test]

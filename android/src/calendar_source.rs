@@ -1,10 +1,13 @@
 //! Device calendar data from Android CalendarContract, with a portable fake for desktop previews.
 
+use std::sync::{Arc, Mutex};
+
 use glance_core::Timestamp;
 use glance_core::calendar::{Account, Calendar, CalendarEvent, EventStatus, Provider, SignInState};
 use jiff::ToSpan;
 use jiff::tz::TimeZone;
 
+use crate::coalesce::Coalescer;
 use crate::sample;
 
 /// Whether the phone's system calendars can be read in this process.
@@ -290,6 +293,11 @@ pub fn read_device_snapshot(now: Timestamp, force_sample: bool) -> DeviceSnapsho
     #[cfg(target_os = "android")]
     {
         if !force_sample {
+            // The page and the account screen share the provider; never read it twice at once.
+            static READING: Mutex<()> = Mutex::new(());
+            let _reading = READING
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             if let Some(json) = read_snapshot_json() {
                 return parse_snapshot(&json);
             }
@@ -301,6 +309,63 @@ pub fn read_device_snapshot(now: Timestamp, force_sample: bool) -> DeviceSnapsho
     }
     let _ = force_sample;
     sample_snapshot(now)
+}
+
+/// True when [`read_device_snapshot`] queries the phone and so must stay off the UI thread.
+pub const fn reads_block() -> bool {
+    cfg!(target_os = "android")
+}
+
+/// Reads snapshots on a worker thread and holds the newest one until the UI thread takes it.
+///
+/// One read runs at a time. Requests made while it runs collapse into one follow-up read, and
+/// results are stored in the order the reads ran, so an older one never replaces a newer one.
+pub struct SnapshotFetcher {
+    ready: Arc<Mutex<Option<DeviceSnapshot>>>,
+    worker: Coalescer<Timestamp>,
+}
+
+impl SnapshotFetcher {
+    /// A fetcher for the phone's calendars (sample data on desktop).
+    pub fn new() -> Self {
+        Self::with_reader(|now| read_device_snapshot(now, false))
+    }
+
+    fn with_reader(read: impl Fn(Timestamp) -> DeviceSnapshot + Send + Sync + 'static) -> Self {
+        let ready = Arc::new(Mutex::new(None));
+        let slot = Arc::clone(&ready);
+        let worker = Coalescer::new("calendar-snapshot", move |now| {
+            let snapshot = read(now);
+            *slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(snapshot);
+        });
+        Self { ready, worker }
+    }
+
+    /// Asks for a fresh read; the result is picked up later with [`Self::take`].
+    pub fn request(&self, now: Timestamp) {
+        if let Err(error) = self.worker.submit(now) {
+            crate::logs::record("calendar", format!("Could not read calendars: {error}"));
+        }
+    }
+
+    /// The newest finished read that has not been taken yet.
+    pub fn take(&self) -> Option<DeviceSnapshot> {
+        self.ready
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+    }
+
+    /// True when no read is running or waiting.
+    pub fn is_idle(&self) -> bool {
+        self.worker.is_idle()
+    }
+}
+
+impl Default for SnapshotFetcher {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// Builds a public sample calendar set anchored to `now` for previews and the desktop fake.
@@ -499,5 +564,42 @@ mod tests {
                 .iter()
                 .any(|event| event.start <= now && now < event.end)
         );
+    }
+
+    #[test]
+    fn requests_during_a_read_become_one_follow_up_with_the_newest_result() {
+        use std::sync::mpsc;
+        use std::time::{Duration, Instant};
+
+        let wait = Duration::from_secs(5);
+        let (started_tx, started) = mpsc::channel();
+        let (release, gate) = mpsc::channel::<()>();
+        let gate = Mutex::new(gate);
+        let fetcher = SnapshotFetcher::with_reader(move |now: Timestamp| {
+            started_tx.send(now.as_second()).unwrap();
+            gate.lock().unwrap().recv_timeout(wait).unwrap();
+            sample_snapshot(now)
+        });
+        let at = |second| Timestamp::from_second(second).unwrap();
+        fetcher.request(at(1_000));
+        assert_eq!(started.recv_timeout(wait).unwrap(), 1_000);
+        fetcher.request(at(2_000));
+        fetcher.request(at(3_000));
+        assert!(fetcher.take().is_none());
+        release.send(()).unwrap();
+        assert_eq!(started.recv_timeout(wait).unwrap(), 3_000);
+        release.send(()).unwrap();
+        let deadline = Instant::now() + wait;
+        while !fetcher.is_idle() {
+            assert!(Instant::now() < deadline, "read did not finish");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let newest = fetcher.take().unwrap();
+        assert_eq!(
+            newest.events[0].start,
+            sample_snapshot(at(3_000)).events[0].start
+        );
+        assert!(fetcher.take().is_none());
+        assert!(started.try_recv().is_err());
     }
 }
