@@ -72,7 +72,10 @@ component ProviderCard inherits UsageCard {
     // Left out where two more windows need the room.
     private property <bool> paced: root.column.hero.pace != "" && (root.solo || root.tall || root.column.rest.length < 2);
     private property <length> rows-y: root.reset-y + (root.paced ? 46px : 26px) * root.s;
-    private property <length> row-h: (root.tall ? 46px : 28px) * root.s;
+    // Each row also names its reset where the card has room for it.
+    private property <bool> resets: root.tall
+        || root.height - root.rows-y - 8px * root.s >= root.column.rest.length * 42px * root.s;
+    private property <length> row-h: (root.tall ? 46px : root.resets ? 42px : 28px) * root.s;
 
     AccentDot {
         x: root.pad;
@@ -182,7 +185,7 @@ component ProviderCard inherits UsageCard {
             value: meter.bar;
             warn: meter.warn;
         }
-        if root.tall : Label {
+        if root.resets : Label {
             x: 0;
             y: 27px * root.s;
             width: parent.width;
@@ -248,7 +251,7 @@ component ActivityCard inherits UsageCard {
         width: root.inner;
         size: 15px * root.s;
         font-weight: 600;
-        text: "Tokens today";
+        text: "Today";
     }
     Stat {
         x: root.pad;
@@ -257,7 +260,7 @@ component ActivityCard inherits UsageCard {
         width: root.inner / 4;
         s: root.s;
         value: root.activity.written;
-        label: root.beside ? "tokens written" : "written";
+        label: root.beside ? "tokens written" : "tokens out";
     }
     Stat {
         x: root.pad + root.inner / 4;
@@ -266,7 +269,7 @@ component ActivityCard inherits UsageCard {
         width: root.inner / 4;
         s: root.s;
         value: root.activity.read;
-        label: root.beside ? "tokens read" : "read";
+        label: root.beside ? "tokens read" : "tokens in";
     }
     Stat {
         x: root.pad + root.inner / 2;
