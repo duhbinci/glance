@@ -88,7 +88,7 @@ The user asked for it to be removed on 2026-12-19.
 - [x] Home gets its city art even when the city is not a saved place (it fell back to the generic skyline)
 - [x] Own art for the ten drawn cities; any other city shares one skyline in different colours
 - [x] Landscape: more room between the city, the time and the + and reload buttons
-- [ ] The buttons no longer touch the text above (check on the phone with weather showing)
+- [x] The buttons no longer touch the text above (seen on the phone in landscape with weather showing)
 - [ ] World page: the refresh button overlaps a dial label in portrait; "Add city" is hard to read over dark art in landscape
 - [ ] All checked on the phone (phone)
 
