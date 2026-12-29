@@ -59,7 +59,7 @@ Each epic from [MILESTONES.md](MILESTONES.md) is broken into stories, and each s
 - **GL-2.5 Sessions:** [x] Page removed; running sessions show on AI Usages, GitHub reviews on Ship · the hillside house art is unused now
 - **GL-2.8 City art:** [x] Kathmandu redrawn and Paris added (`scripts/city_scenes.py`) · [x] Copenhagen, Hong Kong, Sydney, Bangkok, Madrid, Coral Gables and Fairfax (`scripts/city_landmarks.py`) · [x] New York and Tokyo drawn · [ ] both seen on the phone
 - **GL-2.10 System and Shortcuts art:** [x] Khumbu gorge and Mustang caravan drawn in four phases (`scripts/himal_scenes.py`) · [ ] seen on the phone
-- **GL-2.9 Clock font:** [x] Inter cut as "Glance Clock" with a clear 1 and a colon centred on the digits (`scripts/clock_font.py`; it was Outfit) · [ ] seen on the phone
+- **GL-2.9 Clock font:** [x] Inter cut as "Glance Clock" with a clear 1 and a colon centred on the digits (`scripts/clock_font.py`; it was Outfit) · [x] seen on the phone
 - **GL-2.6 Ship:** [x] Gemini image 2 (pagoda house on a curved terraced hill) installed, all four phases plus blurs · [ ] Checked on the phone (phone)
 - **GL-2.7 Remaining pages:** [ ] System · [ ] Shortcuts · [x] Music (drawn in the app, no picture files)
 
@@ -174,6 +174,7 @@ The plan is in [docs/phonebox-port-plan.md](docs/phonebox-port-plan.md).
 - **GL-11.4 WP-B3 claude_usage:** [x] Module (tap file) · [x] Move the tap scripts into glance/scripts
 - **GL-11.5 WP-B4 github** (ship and work topics): [x] Module · [x] Tests
 - **GL-11.6 WP-C Linux binary:** [x] Register the modules · [x] `*_file` secrets · [x] Compose example · [x] systemd unit
+- **GL-11.7 Linux check:** [x] Lints clean for Linux, tests included (from Windows, with the NDK C headers) · [ ] Tests and helper run on a Linux machine
 - **GL-11.7 WP-F Phone:** [x] Parse `ai.claude`, `work` and `ship` · [x] Server page sections for downloads, activity and upcoming
 
 ## GL-12: Retire PhoneBox
