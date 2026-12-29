@@ -952,7 +952,7 @@ fn iso8601_seconds(epoch_secs: i64) -> String {
 }
 
 /// Parses an RFC 3339 instant such as `2026-12-19T10:00:00Z` to Unix milliseconds.
-fn parse_timestamp_ms(text: &str) -> Option<i64> {
+pub(super) fn parse_timestamp_ms(text: &str) -> Option<i64> {
     let bytes = text.as_bytes();
     if bytes.len() < 20
         || bytes[4] != b'-'

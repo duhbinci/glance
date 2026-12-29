@@ -30,5 +30,9 @@ radarr_api_key_file = "/run/secrets/radarr-api-key"
 [modules.claude_usage]
 tap_file = "/tap/claude-usage.json"
 
+[modules.codex_usage]
+sessions_dir = "/codex/sessions"
+# label = "Codex"
+
 [modules.github]
 token_file = "/run/secrets/github-token"

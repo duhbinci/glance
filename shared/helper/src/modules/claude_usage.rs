@@ -13,6 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use glance_protocol::{Ident, Module as ModuleInfo, Topic};
 use serde_json::{Value, json};
 
+use super::refresh::ChangeTracker;
 use crate::module::{ActionPermission, BoxFuture, Module, ModuleContext};
 
 const CLAUDE_USAGE_TOPIC: &str = "ai.claude";
@@ -133,38 +134,13 @@ impl Module for ClaudeUsageModule {
                         .as_deref()
                         .and_then(|path| read_file(path, now_ms()))
                         .map(|windows| labeled(windows, &label));
-                    if let Some(value) = tracker.update(value) {
+                    if let Some(value) = tracker.update(value, tokio::time::Instant::now()) {
                         ctx.publish(&topic, value, CLAUDE_USAGE_TTL);
                     }
                     tokio::time::sleep(READ_INTERVAL).await;
                 }
             }
         })
-    }
-}
-
-/// Remembers the last published value so an unchanged reading is not sent again.
-#[derive(Default)]
-struct ChangeTracker {
-    last: Option<Value>,
-}
-
-impl ChangeTracker {
-    /// The value to publish now, or None when it is missing or unchanged. A bad
-    /// or missing reading forgets the last value, so the same data is published
-    /// again after the file comes back.
-    fn update(&mut self, value: Option<Value>) -> Option<Value> {
-        match value {
-            None => {
-                self.last = None;
-                None
-            }
-            Some(value) if self.last.as_ref() == Some(&value) => None,
-            Some(value) => {
-                self.last = Some(value.clone());
-                Some(value)
-            }
-        }
     }
 }
 
@@ -366,30 +342,6 @@ mod tests {
         assert!(read_file(&path, NOW).is_none());
         std::fs::remove_file(&path).unwrap();
         assert!(read_file(&path, NOW).is_none());
-    }
-
-    #[test]
-    fn only_changed_values_are_published() {
-        let mut tracker = ChangeTracker::default();
-        let value = json!({
-            "label": "server", "at": NOW,
-            "fiveHour": { "pct": 10.0, "resetsAt": NOW + 1000 }, "weekly": null,
-        });
-        assert!(tracker.update(None).is_none());
-        assert_eq!(tracker.update(Some(value.clone())).unwrap(), value);
-        assert!(tracker.update(Some(value.clone())).is_none(), "unchanged");
-        let mut changed = value;
-        changed["fiveHour"]["pct"] = json!(20.0);
-        assert_eq!(tracker.update(Some(changed.clone())).unwrap(), changed);
-        assert!(
-            tracker.update(None).is_none(),
-            "missing file publishes nothing"
-        );
-        assert_eq!(
-            tracker.update(Some(changed.clone())).unwrap(),
-            changed,
-            "the same data is published again after a gap"
-        );
     }
 
     #[test]

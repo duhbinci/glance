@@ -335,12 +335,11 @@ pub fn default_places() -> Vec<SavedPlace> {
 }
 
 /// Dashboard page ids, in swipe order.
-pub const PAGE_IDS: [&str; 11] = [
+pub const PAGE_IDS: [&str; 10] = [
     "home",
     "calendar",
     "world",
     "claude",
-    "sessions",
     "ship",
     "music",
     "system",
@@ -1117,7 +1116,7 @@ mod tests {
         let dir = temp_dir("pages");
         let mut store = SettingsStore::open(&dir).unwrap();
         let mut settings = store.settings().clone();
-        settings.pages.toggle_hidden("sessions");
+        settings.pages.toggle_hidden("ship");
         settings.pages.toggle_plain("calendar");
         store.save(settings.clone()).unwrap();
         assert_eq!(SettingsStore::open(&dir).unwrap().settings(), &settings);

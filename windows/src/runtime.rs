@@ -1,7 +1,7 @@
 //! The helper as an embeddable runtime for the tray UI (and the legacy CLI `run`).
 //!
 //! [`start`] spawns one thread that owns a multi-threaded tokio runtime. On it run the helper
-//! server with the media and system modules, the `adb reverse` loop and the local control
+//! server with the media, system and usage modules, the `adb reverse` loop and the local control
 //! channel (so `glance-helper pair`/`devices`/`status` keep working against a running tray).
 //! The UI drives it with [`RuntimeCommand`]s through [`RuntimeHandle::send`] and learns what
 //! happened from [`RuntimeEvent`]s delivered to the callback given to [`start`].
@@ -26,7 +26,10 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use glance_helper_core::modules::{MediaModule, WindowsSystemModule};
+use glance_helper_core::modules::{
+    ClaudeUsageConfig, ClaudeUsageModule, CodexUsageConfig, CodexUsageModule, MediaModule,
+    WindowsSystemModule,
+};
 use glance_helper_core::{
     Helper, HelperConfig, HelperHandle, Module, PairingHandle, PairingOutcome, ProvisionStatus,
 };
@@ -36,7 +39,7 @@ use tokio::task::JoinSet;
 use zeroize::Zeroizing;
 
 use super::logbuf;
-use crate::config::{Config, ModulesConfig, valid_name, validate};
+use crate::config::{Config, valid_name, validate};
 use crate::control::{RunState, control_path, new_token, serve_control, write_control_info};
 pub use crate::provision::DeviceInfo;
 use crate::provision::list_devices;
@@ -460,7 +463,7 @@ impl Service {
         );
         // USB only (contract): never announce on the local network.
         helper_config.announce = false;
-        let helper = Helper::start(helper_config, build_modules(&self.config.modules))
+        let helper = Helper::start(helper_config, build_modules(&self.config))
             .await
             .map_err(|error| error.to_string())?;
 
@@ -988,11 +991,14 @@ fn acquire_lock(data_dir: &Path) -> Result<File, String> {
 }
 
 /// Starts the enabled modules; one that fails is logged and skipped.
-fn build_modules(modules: &ModulesConfig) -> Vec<Box<dyn Module>> {
+fn build_modules(config: &Config) -> Vec<Box<dyn Module>> {
+    let modules = &config.modules;
     let mut list: Vec<Box<dyn Module>> = Vec::new();
     if modules.media {
         match MediaModule::new() {
-            Ok(module) => list.push(Box::new(module)),
+            Ok(module) => list.push(Box::new(
+                module.with_levels_file(config.data_dir.join("media-levels.json")),
+            )),
             Err(error) => tracing::warn!("media module not started: {error}"),
         }
     }
@@ -1002,6 +1008,23 @@ fn build_modules(modules: &ModulesConfig) -> Vec<Box<dyn Module>> {
             Err(error) => tracing::warn!("system module not started: {error}"),
         }
     }
+    // The usage modules publish nothing until their files exist, so they always run.
+    let claude = ClaudeUsageConfig {
+        tap_file: config.claude_tap_file.clone(),
+        ..ClaudeUsageConfig::default()
+    };
+    match ClaudeUsageModule::with_config(claude) {
+        Ok(module) => list.push(Box::new(module)),
+        Err(error) => tracing::warn!(module = "claude_usage", "module disabled: {error}"),
+    }
+    let codex = CodexUsageConfig {
+        sessions_dir: config.codex_sessions_dir.clone(),
+        ..CodexUsageConfig::default()
+    };
+    match CodexUsageModule::with_config(codex) {
+        Ok(module) => list.push(Box::new(module)),
+        Err(error) => tracing::warn!(module = "codex_usage", "module disabled: {error}"),
+    }
     list
 }
 
@@ -1009,6 +1032,7 @@ fn build_modules(modules: &ModulesConfig) -> Vec<Box<dyn Module>> {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+    use crate::config::ModulesConfig;
     use glance_helper_core::Store;
     use std::sync::Mutex;
     use std::sync::mpsc::{Receiver, channel};

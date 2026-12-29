@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use glance_helper_core::modules::{
-    ClaudeUsageModule, CustomModule, DockerModule, DownloadsModule, GithubModule,
+    ClaudeUsageModule, CodexUsageModule, CustomModule, DockerModule, DownloadsModule, GithubModule,
     MediaLibraryModule, SystemModule,
 };
 use glance_helper_core::{Helper, HelperConfig};
@@ -363,6 +363,10 @@ fn build_modules(config: &Config) -> Result<Vec<Box<dyn glance_helper_core::Modu
     }
     if let Some(claude_usage) = config.claude_usage.clone() {
         let module = ClaudeUsageModule::with_config(claude_usage).map_err(str::to_string)?;
+        modules.push(Box::new(module));
+    }
+    if let Some(codex_usage) = config.codex_usage.clone() {
+        let module = CodexUsageModule::with_config(codex_usage).map_err(str::to_string)?;
         modules.push(Box::new(module));
     }
     if let Some(github) = config.github.clone() {
@@ -884,6 +888,8 @@ radarr_url = "http://127.0.0.1:7878"
 radarr_api_key_file = "{radarr}"
 [modules.claude_usage]
 tap_file = "{root}/claude-usage.json"
+[modules.codex_usage]
+sessions_dir = "{root}/codex"
 [modules.github]
 token_file = "{token}"
 repos = ["owner/name"]
@@ -909,6 +915,7 @@ repos = ["owner/name"]
                 "downloads",
                 "media_library",
                 "claude_usage",
+                "codex_usage",
                 "github",
             ]
         );

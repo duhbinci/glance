@@ -10,7 +10,7 @@ ids and topics, and the config parser accepts every section shown below.
 
 | Part | Owner files | Crate / feature |
 | --- | --- | --- |
-| common modules | `shared/helper/src/modules/claude_usage.rs`, `github.rs` | `glance-helper-core`, `modules-common` |
+| common modules | `shared/helper/src/modules/claude_usage.rs`, `codex_usage.rs`, `github.rs` | `glance-helper-core`, `modules-common` |
 | downloads | `shared/helper/src/modules/downloads.rs` | `glance-helper-core`, `modules-linux` |
 | media library | `shared/helper/src/modules/media_library.rs` | `glance-helper-core`, `modules-linux` |
 | linux helper and deployment | everything under `linux/` | `glance-helper` (binary `glance-helper`) |
@@ -31,6 +31,7 @@ ids and topics, and the config parser accepts every section shown below.
 | `downloads` | `modules-linux` | `downloads` | qBittorrent WebUI API v2 |
 | `media_library` | `modules-linux` | `activity`, `upcoming` | Sonarr/Radarr v3 |
 | `claude_usage` | `modules-common` | `ai.claude` | Claude status-line tap file |
+| `codex_usage` | `modules-common` | `ai.codex` | Codex CLI session transcripts |
 | `github` | `modules-common` | `ship`, `work` | GitHub API |
 | `custom` | `modules-linux` | `custom` (or the configured topic) | any JSON file |
 
@@ -50,6 +51,8 @@ Fields are camelCase, times are Unix milliseconds, and an unknown value is null.
 {"items":[{"title":"","sub":"","at":0,"kind":"tv|movie|err","source":"sonarr|radarr"}]}
 // ai.claude
 {"label":"server","at":0,"fiveHour":{"pct":23.5,"resetsAt":0},"weekly":{"pct":40,"resetsAt":0}}
+// ai.codex
+{"label":"Codex","at":0,"meters":[{"minutes":300,"pct":23.5,"resetsAt":0}]}
 // ship
 {"shipped":[{"title":"","repo":"o/r","number":1,"at":0,"deploy":"none|running|ok|failed"}],"failed":[{"name":"","repo":"","branch":"","at":0}],"error":null}
 // work
@@ -80,6 +83,20 @@ helper runs in Docker or systemd. `label` and `at` come from the tap document; `
 `weekly` carry `pct` (0..100) and `resetsAt` (Unix ms). When the file is missing or invalid,
 publish nothing and retry; the phone drops the value after the TTL. The tap file is state, not a
 secret, and is mounted read-only.
+
+### `ai.codex`
+
+Id `codex_usage`, topic `ai.codex`, no actions. Every 30 s while wanted, TTL 600 s. Plan limits
+come from the `rate_limits` of the `token_count` events in the Codex CLI transcripts
+(`sessions/YYYY/MM/DD/rollout-*.jsonl`). `meters` has one or two windows, shortest first;
+`minutes` is the window length, `pct` is 0..100 and `resetsAt` is Unix ms (it may be past).
+The 14 newest day folders are searched, the 20 most recently written transcripts are read
+backwards (at most 4 MB each), and nothing is read again until a transcript changes. Nothing is
+published without a reading from the last 31 days. An unchanged value is sent again every 5
+minutes so that it does not expire. Only these fields leave the module; `auth.json` is never read.
+
+`sessions_dir` defaults to `$CODEX_HOME/sessions`, else `~/.codex/sessions`; set it when the
+helper runs in Docker or systemd, and mount it read-only. `label` defaults to `Codex`.
 
 ### `ship` and `work` (WP-B4)
 
@@ -128,6 +145,10 @@ radarr_api_key_file = "/run/secrets/radarr-api-key"
 
 [modules.claude_usage]
 tap_file = "/tap/claude-usage.json"
+
+[modules.codex_usage]
+sessions_dir = "/codex/sessions"
+# label = "Codex"
 
 [modules.github]
 token_file = "/run/secrets/github-token"

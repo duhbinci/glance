@@ -2,8 +2,10 @@
 //! Reads now playing from `GlobalSystemMediaTransportControlsSessionManager`, volume and mute
 //! from the default render endpoint, and runs the transport and volume actions. Every WinRT and
 //! COM call runs on one dedicated worker thread that initialised COM (multithreaded).
+//! It also builds topic `media.levels` (see `media_levels` and `media_meter`).
 #![allow(unsafe_code)]
 
+use std::path::PathBuf;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -13,6 +15,7 @@ use glance_protocol::{Action, Ident, Topic};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, oneshot};
+use tokio::time::Instant;
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSession as Session,
     GlobalSystemMediaTransportControlsSessionManager as Manager,
@@ -27,11 +30,16 @@ use windows::Win32::System::Com::{
 };
 use windows::core::Interface;
 
+use super::media_levels::{self, Gate, MIN_DURATION_MS, Store, bin_of};
+use super::media_meter::Meter;
 use crate::module::{ActionFuture, ActionPermission, BoxFuture, Module, ModuleContext, ModuleInfo};
 
 const MEDIA_TTL: Duration = Duration::from_secs(5);
 const COVER_TTL: Duration = Duration::from_secs(600);
 const POLL: Duration = Duration::from_secs(1);
+const LEVELS_TTL: Duration = Duration::from_secs(600);
+/// Time between two loudness samples.
+const SAMPLE: Duration = Duration::from_millis(100);
 const VOLUME_STEP: f32 = 0.05;
 const COVER_SIDE: u32 = 320;
 const MAX_COVER_BASE64: usize = 96 * 1024;
@@ -51,8 +59,9 @@ const ACTIONS: [(&str, &str); 6] = [
 
 /// Longest wait for one worker reply before the worker is replaced.
 const WORKER_TIMEOUT: Duration = Duration::from_secs(3);
-/// Polls that retry a missing cover for the same track.
-const COVER_RETRIES: u8 = 5;
+/// Polls after a track change that read the cover again: players name the next song first and
+/// swap the picture a moment later, so the first read is often missing or the old picture.
+const COVER_CHECKS: u8 = 10;
 /// Interval for republishing the current cover so late subscribers get it.
 const COVER_REPUBLISH: Duration = Duration::from_secs(60);
 
@@ -67,8 +76,42 @@ enum Request {
         skip_cover_for: Option<String>,
         reply: oneshot::Sender<Snapshot>,
     },
+    /// Reads what is playing, for `media.levels`.
+    Playing(oneshot::Sender<Option<Playing>>),
+    /// The loudness of the player with this app id, 0..=100.
+    Level(String, oneshot::Sender<Option<u8>>),
     /// Runs one action by id.
     Action(String, oneshot::Sender<Result<(), String>>),
+}
+
+/// The playing track as the loudness profile sees it.
+struct Playing {
+    app_id: String,
+    title: String,
+    artist: String,
+    playing: bool,
+    position_ms: u64,
+    duration_ms: u64,
+}
+
+impl Playing {
+    /// Stable for one title, artist and duration (in whole seconds).
+    fn key(&self) -> String {
+        let seconds = (self.duration_ms + 500) / 1000;
+        track_id(&self.title, &self.artist, &seconds.to_string())
+    }
+
+    /// The position `elapsed` after it was read.
+    fn position_after(&self, elapsed: Duration) -> u64 {
+        let elapsed = if self.playing {
+            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+        } else {
+            0
+        };
+        self.position_ms
+            .saturating_add(elapsed)
+            .min(self.duration_ms)
+    }
 }
 
 /// Why a worker request failed.
@@ -83,6 +126,8 @@ enum WorkerError {
 pub struct MediaModule {
     requests: Mutex<mpsc::Sender<Request>>,
     acted: Arc<Notify>,
+    /// Where loudness profiles are kept; None keeps them in memory only.
+    levels_file: Option<PathBuf>,
 }
 
 fn spawn_worker() -> Result<mpsc::Sender<Request>, String> {
@@ -100,7 +145,15 @@ impl MediaModule {
         Ok(Self {
             requests: Mutex::new(spawn_worker()?),
             acted: Arc::new(Notify::new()),
+            levels_file: None,
         })
+    }
+
+    /// Keeps the loudness profiles of `media.levels` in this file.
+    #[must_use]
+    pub fn with_levels_file(mut self, path: PathBuf) -> Self {
+        self.levels_file = Some(path);
+        self
     }
 
     fn send(&self, request: Request) -> bool {
@@ -157,7 +210,7 @@ impl Module for MediaModule {
     fn info(&self) -> ModuleInfo {
         ModuleInfo {
             id: Ident::parse("media").unwrap_or_else(|_| unreachable!()),
-            topics: vec![topic("media"), topic("media.cover")],
+            topics: vec![topic("media"), topic("media.cover"), topic("media.levels")],
             actions: ACTIONS
                 .iter()
                 .map(|(id, label)| Action {
@@ -174,63 +227,10 @@ impl Module for MediaModule {
 
     fn run(&self, ctx: ModuleContext) -> BoxFuture<'_, ()> {
         Box::pin(async move {
-            let media = topic("media");
-            let cover = topic("media.cover");
-            loop {
-                ctx.wanted(&media).await;
-                let mut last_track: Option<Option<String>> = None;
-                let mut jpeg: Option<String> = None;
-                let mut retries_left = 0u8;
-                let mut last_cover_publish = tokio::time::Instant::now();
-                while ctx.is_wanted(&media) {
-                    // Skip the cover read when it is already known (or retries ran out) for
-                    // the last track; otherwise read it from the same properties.
-                    let skip_cover_for = match &last_track {
-                        Some(track) if jpeg.is_some() || retries_left == 0 => track.clone(),
-                        _ => None,
-                    };
-                    let reply = self
-                        .call(|reply| Request::Snapshot {
-                            skip_cover_for,
-                            reply,
-                        })
-                        .await;
-                    let (value, track, new_jpeg) = match reply {
-                        Ok(snapshot) => snapshot,
-                        Err(WorkerError::TimedOut) => {
-                            tokio::time::sleep(POLL).await;
-                            continue;
-                        }
-                        Err(WorkerError::Stopped) => return,
-                    };
-                    ctx.publish(&media, value, MEDIA_TTL);
-                    let changed = last_track.as_ref() != Some(&track);
-                    let mut publish_cover = false;
-                    if changed {
-                        jpeg = new_jpeg;
-                        retries_left = if track.is_some() && jpeg.is_none() {
-                            COVER_RETRIES
-                        } else {
-                            0
-                        };
-                        last_track = Some(track.clone());
-                        publish_cover = true;
-                    } else if jpeg.is_none() && new_jpeg.is_some() {
-                        jpeg = new_jpeg;
-                        retries_left = 0;
-                        publish_cover = true;
-                    } else if jpeg.is_none() && retries_left > 0 {
-                        retries_left -= 1;
-                    }
-                    if publish_cover || last_cover_publish.elapsed() >= COVER_REPUBLISH {
-                        ctx.publish(&cover, json!({"trackId": track, "jpeg": jpeg}), COVER_TTL);
-                        last_cover_publish = tokio::time::Instant::now();
-                    }
-                    tokio::select! {
-                        () = tokio::time::sleep(POLL) => {}
-                        () = self.acted.notified() => {}
-                    }
-                }
+            // Either loop ends only when the worker is gone for good.
+            tokio::select! {
+                () = self.media_loop(&ctx) => {}
+                () = self.levels_loop(&ctx) => {}
             }
         })
     }
@@ -249,11 +249,153 @@ impl Module for MediaModule {
     }
 }
 
+/// The cover of the current track and how often it is still read again.
+#[derive(Default)]
+struct CoverWatch {
+    track: Option<Option<String>>,
+    jpeg: Option<String>,
+    checks_left: u8,
+}
+
+impl CoverWatch {
+    /// The track whose cover needs no reading any more.
+    fn settled_track(&self) -> Option<String> {
+        self.track
+            .clone()
+            .flatten()
+            .filter(|_| self.checks_left == 0)
+    }
+
+    /// Takes one read; true when the cover must be published.
+    fn update(&mut self, track: Option<&String>, jpeg: Option<String>) -> bool {
+        if self.track.as_ref().map(Option::as_ref) != Some(track) {
+            self.track = Some(track.cloned());
+            self.jpeg = jpeg;
+            self.checks_left = if track.is_some() { COVER_CHECKS } else { 0 };
+            return true;
+        }
+        self.checks_left = self.checks_left.saturating_sub(1);
+        if jpeg.is_none() || jpeg == self.jpeg {
+            return false;
+        }
+        self.jpeg = jpeg;
+        true
+    }
+}
+
+impl MediaModule {
+    /// Publishes `media` and `media.cover` while `media` is wanted.
+    async fn media_loop(&self, ctx: &ModuleContext) {
+        let media = topic("media");
+        let cover = topic("media.cover");
+        loop {
+            ctx.wanted(&media).await;
+            let mut watch = CoverWatch::default();
+            let mut last_cover_publish = tokio::time::Instant::now();
+            while ctx.is_wanted(&media) {
+                let skip_cover_for = watch.settled_track();
+                let reply = self
+                    .call(|reply| Request::Snapshot {
+                        skip_cover_for,
+                        reply,
+                    })
+                    .await;
+                let (value, track, new_jpeg) = match reply {
+                    Ok(snapshot) => snapshot,
+                    Err(WorkerError::TimedOut) => {
+                        tokio::time::sleep(POLL).await;
+                        continue;
+                    }
+                    Err(WorkerError::Stopped) => return,
+                };
+                ctx.publish(&media, value, MEDIA_TTL);
+                let publish_cover = watch.update(track.as_ref(), new_jpeg);
+                if publish_cover || last_cover_publish.elapsed() >= COVER_REPUBLISH {
+                    ctx.publish(
+                        &cover,
+                        json!({"trackId": track, "jpeg": watch.jpeg}),
+                        COVER_TTL,
+                    );
+                    last_cover_publish = tokio::time::Instant::now();
+                }
+                tokio::select! {
+                    () = tokio::time::sleep(POLL) => {}
+                    () = self.acted.notified() => {}
+                }
+            }
+        }
+    }
+
+    /// Publishes `media.levels` while it is wanted. The meter is sampled only
+    /// while a long enough track is playing; otherwise the session is just
+    /// looked at once a second.
+    async fn levels_loop(&self, ctx: &ModuleContext) {
+        let levels = topic("media.levels");
+        let file = self.levels_file.clone();
+        let Ok(mut store) = tokio::task::spawn_blocking(move || Store::open(file)).await else {
+            return;
+        };
+        loop {
+            ctx.wanted(&levels).await;
+            let mut gate = Gate::default();
+            let mut read: Option<(Playing, Instant)> = None;
+            let mut current: Option<String> = None;
+            while ctx.is_wanted(&levels) {
+                if read.as_ref().is_none_or(|(_, at)| at.elapsed() >= POLL) {
+                    read = match self.call(Request::Playing).await {
+                        Ok(playing) => playing.map(|playing| (playing, Instant::now())),
+                        Err(WorkerError::TimedOut) => None,
+                        Err(WorkerError::Stopped) => return,
+                    };
+                }
+                let mut pause = POLL;
+                let mut changed = false;
+                let track = read
+                    .as_ref()
+                    .filter(|(playing, _)| playing.duration_ms >= MIN_DURATION_MS);
+                if let Some((playing, at)) = track {
+                    let key = playing.key();
+                    changed = current.as_ref() != Some(&key);
+                    if playing.playing {
+                        pause = SAMPLE;
+                        let app = playing.app_id.clone();
+                        match self.call(|reply| Request::Level(app, reply)).await {
+                            Ok(Some(level)) => {
+                                let position = playing.position_after(at.elapsed());
+                                let bin = bin_of(position, playing.duration_ms);
+                                store.record(&key, bin, level);
+                            }
+                            Ok(None) | Err(WorkerError::TimedOut) => {}
+                            Err(WorkerError::Stopped) => return,
+                        }
+                    }
+                    let bins = store.profiles.bins(&key);
+                    if let Some(value) = gate.update(&key, &playing.title, bins, Instant::now()) {
+                        ctx.publish(&levels, value, LEVELS_TTL);
+                    }
+                    current = Some(key);
+                }
+                if let Some((path, text)) = store.due(changed, Instant::now()) {
+                    let write = tokio::task::spawn_blocking(move || {
+                        media_levels::write_atomic(&path, &text)
+                    });
+                    if !matches!(write.await, Ok(Ok(()))) {
+                        tracing::debug!("could not write the loudness profiles");
+                    }
+                }
+                tokio::time::sleep(pause).await;
+            }
+            store.flush();
+        }
+    }
+}
+
 /// Worker thread: owns the session manager and answers requests until the module is dropped.
 fn worker(rx: mpsc::Receiver<Request>) {
     // SAFETY: plain COM initialisation for this thread; a repeated call of the same kind is harmless.
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     let mut player = Player { manager: None };
+    let mut meter = Meter::default();
     while let Ok(request) = rx.recv() {
         match request {
             Request::Snapshot {
@@ -261,6 +403,12 @@ fn worker(rx: mpsc::Receiver<Request>) {
                 reply,
             } => {
                 let _ = reply.send(player.snapshot(skip_cover_for.as_deref()));
+            }
+            Request::Playing(reply) => {
+                let _ = reply.send(player.playing());
+            }
+            Request::Level(app_id, reply) => {
+                let _ = reply.send(meter.level(&app_id));
             }
             Request::Action(id, reply) => {
                 let _ = reply.send(player.act(&id));
@@ -276,6 +424,7 @@ struct Player {
 /// One read of the current session.
 struct NowPlaying {
     source: String,
+    app_id: String,
     title: String,
     artist: String,
     album: String,
@@ -318,13 +467,13 @@ impl Player {
             .saturating_add(EPOCH_GAP);
         let (position_ms, duration_ms) =
             position_and_duration(start, end, position, updated, now_ticks, playing);
+        let app_id = session
+            .SourceAppUserModelId()
+            .map(|id| id.to_string())
+            .unwrap_or_default();
         let now = NowPlaying {
-            source: friendly_source(
-                &session
-                    .SourceAppUserModelId()
-                    .map(|id| id.to_string())
-                    .unwrap_or_default(),
-            ),
+            source: friendly_source(&app_id),
+            app_id,
             title,
             artist: props.Artist().map(|t| t.to_string()).unwrap_or_default(),
             album: props
@@ -336,6 +485,18 @@ impl Player {
             duration_ms,
         };
         Some((now, props))
+    }
+
+    fn playing(&mut self) -> Option<Playing> {
+        let (now, _) = self.now()?;
+        Some(Playing {
+            app_id: now.app_id,
+            title: now.title,
+            artist: now.artist,
+            playing: now.playing,
+            position_ms: now.position_ms,
+            duration_ms: now.duration_ms,
+        })
     }
 
     /// Reads the media value and track id; the cover comes from the same media-properties read,
@@ -625,12 +786,54 @@ mod tests {
     }
 
     #[test]
+    fn levels_key_and_position() {
+        let mut now = Playing {
+            app_id: String::new(),
+            title: "a".to_string(),
+            artist: "b".to_string(),
+            playing: true,
+            position_ms: 1000,
+            duration_ms: 60_000,
+        };
+        let key = now.key();
+        assert_eq!(now.position_after(Duration::from_millis(500)), 1500);
+        assert_eq!(now.position_after(Duration::from_secs(100)), 60_000);
+        now.playing = false;
+        assert_eq!(now.position_after(Duration::from_secs(5)), 1000);
+        now.duration_ms = 60_300;
+        assert_eq!(now.key(), key, "same whole second");
+        now.duration_ms = 61_000;
+        assert_ne!(now.key(), key);
+    }
+
+    #[test]
     fn empty_value_has_every_field() {
         let value = media_value(None, Some((0.42, true)), None);
         assert_eq!(value["volume"], json!(0.42));
         assert_eq!(value["muted"], json!(true));
         assert!(value["title"].is_null() && value["trackId"].is_null());
         assert_eq!(value.as_object().unwrap().len(), 10);
+    }
+
+    #[test]
+    fn a_cover_that_arrives_after_the_title_replaces_the_old_one() {
+        let (one, two) = ("one".to_string(), "two".to_string());
+        let picture = |name: &str| Some(name.to_string());
+        let mut watch = CoverWatch::default();
+        assert!(watch.update(Some(&one), picture("a")));
+        assert_eq!(watch.settled_track(), None);
+        assert!(!watch.update(Some(&one), picture("a")));
+        // The next title still comes with the old picture, then without one, then with its own.
+        assert!(watch.update(Some(&two), picture("a")));
+        assert!(!watch.update(Some(&two), None));
+        assert!(watch.update(Some(&two), picture("b")));
+        assert_eq!(watch.jpeg.as_deref(), Some("b"));
+        for _ in 0..COVER_CHECKS {
+            assert!(!watch.update(Some(&two), picture("b")));
+        }
+        assert_eq!(watch.settled_track(), Some(two));
+        assert!(watch.update(None, None));
+        assert!(watch.jpeg.is_none());
     }
 
     #[test]
@@ -718,6 +921,7 @@ mod tests {
     fn media_value_formats_a_playing_track() {
         let now = NowPlaying {
             source: "Spotify".to_string(),
+            app_id: "Spotify.exe".to_string(),
             title: "Song".to_string(),
             artist: String::new(),
             album: "Album".to_string(),
@@ -779,7 +983,7 @@ mod tests {
         let info = module.info();
         assert_eq!(info.id.as_str(), "media");
         let topics: Vec<&str> = info.topics.iter().map(Topic::as_str).collect();
-        assert_eq!(topics, ["media", "media.cover"]);
+        assert_eq!(topics, ["media", "media.cover", "media.levels"]);
         let actions: Vec<&str> = info
             .actions
             .iter()
@@ -806,6 +1010,7 @@ mod tests {
         let module = MediaModule {
             requests: Mutex::new(tx),
             acted: Arc::new(Notify::new()),
+            levels_file: None,
         };
         drop(rx);
         let (reply, _) = oneshot::channel();
@@ -818,6 +1023,7 @@ mod tests {
         let module = MediaModule {
             requests: Mutex::new(tx),
             acted: Arc::new(Notify::new()),
+            levels_file: None,
         };
         drop(rx);
         let outcome = module
@@ -832,6 +1038,7 @@ mod tests {
         let module = MediaModule {
             requests: Mutex::new(tx),
             acted: Arc::new(Notify::new()),
+            levels_file: None,
         };
         let receiver = std::thread::spawn(move || match rx.recv() {
             Ok(Request::Action(_, reply)) => drop(reply),
@@ -850,6 +1057,7 @@ mod tests {
         let module = MediaModule {
             requests: Mutex::new(tx),
             acted: Arc::new(Notify::new()),
+            levels_file: None,
         };
         drop(rx);
         let action = Ident::parse("mute").unwrap();

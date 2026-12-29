@@ -1,4 +1,5 @@
-//! Windows system figures read through Win32 APIs and, when present, `nvidia-smi`.
+//! Windows system figures read through Win32 APIs. Graphics figures come from `nvidia-smi`
+//! when present, else from `gpu_windows`.
 //!
 //! The value keeps the Linux module's JSON shape and adds an optional `gpu` object.
 //! All Win32 calls are `unsafe`; they are confined to the thin wrappers at the bottom
@@ -9,7 +10,7 @@
 use std::ffi::c_void;
 use std::io::Read;
 use std::os::windows::process::CommandExt;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use glance_protocol::{Ident, Topic};
@@ -30,6 +31,7 @@ use windows::Win32::System::Threading::{CREATE_NO_WINDOW, GetSystemTimes};
 use windows::Win32::System::WindowsProgramming::{DRIVE_FIXED, GetComputerNameW};
 use windows::core::{PCWSTR, PWSTR};
 
+use super::gpu_windows::GpuMeter;
 use crate::module::{ActionPermission, BoxFuture, Module, ModuleContext, ModuleInfo};
 
 const SYSTEM_TOPIC: &str = "system";
@@ -107,6 +109,9 @@ struct NetSample {
 struct Collector {
     previous_cpu: Option<CpuTimes>,
     previous_net: Option<NetSample>,
+    /// `nvidia-smi` could not be started, so it is not tried again.
+    no_nvidia_smi: bool,
+    gpu: Option<GpuMeter>,
 }
 
 #[derive(Serialize)]
@@ -136,15 +141,15 @@ struct DiskReading {
 }
 
 #[derive(Debug, PartialEq, Serialize)]
-struct GpuReading {
-    name: Option<String>,
-    percent: Option<f64>,
+pub(super) struct GpuReading {
+    pub(super) name: Option<String>,
+    pub(super) percent: Option<f64>,
     #[serde(rename = "temperatureC")]
-    temperature_c: Option<f64>,
+    pub(super) temperature_c: Option<f64>,
     #[serde(rename = "vramUsedBytes")]
-    vram_used_bytes: Option<u64>,
+    pub(super) vram_used_bytes: Option<u64>,
     #[serde(rename = "vramTotalBytes")]
-    vram_total_bytes: Option<u64>,
+    pub(super) vram_total_bytes: Option<u64>,
 }
 
 impl Collector {
@@ -152,10 +157,13 @@ impl Collector {
         Self {
             previous_cpu: None,
             previous_net: None,
+            no_nvidia_smi: false,
+            gpu: None,
         }
     }
 
     fn reset_rates(&mut self) {
+        self.gpu = None;
         self.previous_cpu = None;
         self.previous_net = None;
     }
@@ -182,7 +190,7 @@ impl Collector {
         let memory = read_memory();
         let network = self.read_network(now);
         let disks = read_disks();
-        let gpu = read_gpu().await;
+        let gpu = self.read_gpu().await;
 
         let mut map = serde_json::Map::new();
         map.insert("host".to_string(), option_string(host));
@@ -212,6 +220,23 @@ impl Collector {
                 .unwrap_or(Value::Null),
         );
         Value::Object(map)
+    }
+
+    async fn read_gpu(&mut self) -> Option<GpuReading> {
+        if !self.no_nvidia_smi {
+            match nvidia_command().spawn() {
+                Ok(child) => {
+                    if let Some(reading) = read_nvidia(child).await {
+                        return Some(reading);
+                    }
+                }
+                Err(_) => self.no_nvidia_smi = true,
+            }
+        }
+        if self.gpu.is_none() {
+            self.gpu = GpuMeter::open();
+        }
+        self.gpu.as_mut().map(GpuMeter::read)
     }
 
     fn read_network(&mut self, now: Instant) -> Option<NetworkReading> {
@@ -450,7 +475,7 @@ fn is_hardware_interface(if_type: u32, flags: u8) -> bool {
     hardware && !filter && if_type != IF_TYPE_SOFTWARE_LOOPBACK && if_type != IF_TYPE_TUNNEL
 }
 /// Decodes a null-terminated UTF-16 buffer, trimming trailing whitespace.
-fn wide_to_string(wide: &[u16]) -> String {
+pub(super) fn wide_to_string(wide: &[u16]) -> String {
     let len = wide
         .iter()
         .position(|&unit| unit == 0)
@@ -458,8 +483,8 @@ fn wide_to_string(wide: &[u16]) -> String {
     String::from_utf16_lossy(&wide[..len]).trim().to_string()
 }
 
-/// Runs `nvidia-smi` without a console window and parses the first GPU's figures.
-async fn read_gpu() -> Option<GpuReading> {
+/// `nvidia-smi` without a console window.
+fn nvidia_command() -> Command {
     let mut command = Command::new("nvidia-smi");
     command.args([
         "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu",
@@ -470,7 +495,11 @@ async fn read_gpu() -> Option<GpuReading> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let mut child = command.spawn().ok()?;
+    command
+}
+
+/// Waits for `nvidia-smi` and parses the first GPU's figures.
+async fn read_nvidia(mut child: Child) -> Option<GpuReading> {
     let deadline = Instant::now() + GPU_TIMEOUT;
     loop {
         match child.try_wait() {

@@ -1,11 +1,15 @@
-//! Helper modules. Common: Claude usage and GitHub. Linux: system figures, Docker
+//! Helper modules. Common: Claude usage, Codex usage and GitHub. Linux: system figures, Docker
 //! container summary, downloads, media library and custom values. Windows: system
 //! figures and the media session (now playing, transport and volume).
 
 #[cfg(feature = "modules-common")]
 pub mod claude_usage;
 #[cfg(feature = "modules-common")]
+pub mod codex_usage;
+#[cfg(feature = "modules-common")]
 pub mod github;
+#[cfg(feature = "modules-common")]
+mod refresh;
 
 #[cfg(feature = "modules-linux")]
 pub mod custom;
@@ -19,12 +23,20 @@ pub mod media_library;
 pub mod system;
 
 #[cfg(all(windows, feature = "modules-windows"))]
+mod gpu_windows;
+#[cfg(all(windows, feature = "modules-windows"))]
+mod media_levels;
+#[cfg(all(windows, feature = "modules-windows"))]
+mod media_meter;
+#[cfg(all(windows, feature = "modules-windows"))]
 pub mod media_windows;
 #[cfg(all(windows, feature = "modules-windows"))]
 pub mod system_windows;
 
 #[cfg(feature = "modules-common")]
 pub use claude_usage::{ClaudeUsageConfig, ClaudeUsageModule};
+#[cfg(feature = "modules-common")]
+pub use codex_usage::{CodexUsageConfig, CodexUsageModule};
 #[cfg(feature = "modules-common")]
 pub use github::{GithubConfig, GithubModule};
 

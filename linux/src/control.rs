@@ -222,7 +222,9 @@ async fn handle_pair(mut stream: UnixStream, state: Arc<RunState>, permissions: 
         return;
     };
     let response = match outcome {
-        PairingOutcome::Paired { name, permissions } => json!({
+        PairingOutcome::Paired {
+            name, permissions, ..
+        } => json!({
             "ok": true,
             "status": "paired",
             "name": name,

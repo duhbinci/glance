@@ -5,8 +5,8 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use glance_helper_core::modules::{
-    ClaudeUsageConfig, CustomConfig, DiskConfig, DockerConfig, DownloadsConfig, GithubConfig,
-    MediaLibraryConfig, SystemConfig,
+    ClaudeUsageConfig, CodexUsageConfig, CustomConfig, DiskConfig, DockerConfig, DownloadsConfig,
+    GithubConfig, MediaLibraryConfig, SystemConfig,
 };
 use glance_protocol::{Ident, PairingCode, PairingOffer};
 use serde::Deserialize;
@@ -38,6 +38,8 @@ pub struct Config {
     pub media_library: Option<MediaLibraryConfig>,
     /// Claude usage module config when its section exists.
     pub claude_usage: Option<ClaudeUsageConfig>,
+    /// Codex usage module config when its section exists.
+    pub codex_usage: Option<CodexUsageConfig>,
     /// GitHub module config when its section exists.
     pub github: Option<GithubConfig>,
 }
@@ -78,6 +80,8 @@ struct RawModules {
     media_library: Option<RawMediaLibrary>,
     #[serde(default)]
     claude_usage: Option<RawClaudeUsage>,
+    #[serde(default)]
+    codex_usage: Option<RawCodexUsage>,
     #[serde(default)]
     github: Option<RawGithub>,
 }
@@ -148,6 +152,15 @@ struct RawClaudeUsage {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct RawCodexUsage {
+    #[serde(default)]
+    sessions_dir: Option<String>,
+    #[serde(default)]
+    label: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawGithub {
     token_file: String,
     #[serde(default)]
@@ -210,6 +223,7 @@ pub fn parse_config(text: &str) -> Result<Config, String> {
         .claude_usage
         .map(parse_claude_usage)
         .transpose()?;
+    let codex_usage = raw.modules.codex_usage.map(parse_codex_usage).transpose()?;
     let github = raw.modules.github.map(parse_github).transpose()?;
 
     Ok(Config {
@@ -223,6 +237,7 @@ pub fn parse_config(text: &str) -> Result<Config, String> {
         downloads,
         media_library,
         claude_usage,
+        codex_usage,
         github,
     })
 }
@@ -341,6 +356,23 @@ fn parse_claude_usage(raw: RawClaudeUsage) -> Result<ClaudeUsageConfig, String> 
         tap_file: raw.tap_file.map(PathBuf::from),
         label: "Claude".to_string(),
     })
+}
+
+fn parse_codex_usage(raw: RawCodexUsage) -> Result<CodexUsageConfig, String> {
+    if let Some(sessions_dir) = &raw.sessions_dir {
+        validate_path(sessions_dir, "codex_usage", "sessions_dir")?;
+    }
+    let mut config = CodexUsageConfig {
+        sessions_dir: raw.sessions_dir.map(PathBuf::from),
+        ..CodexUsageConfig::default()
+    };
+    if let Some(label) = raw.label {
+        if label.trim().is_empty() || !valid_label(&label) {
+            return Err("module codex_usage label is invalid".to_string());
+        }
+        config.label = label;
+    }
+    Ok(config)
 }
 
 fn parse_github(raw: RawGithub) -> Result<GithubConfig, String> {
@@ -512,6 +544,17 @@ mod tests {
 
         let claude = parse_config("name = \"Test helper\"\n[modules.claude_usage]\n").unwrap();
         assert_eq!(claude.claude_usage.unwrap().tap_file, None);
+
+        let codex = parse_config("name = \"Test helper\"\n[modules.codex_usage]\n").unwrap();
+        assert_eq!(codex.codex_usage, Some(CodexUsageConfig::default()));
+        let codex = parse_config(
+            "name = \"Test helper\"\n[modules.codex_usage]\nsessions_dir = \"/codex\"\nlabel = \"work\"\n",
+        )
+        .unwrap()
+        .codex_usage
+        .unwrap();
+        assert_eq!(codex.sessions_dir, Some(PathBuf::from("/codex")));
+        assert_eq!(codex.label, "work");
     }
 
     #[test]
@@ -554,6 +597,14 @@ mod tests {
                 "module claude_usage tap_file must not be empty or contain control characters",
             ),
             (
+                "name = \"Test helper\"\n[modules.codex_usage]\nsessions_dir = \"\"\n",
+                "module codex_usage sessions_dir must not be empty or contain control characters",
+            ),
+            (
+                "name = \"Test helper\"\n[modules.codex_usage]\nlabel = \" \"\n",
+                "module codex_usage label is invalid",
+            ),
+            (
                 "name = \"Test helper\"\n[modules.github]\ntoken_file = \"\\t\"\n",
                 "module github token_file must not be empty or contain control characters",
             ),
@@ -579,6 +630,7 @@ mod tests {
         assert!(config.downloads.is_none());
         assert!(config.media_library.is_none());
         assert!(config.claude_usage.is_none());
+        assert!(config.codex_usage.is_none());
         assert!(config.github.is_none());
     }
 

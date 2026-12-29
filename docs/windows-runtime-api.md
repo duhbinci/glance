@@ -57,7 +57,7 @@ RuntimeHandle::shutdown(self, Duration) -> bool         // sends Shutdown and jo
 
 ## Other modules
 
-- **`config.rs`:** fields `adb_enabled`, `modules { media, system }`, `claude_tap_file` and `paused`. Also `Config::with_defaults`, `save_config` (atomic write), `validate` and `valid_name`.
+- **`config.rs`:** fields `adb_enabled`, `modules { media, system }`, `claude_tap_file`, `codex_sessions_dir` and `paused`. Also `Config::with_defaults`, `save_config` (atomic write), `validate` and `valid_name`.
 - **`secrets.rs`:** DPAPI `protect` / `unprotect`, plus `save_secret`, `load_secret`, `delete_secret` and `list_secrets`, stored as `<data_dir>\secrets\<name>.dpapi`.
 - **`autostart.rs`:** `is_enabled`, `enable`, `disable` and `enable_on_first_run(data_dir)`. The Run value is `"<exe>" --tray`.
 - **`logbuf.rs`:** keeps 2000 lines. `global()`, `init(to_stderr)`, `set_forward`, `lines()` and `clear()`.

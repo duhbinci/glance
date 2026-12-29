@@ -34,7 +34,7 @@ place. Each part edits only its own files; anything else is a change to this con
 `pub struct MediaModule` with `pub fn new() -> Result<MediaModule, String>` and
 `impl glance_helper_core::Module`.
 
-- `info()`: id `media`, topics `media` and `media.cover`, actions (id → label):
+- `info()`: id `media`, topics `media`, `media.cover` and `media.levels`, actions (id → label):
   `previous` → Previous, `play_pause` → Play or pause, `next` → Next,
   `volume_up` → Volume up, `volume_down` → Volume down, `mute` → Mute.
 - `action_permission()`: `ActionPermission::Media`.
@@ -73,6 +73,38 @@ Position: the timeline's position plus the time since `LastUpdatedTime` while pl
 Topic `media.cover` value: `{"trackId": "...", "jpeg": "<base64>"}`, the session thumbnail
 decoded and resized to at most 320×320, re-encoded as JPEG quality 80, base64 at most 96 KB;
 `{"trackId": ..., "jpeg": null}` when there is no thumbnail.
+
+### Topic `media.levels`
+
+A loudness profile of the current track, for drawing it as a mountain range:
+
+```json
+{"track": "0123456789abcdef", "title": "Song", "bins": [null, 41, 57]}
+```
+
+`bins` always has exactly 120 entries (shortened above). Entry `floor(position / duration * 120)`
+is the average loudness heard during that part of the track, an integer 0..100 (the peak level
+on a scale from -48 dB to 0 dB), or null when not heard yet. A later pass over a part blends in
+(70 % old, 30 % new). `title` is the same string as in `media`; `track` is a hash of title,
+artist and duration in whole seconds (it is not `media`'s `trackId`).
+
+- Source: WASAPI `IAudioMeterInformation` peak numbers only. No capture or loopback stream is
+  opened and no audio sample is read. The meters of the playing app's own audio sessions (on any
+  active output) are used when its process can be matched to the session's
+  `SourceAppUserModelId` (package family for packaged apps, else program name); system volume
+  does not affect these. Otherwise the default output's meter is used, which includes every
+  other sound on that output. Firefox's id is a hash, so it always uses the default output.
+  Silence caused by mute or zero volume is ignored.
+- Sampled about every 100 ms only while a phone wants `media.levels`, the track is playing and
+  it lasts at least 30 s. While it is wanted but nothing qualifies, the media session is looked
+  at once a second and no meter is read. Unwanted: no polling.
+- Published at once when the track changes (all null if new), at most every 4 s while bins
+  change, and every 5 minutes otherwise; TTL 10 min. Nothing is published without a track of
+  30 s or more.
+- The last 200 profiles are kept in `media-levels.json` in the data folder (hashes and bins, no
+  titles), written at most once a minute, on track change and when the topic stops being wanted.
+  A missing or corrupt file starts empty.
+- Like `media`, any paired phone may subscribe; no `media` permission is needed to read it.
 
 ## Module `system` (win-system)
 
@@ -115,10 +147,11 @@ one window with tabs that hides instead of closing.
 - **Files.** Data folder `%LOCALAPPDATA%\Glance\helper` (pairings, aliases, lock). Config
   `%APPDATA%\Glance\helper.toml`, created with defaults on first run and written by the Settings
   tab: `name` (default computer name), `port` (default 47801), `adb` (path, default `adb` on PATH),
-  `adb_enabled`, `paused`, `claude_tap_file`, and `[modules] media` / `system`.
+  `adb_enabled`, `paused`, `claude_tap_file`, `codex_sessions_dir` (set by hand), and `[modules] media` / `system`.
 - **What it runs.** The helper listens on `127.0.0.1:<port>` only (USB only: no mDNS, no LAN
   address) with the `media` and `system` modules (a module that fails to start is logged and
-  skipped). Every 5 s it runs `adb devices` and keeps `adb reverse tcp:<port> tcp:<port>` in place
+  skipped), plus `claude_usage` and `codex_usage`, which always run and publish nothing until
+  their files exist. Every 5 s it runs `adb devices` and keeps `adb reverse tcp:<port> tcp:<port>` in place
   for each ready phone, and removes the reverses it added on exit. All `adb` processes use
   `CREATE_NO_WINDOW`.
 

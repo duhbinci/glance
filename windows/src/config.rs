@@ -49,6 +49,8 @@ pub struct Config {
     pub modules: ModulesConfig,
     /// Status-line tap file read by the `claude_usage` module, when set.
     pub claude_tap_file: Option<PathBuf>,
+    /// Session folder read by the `codex_usage` module; unset uses the Codex default.
+    pub codex_sessions_dir: Option<PathBuf>,
     /// Sharing is paused: the helper does not listen (default false).
     pub paused: bool,
 }
@@ -66,6 +68,7 @@ impl Config {
             adb_enabled: true,
             modules: ModulesConfig::default(),
             claude_tap_file: None,
+            codex_sessions_dir: None,
             paused: false,
         }
     }
@@ -87,6 +90,8 @@ struct RawConfig {
     paused: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     claude_tap_file: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    codex_sessions_dir: Option<PathBuf>,
     #[serde(default)]
     modules: ModulesConfig,
 }
@@ -126,6 +131,7 @@ pub fn default_config_text(name: &str) -> String {
         adb_enabled: true,
         paused: false,
         claude_tap_file: None,
+        codex_sessions_dir: None,
         modules: ModulesConfig::default(),
     };
     toml::to_string(&raw).unwrap_or_else(|_| format!("port = {DEFAULT_PORT}\n"))
@@ -142,6 +148,7 @@ pub fn config_to_text(config: &Config) -> Result<String, String> {
         adb_enabled: config.adb_enabled,
         paused: config.paused,
         claude_tap_file: config.claude_tap_file.clone(),
+        codex_sessions_dir: config.codex_sessions_dir.clone(),
         modules: config.modules,
     };
     toml::to_string(&raw).map_err(|_| "could not encode the config".to_string())
@@ -192,6 +199,7 @@ pub fn parse_config(text: &str, data_dir: PathBuf) -> Result<Config, String> {
         adb_enabled: raw.adb_enabled,
         modules: raw.modules,
         claude_tap_file: raw.claude_tap_file,
+        codex_sessions_dir: raw.codex_sessions_dir,
         paused: raw.paused,
     };
     validate(&config)?;
@@ -209,10 +217,20 @@ pub fn validate(config: &Config) -> Result<(), String> {
     if config.adb.trim().is_empty() || config.adb.chars().any(char::is_control) {
         return Err("adb must be a path or adb".to_string());
     }
-    if let Some(path) = &config.claude_tap_file {
-        let text = path.to_string_lossy();
-        if text.trim().is_empty() || text.chars().any(char::is_control) {
-            return Err("claude_tap_file must be a file path".to_string());
+    for (key, path) in [
+        ("claude_tap_file", &config.claude_tap_file),
+        ("codex_sessions_dir", &config.codex_sessions_dir),
+    ] {
+        if let Some(path) = path {
+            let text = path.to_string_lossy();
+            if text.trim().is_empty() || text.chars().any(char::is_control) {
+                let kind = if key == "claude_tap_file" {
+                    "file"
+                } else {
+                    "folder"
+                };
+                return Err(format!("{key} must be a {kind} path"));
+            }
         }
     }
     Ok(())
@@ -279,6 +297,7 @@ mod tests {
         assert!(!config.paused);
         assert_eq!(config.modules, ModulesConfig::default());
         assert_eq!(config.claude_tap_file, None);
+        assert_eq!(config.codex_sessions_dir, None);
     }
 
     #[test]
@@ -295,6 +314,9 @@ mod tests {
             Some(PathBuf::from("C:\\t\\tap.json"))
         );
         assert!(parse_config("claude_tap_file = \"\"\n", PathBuf::from("d")).is_err());
+        let codex = parse_config("codex_sessions_dir = \"C:\\\\s\"\n", PathBuf::from("d")).unwrap();
+        assert_eq!(codex.codex_sessions_dir, Some(PathBuf::from("C:\\s")));
+        assert!(parse_config("codex_sessions_dir = \"\"\n", PathBuf::from("d")).is_err());
         assert!(parse_config("[modules]\nbogus = true\n", PathBuf::from("d")).is_err());
     }
 
@@ -309,6 +331,7 @@ mod tests {
         config.paused = true;
         config.modules.system = false;
         config.claude_tap_file = Some(PathBuf::from("C:\\x\\tap.json"));
+        config.codex_sessions_dir = Some(PathBuf::from("C:\\x\\sessions"));
         save_config(&path, &config).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         let loaded = parse_config(&text, PathBuf::from("d")).unwrap();
