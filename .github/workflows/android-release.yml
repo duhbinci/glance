@@ -7,6 +7,8 @@ on:
     paths:
       - "android/**"
       - "shared/**"
+      - "windows/**"
+      - "scripts/claude-usage-tap.*"
       - "Cargo.toml"
       - "Cargo.lock"
       - ".github/workflows/android-release.yml"
@@ -14,6 +16,8 @@ on:
     paths:
       - "android/**"
       - "shared/**"
+      - "windows/**"
+      - "scripts/claude-usage-tap.*"
       - "Cargo.toml"
       - "Cargo.lock"
       - ".github/workflows/android-release.yml"
@@ -227,8 +231,53 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  windows-helper:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      # The C runtime goes into the program, so a PC needs nothing installed for it.
+      RUSTFLAGS: "-C target-feature=+crt-static"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Test
+        run: cargo test --release --locked -p glance-helper-windows -p glance-helper-core
+
+      - name: Build
+        run: cargo build --release --locked -p glance-helper-windows
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $exe = "target/release/glance-helper.exe"
+          if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exe)) -match "VCRUNTIME140") {
+            throw "glance-helper.exe still needs the Visual C++ runtime"
+          }
+          New-Item -ItemType Directory "Glance Helper" | Out-Null
+          Copy-Item $exe, scripts/claude-usage-tap.ps1, scripts/claude-usage-tap.sh, LICENSE "Glance Helper"
+          Compress-Archive "Glance Helper" glance-helper-windows-x64.zip
+
+      - name: Upload helper
+        uses: actions/upload-artifact@v4
+        with:
+          name: glance-helper-windows
+          path: glance-helper-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 7
+
   package:
-    needs: build
+    needs: [build, windows-helper]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -240,6 +289,11 @@ jobs:
         with:
           pattern: glance-apk-*
           merge-multiple: true
+          path: ${{ runner.temp }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: glance-helper-windows
           path: ${{ runner.temp }}
 
       - name: Check signers and generate update manifest
@@ -264,6 +318,7 @@ jobs:
           export VERSION TAG
           python3 - <<'PY'
           import datetime
+          import hashlib
           import json
           import os
           import pathlib
@@ -294,6 +349,8 @@ jobs:
           for abi in ("arm64-v8a", "armeabi-v7a"):
               info = json.loads((runner / f"apk-{abi}.json").read_text())
               lines.append(f"{info['sha256']}  glance-{abi}.apk")
+          helper = "glance-helper-windows-x64.zip"
+          lines.append(f"{hashlib.sha256((runner / helper).read_bytes()).hexdigest()}  {helper}")
           (runner / "SHA256SUMS").write_text("\n".join(lines) + "\n")
           PY
 
@@ -304,6 +361,7 @@ jobs:
           path: |
             ${{ runner.temp }}/glance-armeabi-v7a.apk
             ${{ runner.temp }}/glance-arm64-v8a.apk
+            ${{ runner.temp }}/glance-helper-windows-x64.zip
             ${{ runner.temp }}/manifest.json
             ${{ runner.temp }}/SHA256SUMS
           if-no-files-found: error
@@ -326,7 +384,7 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          for expected in glance-armeabi-v7a.apk glance-arm64-v8a.apk manifest.json SHA256SUMS; do
+          for expected in glance-armeabi-v7a.apk glance-arm64-v8a.apk glance-helper-windows-x64.zip manifest.json SHA256SUMS; do
             test -s "$expected"
             ls -lh "$expected"
           done
@@ -338,6 +396,7 @@ jobs:
           files: |
             dist/glance-armeabi-v7a.apk
             dist/glance-arm64-v8a.apk
+            dist/glance-helper-windows-x64.zip
             dist/manifest.json
             dist/SHA256SUMS
           fail_on_unmatched_files: true

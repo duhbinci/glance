@@ -62,13 +62,14 @@ cp ../target/release/apk/glance.apk ../dist/glance-arm64-v8a.apk
 
 ## Release verification
 
-The Android workflow (`android-release.yml`) builds both ABIs on every change and runs these checks before publishing:
+The Android workflow (`android-release.yml`) builds both ABIs and the Windows helper on every change and runs these checks before publishing:
 
 1. `scripts/verify_android_apk.py` verifies package id, version name, exact single native ABI, `minSdkVersion` 24, `targetSdkVersion` 36, non-debuggable manifest, required permissions, APK signature and signing certificate digest.
 2. The tag `vX.Y.Z` must match the workspace package version.
 3. Both ABI APKs must have the same signing certificate digest.
 4. `manifest.json` and `SHA256SUMS` are generated from the verified APK metadata and uploaded with the APKs.
-5. The release job checks all four files exist and `sha256sum --check SHA256SUMS` passes before publishing `glance-armeabi-v7a.apk`, `glance-arm64-v8a.apk`, `manifest.json` and `SHA256SUMS` together. A failed build publishes nothing.
+5. The `windows-helper` job tests the helper, builds it with a static C runtime and packs `glance-helper-windows-x64.zip` with the Claude Code status line scripts. The program is not code-signed.
+6. The release job checks all five files exist and `sha256sum --check SHA256SUMS` passes before publishing `glance-armeabi-v7a.apk`, `glance-arm64-v8a.apk`, `glance-helper-windows-x64.zip`, `manifest.json` and `SHA256SUMS` together. A failed build publishes nothing.
 
 Run the verifier locally against a built APK (use `--allow-debug` only for debug APKs):
 

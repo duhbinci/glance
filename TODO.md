@@ -209,6 +209,10 @@ The plan is in [docs/phonebox-port-plan.md](docs/phonebox-port-plan.md).
 - [x] `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -D warnings` pass (fmt clean; clippy clean for every host crate — the Linux helper crate itself only compiles on a Linux host, matching its GL-11 note)
 - [x] Commit in logical parts (seven commits: ignore rules, shared, UI, phone, helper, docs, rustix gating)
 - [x] Build and install a release APK from the commit
+- [x] Release job builds and tests the Windows helper and publishes it as a zip beside the APKs (static C runtime)
+- [x] README: install guide for the phone, the PC helper and AI usage
+- [ ] Release 0.4.0 published and its files checked
+- [ ] Fresh install from the release tried on a phone and PC that never had Glance
 
 ## GL-17: Background-thread JNI class loading
 
