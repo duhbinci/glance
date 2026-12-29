@@ -29,6 +29,17 @@ Each epic from [MILESTONES.md](MILESTONES.md) is broken into stories, and each s
   - [x] Transport card: white play button, plain previous/next icons, frosted card
   - [x] Title wraps and never cuts mid-word; the moon or sun stays clear of the text
   - [x] Album cover slot (`music-cover`)
+  - [x] Album cover as the record's label; long titles stop at two lines, clear of the buttons
+  - [x] Progress runs along the real Annapurna skyline seen from Pokhara (`scripts/annapurna_skyline.py`)
+  - [x] Layout bugs from the phone check: scrolling text direction, cut third list row, Server page overlaps, About text
+  - [x] Checked on the phone: Music, World, list rows; not yet: Server page, Settings switches and page lists
+  - [x] Time left on the left (`-03:33`, hours for long videos), "Ends at 02:39 PM" on the right, cover turns once per song, soft moving light on the ridge
+  - [x] Pages after a hidden page no longer turn blank; World buttons clear of the dial and text
+  - [x] Song shapes the mountains: helper topic `media.levels` (loudness only) and the phone drawing
+  - [x] New Windows helper installed (old one kept as `glance-helper.old.exe`); song mountains seen on the phone
+  - [ ] Claude and Codex usage seen on the phone (Claude needs `scripts/claude-usage-tap.sh` in the status line)
+  - [x] Redesigned: the cover is a record rising behind the Himalaya, the ridge is the progress bar, the sky takes the cover's colours, all controls sit together
+  - [ ] Redesign checked on the phone (phone)
   - [ ] Checked with a real track from the PC helper (phone)
 - **GL-1.6 Phone check**
   - [ ] Swipe through every page in all four phases on the phone (phone)
@@ -39,12 +50,14 @@ Each epic from [MILESTONES.md](MILESTONES.md) is broken into stories, and each s
   - [x] `scripts/make_phases.py`: day plus graded dawn, dusk and night
   - [x] `scripts/lift_horizon.py`: move the subject above the card row
   - [x] `scripts/make_blur.py`: blurred copies for the frosted cards
-- **GL-2.2 Home:** [x] Qwen pagoda and stupa art installed
+- **GL-2.2 Home:** [x] New art: Phewa Lake, Machhapuchhre and Tal Barahi, drawn by `scripts/home_scene.py` so nothing sits under the clock · [x] The old pagoda and stupa art stays on Calendar, so pages 1 and 2 differ
 - **GL-2.3 Focus:** [x] Machhapuchhre and sailboat art (agy) installed
 - **GL-2.4 Claude / AI Usages:** [x] Corrected Boudhanath stupa installed · [ ] Checked on the phone (phone)
-- **GL-2.5 Sessions:** [x] Gemini image 1 (hillside pagoda house) installed · [ ] Checked on the phone (phone)
+- **GL-2.5 Sessions:** [x] Page removed; running sessions show on AI Usages, GitHub reviews on Ship · the hillside house art is unused now
+- **GL-2.8 City art:** [x] Kathmandu redrawn and Paris added (`scripts/city_scenes.py`) · [x] Copenhagen, Hong Kong, Sydney, Bangkok, Madrid, Coral Gables and Fairfax (`scripts/city_landmarks.py`) · [ ] New York and Tokyo
+- **GL-2.9 Clock font:** [x] Outfit cut as "Glance Clock" for the large times (`scripts/clock_font.py`)
 - **GL-2.6 Ship:** [x] Gemini image 2 (pagoda house on a curved terraced hill) installed, all four phases plus blurs · [ ] Checked on the phone (phone)
-- **GL-2.7 Remaining pages:** [ ] System · [ ] Shortcuts · [ ] Music (it currently borrows the World scene)
+- **GL-2.7 Remaining pages:** [ ] System · [ ] Shortcuts · [x] Music (drawn in the app, no picture files)
 
 ## GL-3: Idle fade (removed)
 
@@ -59,7 +72,7 @@ The user asked for it to be removed on 2026-12-19.
 - [x] Remove the "Today", "Bikram Sambat" and "Weather" labels from the Home cards (card content is centred when there is no label)
 - [x] English (Gregorian) dates always in Latin digits, with an "AD" suffix (Home: `DECEMBER 2026 AD`, World: `16 December 2026 AD`)
 - [x] Bikram Sambat dates always in Devanagari digits (`पुष २०८३`)
-- [x] Time digits (clock, World big time, dial readouts) follow the Latin / Nepali setting, and only the time does
+- [x] Time and temperature digits (clock, World big time, dial readouts, Home weather) follow the Latin / Nepali setting
 - [ ] Checked on the phone (phone)
 
 ## GL-4: Clock and world correctness
@@ -67,7 +80,11 @@ The user asked for it to be removed on 2026-12-19.
 - [x] Time zone detection turned on (`jiff` `tz-system`), so the phone shows Kathmandu time instead of UTC
 - [x] A place in Home's time zone shows once, labelled "Home"
 - [x] World page text uses Mukta, so Nepali digits render (they showed "NO GLYPH")
-- [ ] All three checked on the phone (phone)
+- [x] Home shows its time zone's city instead of "Home" (`Asia/Kathmandu` reads "Kathmandu", `KTM`), including "ahead of / behind Kathmandu"
+- [x] Home gets its city art even when the city is not a saved place (it fell back to the generic skyline)
+- [ ] Own art for cities other than Kathmandu, London and Sydney (they share one skyline in different colours)
+- [ ] World page: the refresh button overlaps a dial label in portrait; "Add city" is hard to read over dark art in landscape
+- [ ] All checked on the phone (phone)
 
 ## GL-5: Calendar accounts screen
 
@@ -124,11 +141,14 @@ The plan is in [docs/phonebox-port-plan.md](docs/phonebox-port-plan.md).
 - [x] Page renamed to "AI Usages" (internal ids unchanged)
 - [x] OpenCode Go: 5-hour as the hero, Weekly and Monthly cards, "Limit reached", calm empty and error states
 - [x] Settings → API keys page: masked field, Save and Remove, shows only the last 4 characters, stored with Android Keystore AES-GCM
-- [x] Fetched at most every 5 minutes, 1 MiB response cap, no unwraps, 15 tests
+- [x] Fetched on the auto-refresh interval (GL-22), 1 MiB response cap, no unwraps, 15 tests
 - [x] The hero subtitle "updated 3…" is cut off; shorten it
 - [x] Portrait single-account layout: the "%" collides with the reset line (older bug)
 - [x] Real Claude usage via the helper's `claude_usage` module (GL-11.4)
 - [ ] Checked on the phone with a real Go key (phone)
+- [x] Multiple providers (Claude, Codex, OpenCode Go): the ones in use shown large in a fixed order, the rest as tiles; tap pins, the pill or 5 minutes returns to automatic
+- [x] Phone parses `ai.codex`; Claude-only layout removed; previews `usages-one`, `-two`, `-three`, `-pinned`, `-month`
+- [ ] Checked with real Claude and Codex data (phone)
 
 ## GL-10: GitHub with a token
 
@@ -169,6 +189,9 @@ The plan is in [docs/phonebox-port-plan.md](docs/phonebox-port-plan.md).
 - [x] Restyle the setup screens
 - [x] Portrait check for every page
 - [x] Per-page settings (show or hide, art, page options)
+- [x] Settings: one shared switch for every on/off option; pages split into Showing and Hidden lists
+- [x] Home art stays at full colour in haze, fog, cloud, rain and snow (only a storm tints it)
+- [x] Calendar page follows the Theme setting
 - [x] Add world clocks from the World page
 - [x] Remove the unused NotoSans fonts
 
@@ -214,10 +237,12 @@ Deferred findings from the similar-bug scan; fix after GL-17/GL-18 are verified.
 
 - [x] Microsoft sign-in token exchange off the UI thread (`accounts.rs::complete_microsoft_redirect`)
 - [x] `add_provisioned` no longer builds a blocking client on the UI thread
-- [ ] Device-calendar snapshot fetched off the UI thread (1 s ticker path)
-- [ ] Calendar cache JSON (≤ 4 MB) load/save off the UI thread
-- [ ] Keystore saves and mask refreshes off the UI thread (keys, provision, remote)
-- [ ] Music cover JPEG decode off the UI thread; drop the thread-local shown-cover cache
+- [x] Device-calendar snapshot fetched off the UI thread (1 s ticker path)
+- [x] Calendar cache JSON (≤ 4 MB) load/save off the UI thread
+- [x] Keystore saves and mask refreshes off the UI thread (keys, provision, remote)
+- [ ] Calendar vault Keystore calls off the UI thread (accounts screen, provisioned ICS and CalDAV)
+- [ ] Paired-helper credentials loaded off the UI thread at startup (`PairingStore::load`)
+- [x] Music cover JPEG decode off the UI thread; drop the thread-local shown-cover cache
 - [x] `shared/helper` GitHub TLS config: stop caching a permanent failure in the OnceLock
 
 ## GL-22: Auto-refresh preference and per-page refresh
@@ -225,8 +250,9 @@ Deferred findings from the similar-bug scan; fix after GL-17/GL-18 are verified.
 - [x] REFRESH section in Settings with a 1–60 min cycle control; the interval persists (`render_settings` now serializes it)
 - [x] Weather and device-calendar healthy cadences honor the interval (failure backoffs unchanged)
 - [x] Round `↻` refresh buttons on the eight network-backed pages wired to existing triggers
-- [ ] Remote/GitHub cadence follows the setting (the constant lives in `remote.rs`; fixed at 5 min for now)
-- [ ] Music/System buttons are currently a no-op (the helper pushes data; no poll entry point exists)
+- [x] GitHub and OpenCode Go cadence follows the setting (failures still wait at least 5 min)
+- [x] Music/System buttons ask the helper to resend its values, or reconnect at once
+- [ ] New cadence and buttons checked on the phone (phone)
 - [x] Checked on the phone: REFRESH control, cadences and the pairing layout verified; the `↻` glyph buttons are wired and tested but want one human glance (phone)
 
 ## GL-21: Helper stored-secrets tab (Windows Hello)

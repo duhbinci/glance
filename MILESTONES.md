@@ -17,14 +17,14 @@ Both files are updated as soon as any subtask is finished.
 | Epic | Title | Status | Summary |
 |---|---|---|---|
 | GL-1 | Apple TV page redesign | Built | Every page uses the frosted Top Shelf look with Inter. The Home, World, Focus and Claude pages were approved. The other pages were reworked after "meh" feedback. |
-| GL-2 | Page artwork | In progress | Flat Nepal scenes in four phases (day, dawn, dusk, night). Home, Focus, Sessions, Ship and Claude are new. System, Shortcuts and Music still use old art. |
+| GL-2 | Page artwork | In progress | Flat Nepal scenes in four phases (day, dawn, dusk, night). Home, Focus, Sessions, Ship and Claude are new. Music is drawn in the app with the real Annapurna skyline. System and Shortcuts still use old art. |
 | GL-3 | Idle fade (removed) | Built | Removed at the user's request; taps go straight to the controls. |
-| GL-4 | Clock and world correctness | Built | Phone time zone instead of UTC. Home and a place in the same zone show once, as "Home". Nepali digits render on the World page. |
+| GL-4 | Clock and world correctness | Built | Phone time zone instead of UTC. Home and a place in the same zone show once, named after the zone's city (Kathmandu) with that city's art. Nepali digits render on the World page. |
 | GL-5 | Calendar accounts screen | Built | Redesigned in the style of the Settings screen. |
 | GL-6 | Windows helper: data | Built | Media (GSMTC, volume) and system (CPU, RAM, disk, network, GPU through nvidia-smi) over USB with adb reverse. Code review fixes are in. Not yet run against the phone. |
 | GL-7 | Windows helper: tray app | Built | The Win32 tray app replaces the CLI (devices, pair with QR, send secret, settings, logs). Compiles and its tests pass; not yet run on the PC. |
 | GL-8 | Encrypted secret transfer | In progress (PC side built) | The helper sends API keys, calendar URLs and CalDAV logins to the phone over the pinned TLS link. The phone asks before saving. |
-| GL-9 | AI Usages page | Built | The Claude page is renamed "AI Usages" and gets an OpenCode Go card, using an API key. |
+| GL-9 | AI Usages page | Built | One "AI Usages" page for Claude, Codex and OpenCode Go: providers in use are shown large, the others as tiles that can be pinned. Needs a phone check with real data. |
 | GL-10 | GitHub with a token | Built | Ship and Sessions read GitHub with a personal access token, with the minimal permissions documented. |
 | GL-11 | Linux server helper | In progress | Server stats, downloads, recent activity and more, ported from PhoneBox feeder-rs. Downloads, media library, Claude usage and GitHub modules are built and tested; the phone parses every topic and the Server page shows downloads, activity and upcoming. The Linux binary still needs a run on a Linux machine. |
 | GL-12 | Retire PhoneBox | Blocked: user confirmation | Keep what is useful from phonebox-config, then remove the repo. |
