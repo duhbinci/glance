@@ -212,7 +212,7 @@ The plan is in [docs/phonebox-port-plan.md](docs/phonebox-port-plan.md).
 - [x] Release job builds and tests the Windows helper and publishes it as a zip beside the APKs (static C runtime)
 - [x] README: install guide for the phone, the PC helper and AI usage
 - [x] Release 0.4.0 published and its files checked
-- [ ] Release 0.4.1 published and its files checked
+- [x] Release 0.4.1 published and its files checked
 - [ ] Fresh install from the release tried on a phone and PC that never had Glance
 
 ## GL-17: Background-thread JNI class loading
