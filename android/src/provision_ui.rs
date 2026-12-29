@@ -6,7 +6,7 @@
 //! gets only a character count. Answers to the helper never contain the value.
 //!
 //! Secret store reads and writes run on the [`crate::secret_jobs`] thread, and the helper is
-//! answered only once they have finished. Calendar accounts stay on the UI thread.
+//! answered only once they have finished.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -14,11 +14,12 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use glance_calendar::{AppSettings, CalendarInfo, CredentialVault};
 use glance_client::{ProvisionEvent, ProvisionKind};
 use slint::{ComponentHandle, SharedString};
 
 use crate::GlanceApp;
-use crate::accounts::{AccountRuntime, ProvisionedAccount};
+use crate::accounts::{AccountRuntime, ProvisionedAccount, provision_account, provision_matches};
 use crate::helper_manager::{ManagerHandle, PROVISION_STALE_AFTER, ProvisionRequest};
 use crate::remote::{KeyKind, KeyStore, RemoteWorker};
 use crate::secret_store::named_secret_store;
@@ -161,86 +162,6 @@ pub fn note_for(item: &ProvisionKind) -> &'static str {
     }
 }
 
-/// Calendar side of storage, so tests do not need the Slint screens.
-pub trait CalendarSink {
-    /// True when an account for this item already exists.
-    fn exists(
-        &self,
-        item: ProvisionedAccount<'_>,
-        ics_url: Option<&str>,
-        name: Option<&str>,
-    ) -> bool;
-    /// Adds the account; the error is a fixed text without the secret.
-    fn add(
-        &self,
-        item: ProvisionedAccount<'_>,
-        name: Option<&str>,
-        secret: &str,
-        replace: bool,
-    ) -> Result<(), &'static str>;
-
-    /// Adds a CalDAV account after its login was checked off the UI thread.
-    fn add_caldav_checked(
-        &self,
-        item: ProvisionedAccount<'_>,
-        name: Option<&str>,
-        secret: &str,
-        replace: bool,
-        _calendars: &[glance_calendar::CalendarInfo],
-    ) -> Result<(), &'static str> {
-        self.add(item, name, secret, replace)
-    }
-}
-
-struct LiveCalendar<'a> {
-    ui: &'a GlanceApp,
-    accounts: &'a AccountRuntime,
-}
-
-impl CalendarSink for LiveCalendar<'_> {
-    fn exists(
-        &self,
-        item: ProvisionedAccount<'_>,
-        ics_url: Option<&str>,
-        name: Option<&str>,
-    ) -> bool {
-        self.accounts.provision_exists(item, ics_url, name)
-    }
-
-    fn add(
-        &self,
-        item: ProvisionedAccount<'_>,
-        name: Option<&str>,
-        secret: &str,
-        replace: bool,
-    ) -> Result<(), &'static str> {
-        self.accounts
-            .add_provisioned(self.ui, item, name, secret, replace)
-    }
-
-    fn add_caldav_checked(
-        &self,
-        item: ProvisionedAccount<'_>,
-        name: Option<&str>,
-        secret: &str,
-        replace: bool,
-        calendars: &[glance_calendar::CalendarInfo],
-    ) -> Result<(), &'static str> {
-        self.accounts
-            .add_provisioned_checked(self.ui, item, name, secret, replace, calendars)
-    }
-}
-
-/// Everything storing needs. The data folder is the same one the API keys page uses.
-pub struct Env<'a> {
-    /// App data folder; `None` means no private storage.
-    pub dir: Option<&'a Path>,
-    /// Calendar accounts.
-    pub calendar: &'a dyn CalendarSink,
-    /// Wakes the AI Usages and GitHub fetchers after a key changes.
-    pub worker: Option<&'a RemoteWorker>,
-}
-
 fn key_kind(target: &Target) -> Option<KeyKind> {
     match target {
         Target::OpenCodeKey => Some(KeyKind::OpenCodeGo),
@@ -249,7 +170,7 @@ fn key_kind(target: &Target) -> Option<KeyKind> {
     }
 }
 
-/// Calendar accounts live in UI thread state; every other target is only a secret file.
+/// Calendar accounts are settings plus a vault entry; every other target is only a secret file.
 fn is_secret_file(target: &Target) -> bool {
     !matches!(target, Target::IcsAccount | Target::CalDavAccount)
 }
@@ -319,50 +240,43 @@ fn calendar_item(item: &ProvisionKind) -> Option<ProvisionedAccount<'_>> {
     }
 }
 
-impl Env<'_> {
-    /// True when a value of this kind and name is already stored.
-    pub fn exists(&self, target: &Target, event: &ProvisionEvent) -> bool {
-        match target {
-            Target::OpenCodeKey | Target::GithubToken | Target::Named(_) => {
-                secret_exists(self.dir, target)
-            }
-            Target::IcsAccount | Target::CalDavAccount => {
-                let ics = matches!(target, Target::IcsAccount).then(|| event.value.expose());
-                calendar_item(&event.item)
-                    .is_some_and(|item| self.calendar.exists(item, ics, event.name.as_deref()))
-            }
-        }
-    }
+/// True when an account for this item already exists.
+fn calendar_exists(
+    settings: &AppSettings,
+    vault: &dyn CredentialVault,
+    event: &ProvisionEvent,
+) -> bool {
+    calendar_item(&event.item).is_some_and(|item| {
+        let ics = matches!(item, ProvisionedAccount::Ics).then(|| event.value.expose());
+        !provision_matches(settings, vault, item, ics, event.name.as_deref()).is_empty()
+    })
+}
 
-    /// Stores the value. The error is a fixed text that never contains the value.
-    pub fn store(
-        &self,
-        target: &Target,
-        event: &ProvisionEvent,
-        replace: bool,
-    ) -> Result<(), String> {
-        let value = event.value.expose();
-        match target {
-            Target::OpenCodeKey | Target::GithubToken | Target::Named(_) => {
-                secret_write(self.dir, self.worker, target, value)
-            }
-            Target::IcsAccount | Target::CalDavAccount => {
-                let item = calendar_item(&event.item).ok_or_else(|| UNSUPPORTED.to_owned())?;
-                self.calendar
-                    .add(item, event.name.as_deref(), value, replace)
-                    .map_err(str::to_owned)
-            }
-        }
+/// The Save tap for a calendar account, run on the secret thread like [`commit_secret`]. The
+/// `calendars` are the ones a CalDAV login found.
+fn commit_calendar(
+    settings: &mut AppSettings,
+    vault: &mut dyn CredentialVault,
+    event: &ProvisionEvent,
+    calendars: &[CalendarInfo],
+    received: Instant,
+) -> Result<(), String> {
+    if received.elapsed() >= PROVISION_STALE_AFTER {
+        return Err(TIMED_OUT.to_owned());
     }
-
-    /// Re-checks the replace rules, then stores. Used when the user taps Save.
-    pub fn commit(&self, event: &ProvisionEvent) -> Result<(), String> {
-        let target =
-            route(&event.item, event.name.as_deref()).ok_or_else(|| UNSUPPORTED.to_owned())?;
-        match decide(event.replace, self.exists(&target, event)) {
-            Decision::AlreadySet => Err(ALREADY_SET.to_owned()),
-            Decision::Show { .. } => self.store(&target, event, event.replace),
-        }
+    let item = calendar_item(&event.item).ok_or_else(|| UNSUPPORTED.to_owned())?;
+    match decide(event.replace, calendar_exists(settings, vault, event)) {
+        Decision::AlreadySet => Err(ALREADY_SET.to_owned()),
+        Decision::Show { .. } => provision_account(
+            settings,
+            vault,
+            item,
+            event.name.as_deref(),
+            event.value.expose(),
+            event.replace,
+            calendars,
+        )
+        .map_err(str::to_owned),
     }
 }
 
@@ -389,7 +303,7 @@ struct Queue {
 }
 
 struct PendingSave {
-    receiver: std::sync::mpsc::Receiver<Result<Vec<glance_calendar::CalendarInfo>, &'static str>>,
+    receiver: std::sync::mpsc::Receiver<Result<Vec<CalendarInfo>, &'static str>>,
 }
 
 struct Shared {
@@ -404,19 +318,6 @@ struct Shared {
 /// Keeps the polling timer alive.
 pub struct ProvisionRuntime {
     _timer: slint::Timer,
-}
-
-fn with_env<R>(shared: &Shared, ui: &GlanceApp, f: impl FnOnce(&Env<'_>) -> R) -> R {
-    let calendar = LiveCalendar {
-        ui,
-        accounts: &shared.accounts,
-    };
-    let env = Env {
-        dir: shared.dir.as_deref(),
-        calendar: &calendar,
-        worker: shared.worker.as_ref(),
-    };
-    f(&env)
 }
 
 fn show(ui: &GlanceApp, request: &ProvisionRequest, replacing: bool, waiting: usize) {
@@ -461,35 +362,29 @@ fn advance(ui: &GlanceApp, shared: &Rc<Shared>) {
             request.reply.answer(Err(UNSUPPORTED));
             continue;
         };
-        if is_secret_file(&target) {
-            check_secret(ui, shared, request, target);
-            return;
-        }
-        let exists = with_env(shared, ui, |env| env.exists(&target, &request.event));
-        match decide(request.event.replace, exists) {
-            Decision::AlreadySet => request.reply.answer(Err(ALREADY_SET)),
-            Decision::Show { replacing } => {
-                let mut queue = shared.queue.borrow_mut();
-                show(ui, &request, replacing, queue.waiting.len());
-                queue.current = Some(Current {
-                    request,
-                    stage: Stage::Ready,
-                });
-                return;
-            }
-        }
+        check_existing(ui, shared, request, target);
+        return;
     }
 }
 
 /// Holds the request off screen while the secret thread looks for an existing value.
-fn check_secret(ui: &GlanceApp, shared: &Rc<Shared>, request: ProvisionRequest, target: Target) {
+fn check_existing(ui: &GlanceApp, shared: &Rc<Shared>, request: ProvisionRequest, target: Target) {
     ui.set_provision_open(false);
+    let event = (!is_secret_file(&target)).then(|| request.event.clone());
     shared.queue.borrow_mut().current = Some(Current {
         request,
         stage: Stage::Checking,
     });
-    let dir = shared.dir.clone();
     let done_shared = shared.clone();
+    if let Some(event) = event {
+        shared.accounts.with_vault(
+            ui,
+            move |settings, vault| calendar_exists(settings, vault, &event),
+            move |ui, exists| checked(ui, &done_shared, exists),
+        );
+        return;
+    }
+    let dir = shared.dir.clone();
     let weak = ui.as_weak();
     let queued = crate::secret_jobs::submit(
         move || secret_exists(dir.as_deref(), &target),
@@ -565,71 +460,43 @@ fn poll_pending_save(ui: &GlanceApp, shared: &Rc<Shared>) {
         }
     };
     shared.pending_save.borrow_mut().take();
-    finish(ui, shared, |request| {
-        if request.received.elapsed() >= PROVISION_STALE_AFTER {
-            return Err(TIMED_OUT.to_owned());
-        }
-        let calendars = outcome.map_err(str::to_owned)?;
-        let item = calendar_item(&request.event.item).ok_or_else(|| UNSUPPORTED.to_owned())?;
-        with_env(shared, ui, |env| {
-            env.calendar
-                .add_caldav_checked(
-                    item,
-                    request.event.name.as_deref(),
-                    request.event.value.expose(),
-                    request.event.replace,
-                    &calendars,
-                )
-                .map_err(str::to_owned)
-        })
-    });
+    match outcome {
+        Ok(calendars) => save_calendar(ui, shared, calendars),
+        Err(error) => saved(ui, shared, Some(Err(error.to_owned()))),
+    }
 }
 
-fn finish(
-    ui: &GlanceApp,
-    shared: &Rc<Shared>,
-    decide_answer: impl FnOnce(&ProvisionRequest) -> Result<(), String>,
-) {
-    let Some(current) = shared.queue.borrow_mut().current.take() else {
-        return;
+/// Adds the calendar account of the request being saved off the UI thread, then answers.
+fn save_calendar(ui: &GlanceApp, shared: &Rc<Shared>, calendars: Vec<CalendarInfo>) {
+    let (event, received) = {
+        let queue = shared.queue.borrow();
+        let Some(current) = queue.current.as_ref() else {
+            return;
+        };
+        (current.request.event.clone(), current.request.received)
     };
-    let request = current.request;
-    let result = if !request.reply.is_open() {
-        Err(TIMED_OUT.to_owned())
-    } else {
-        decide_answer(&request)
-    };
-    request
-        .reply
-        .answer(result.as_ref().map(|_| ()).map_err(String::as_str));
-    advance(ui, shared);
+    let done_shared = shared.clone();
+    shared.accounts.with_vault(
+        ui,
+        move |settings, vault| commit_calendar(settings, vault, &event, &calendars, received),
+        move |ui, result| {
+            if matches!(result, Some(Ok(()))) {
+                done_shared.accounts.provisioned(ui);
+            }
+            saved(ui, &done_shared, result);
+        },
+    );
 }
 
-/// Saves a key or named secret off the UI thread and answers when it is done. Returns false for
-/// anything the caller has to answer itself: calendar items, and requests already dead.
-fn save_secret(ui: &GlanceApp, shared: &Rc<Shared>) -> bool {
-    let (target, event, received) = {
-        let mut queue = shared.queue.borrow_mut();
-        let Some(current) = queue.current.as_mut() else {
-            return false;
+/// Saves a key or named secret off the UI thread and answers when it is done.
+fn save_secret(ui: &GlanceApp, shared: &Rc<Shared>, target: Target) {
+    let (event, received) = {
+        let queue = shared.queue.borrow();
+        let Some(current) = queue.current.as_ref() else {
+            return;
         };
-        let request = &current.request;
-        let Some(target) = route(&request.event.item, request.event.name.as_deref()) else {
-            return false;
-        };
-        if !is_secret_file(&target)
-            || !request.reply.is_open()
-            || request.received.elapsed() >= PROVISION_STALE_AFTER
-        {
-            return false;
-        }
-        current.stage = Stage::Saving;
         // The copy's value is wiped when the job drops it.
-        (
-            target,
-            current.request.event.clone(),
-            current.request.received,
-        )
+        (current.request.event.clone(), current.request.received)
     };
     let dir = shared.dir.clone();
     let worker = shared.worker.clone();
@@ -646,11 +513,62 @@ fn save_secret(ui: &GlanceApp, shared: &Rc<Shared>) -> bool {
     if queued.is_err() {
         saved(ui, shared, None);
     }
-    true
 }
 
-/// Answers the request being saved. The store has finished, so its result is the truth even if
-/// the stale limit passed meanwhile.
+/// Checks a CalDAV login on a thread of its own; [`poll_pending_save`] picks up the answer.
+fn check_login(shared: &Rc<Shared>, server: String, username: String, password: String) {
+    let password = glance_calendar::SecretString::new(password);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    // A failed spawn drops the sender, which the poll reports as unavailable.
+    let _ = std::thread::Builder::new().spawn(move || {
+        let outcome = glance_calendar::BlockingHttpClient::new()
+            .map_err(|_| "calendar server unavailable")
+            .and_then(|client| {
+                glance_calendar::check_caldav_account(
+                    &client,
+                    &server,
+                    &username,
+                    password.as_str(),
+                )
+                .map_err(|error| crate::accounts::provision_caldav_error(&error))
+            });
+        let _ = sender.send(outcome);
+    });
+    *shared.pending_save.borrow_mut() = Some(PendingSave { receiver });
+}
+
+/// The Save tap: starts saving the request on screen, or answers it when it is already dead.
+fn save_current(ui: &GlanceApp, shared: &Rc<Shared>) {
+    let (target, item, value) = {
+        let mut queue = shared.queue.borrow_mut();
+        let Some(current) = queue.current.as_mut() else {
+            return;
+        };
+        if current.stage != Stage::Ready {
+            return;
+        }
+        current.stage = Stage::Saving;
+        let request = &current.request;
+        let alive = request.reply.is_open() && request.received.elapsed() < PROVISION_STALE_AFTER;
+        let target = route(&request.event.item, request.event.name.as_deref());
+        (
+            target.filter(|_| alive),
+            request.event.item.clone(),
+            request.event.value.clone(),
+        )
+    };
+    match (target, item) {
+        (None, _) => saved(ui, shared, Some(Err(TIMED_OUT.to_owned()))),
+        (Some(_), ProvisionKind::Caldav { server, username }) => {
+            check_login(shared, server, username, value.expose().to_owned());
+        }
+        (Some(Target::IcsAccount), _) => save_calendar(ui, shared, Vec::new()),
+        (Some(target), _) => save_secret(ui, shared, target),
+    }
+}
+
+/// Answers the request on screen and moves on. After a save the store has finished, so its result
+/// is the truth even if the stale limit passed meanwhile.
 fn saved(ui: &GlanceApp, shared: &Rc<Shared>, result: Option<Result<(), String>>) {
     let Some(current) = shared.queue.borrow_mut().current.take() else {
         return;
@@ -699,69 +617,7 @@ fn wire(ui: &GlanceApp, shared: &Rc<Shared>) {
         let shared = shared.clone();
         ui.on_provision_save(move || {
             let Some(ui) = weak.upgrade() else { return };
-            if shared.pending_save.borrow().is_some() {
-                return;
-            }
-            let caldav = {
-                let queue = shared.queue.borrow();
-                let Some(current) = queue.current.as_ref() else {
-                    return;
-                };
-                if current.stage != Stage::Ready {
-                    return;
-                }
-                let request = &current.request;
-                let ready =
-                    request.reply.is_open() && request.received.elapsed() < PROVISION_STALE_AFTER;
-                match (&request.event.item, ready) {
-                    (ProvisionKind::Caldav { server, username }, true) => {
-                        let exists = with_env(&shared, &ui, |env| {
-                            env.exists(&Target::CalDavAccount, &request.event)
-                        });
-                        match decide(request.event.replace, exists) {
-                            Decision::Show { .. } => Some((server.clone(), username.clone())),
-                            Decision::AlreadySet => None,
-                        }
-                    }
-                    _ => None,
-                }
-            };
-            let Some((server, username)) = caldav else {
-                if save_secret(&ui, &shared) {
-                    return;
-                }
-                finish(&ui, &shared, |request| {
-                    if request.received.elapsed() >= PROVISION_STALE_AFTER {
-                        return Err(TIMED_OUT.to_owned());
-                    }
-                    with_env(&shared, &ui, |env| env.commit(&request.event))
-                });
-                return;
-            };
-            let password = {
-                let queue = shared.queue.borrow();
-                let Some(current) = queue.current.as_ref() else {
-                    return;
-                };
-                glance_calendar::SecretString::new(current.request.event.value.expose().to_owned())
-            };
-            let (sender, receiver) = std::sync::mpsc::channel();
-            // A failed spawn drops the sender, which the poll reports as unavailable.
-            let _ = std::thread::Builder::new().spawn(move || {
-                let outcome = glance_calendar::BlockingHttpClient::new()
-                    .map_err(|_| "calendar server unavailable")
-                    .and_then(|client| {
-                        glance_calendar::check_caldav_account(
-                            &client,
-                            &server,
-                            &username,
-                            password.as_str(),
-                        )
-                        .map_err(|error| crate::accounts::provision_caldav_error(&error))
-                    });
-                let _ = sender.send(outcome);
-            });
-            *shared.pending_save.borrow_mut() = Some(PendingSave { receiver });
+            save_current(&ui, &shared);
         });
     }
     {
@@ -775,10 +631,10 @@ fn wire(ui: &GlanceApp, shared: &Rc<Shared>) {
                 .current
                 .as_ref()
                 .is_some_and(|current| current.stage != Stage::Ready);
-            if busy || shared.pending_save.borrow().is_some() {
+            if busy {
                 return;
             }
-            finish(&ui, &shared, |_| Err(DECLINED.to_owned()));
+            saved(&ui, &shared, Some(Err(DECLINED.to_owned())));
         });
     }
 }
@@ -809,7 +665,6 @@ pub fn preview(ui: &GlanceApp) {
 mod tests {
     use super::*;
     use glance_client::SecretText;
-    use std::cell::RefCell as Cell;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use crate::cli::Options;
@@ -837,35 +692,10 @@ mod tests {
         }
     }
 
-    #[derive(Default)]
-    struct FakeCalendar {
-        existing: bool,
-        added: Cell<Vec<(String, Option<String>, bool)>>,
-    }
-
-    impl CalendarSink for FakeCalendar {
-        fn exists(&self, _: ProvisionedAccount<'_>, _: Option<&str>, _: Option<&str>) -> bool {
-            self.existing
-        }
-
-        fn add(
-            &self,
-            item: ProvisionedAccount<'_>,
-            name: Option<&str>,
-            _secret: &str,
-            replace: bool,
-        ) -> Result<(), &'static str> {
-            let kind = match item {
-                ProvisionedAccount::Ics => "ics".to_owned(),
-                ProvisionedAccount::CalDav { server, username } => {
-                    format!("caldav {server} {username}")
-                }
-            };
-            self.added
-                .borrow_mut()
-                .push((kind, name.map(str::to_owned), replace));
-            Ok(())
-        }
+    /// Saves like a tap on Save would.
+    fn commit(dir: Option<&Path>, event: &ProvisionEvent) -> Result<(), String> {
+        let target = route(&event.item, event.name.as_deref()).unwrap();
+        commit_secret(dir, None, &target, event, Instant::now())
     }
 
     fn event(
@@ -984,25 +814,20 @@ mod tests {
     fn api_keys_go_to_the_api_keys_page_stores() {
         let _snapshot = crate::secret_jobs::snapshot_test_lock();
         let dir = TempDir::new();
-        let calendar = FakeCalendar::default();
-        let env = Env {
-            dir: Some(&dir.0),
-            calendar: &calendar,
-            worker: None,
-        };
-        env.commit(&event(
-            ProvisionKind::OpencodeApiKey,
-            None,
-            "sk-opencode-1234",
-            false,
-        ))
+        commit(
+            Some(&dir.0),
+            &event(
+                ProvisionKind::OpencodeApiKey,
+                None,
+                "sk-opencode-1234",
+                false,
+            ),
+        )
         .unwrap();
-        env.commit(&event(
-            ProvisionKind::GithubToken,
-            None,
-            "ghp_token5678",
-            false,
-        ))
+        commit(
+            Some(&dir.0),
+            &event(ProvisionKind::GithubToken, None, "ghp_token5678", false),
+        )
         .unwrap();
         let keys = KeyStore::new(Some(&dir.0));
         assert_eq!(
@@ -1017,33 +842,27 @@ mod tests {
             files(&dir.0),
             vec!["github-token.txt", "opencode-go-key.txt"]
         );
-        assert!(calendar.added.borrow().is_empty());
     }
 
     #[test]
     fn named_secrets_use_their_own_files() {
         let dir = TempDir::new();
-        let calendar = FakeCalendar::default();
-        let env = Env {
-            dir: Some(&dir.0),
-            calendar: &calendar,
-            worker: None,
-        };
-        env.commit(&event(
-            ProvisionKind::ClaudeApiKey,
-            Some("Work"),
-            "sk-ant-1",
-            false,
-        ))
+        commit(
+            Some(&dir.0),
+            &event(ProvisionKind::ClaudeApiKey, Some("Work"), "sk-ant-1", false),
+        )
         .unwrap();
-        env.commit(&event(
-            ProvisionKind::Generic {
-                name: "weather.api-key".into(),
-            },
-            None,
-            "w-1",
-            false,
-        ))
+        commit(
+            Some(&dir.0),
+            &event(
+                ProvisionKind::Generic {
+                    name: "weather.api-key".into(),
+                },
+                None,
+                "w-1",
+                false,
+            ),
+        )
         .unwrap();
         assert_eq!(
             files(&dir.0),
@@ -1060,25 +879,15 @@ mod tests {
     fn existing_values_need_replace() {
         let _snapshot = crate::secret_jobs::snapshot_test_lock();
         let dir = TempDir::new();
-        let calendar = FakeCalendar::default();
-        let env = Env {
-            dir: Some(&dir.0),
-            calendar: &calendar,
-            worker: None,
-        };
-        env.commit(&event(
-            ProvisionKind::GithubToken,
-            None,
-            "ghp_old11111",
-            false,
-        ))
+        commit(
+            Some(&dir.0),
+            &event(ProvisionKind::GithubToken, None, "ghp_old11111", false),
+        )
         .unwrap();
-        let again = env.commit(&event(
-            ProvisionKind::GithubToken,
-            None,
-            "ghp_new22222",
-            false,
-        ));
+        let again = commit(
+            Some(&dir.0),
+            &event(ProvisionKind::GithubToken, None, "ghp_new22222", false),
+        );
         assert_eq!(again, Err(ALREADY_SET.to_owned()));
         assert_eq!(
             KeyStore::new(Some(&dir.0))
@@ -1087,12 +896,10 @@ mod tests {
                 .as_str(),
             "ghp_old11111"
         );
-        env.commit(&event(
-            ProvisionKind::GithubToken,
-            None,
-            "ghp_new22222",
-            true,
-        ))
+        commit(
+            Some(&dir.0),
+            &event(ProvisionKind::GithubToken, None, "ghp_new22222", true),
+        )
         .unwrap();
         assert_eq!(
             KeyStore::new(Some(&dir.0))
@@ -1104,108 +911,89 @@ mod tests {
         // Named secrets follow the same rule.
         let claude =
             |value: &str, replace| event(ProvisionKind::ClaudeApiKey, None, value, replace);
-        env.commit(&claude("one", false)).unwrap();
+        commit(Some(&dir.0), &claude("one", false)).unwrap();
         assert_eq!(
-            env.commit(&claude("two", false)),
+            commit(Some(&dir.0), &claude("two", false)),
             Err(ALREADY_SET.to_owned())
         );
-        env.commit(&claude("two", true)).unwrap();
+        commit(Some(&dir.0), &claude("two", true)).unwrap();
     }
 
     #[test]
-    fn calendar_items_go_through_the_accounts_flow() {
-        let dir = TempDir::new();
-        let calendar = FakeCalendar::default();
-        let env = Env {
-            dir: Some(&dir.0),
-            calendar: &calendar,
-            worker: None,
+    fn calendar_items_become_accounts_with_their_secret_in_the_vault() {
+        let mut settings = AppSettings::default();
+        let mut vault = glance_calendar::MemoryVault::new();
+        let mut commit = |settings: &mut AppSettings, event: &ProvisionEvent, received| {
+            commit_calendar(settings, &mut vault, event, &[], received)
         };
-        env.commit(&event(
-            ProvisionKind::CalendarIcsUrl,
-            None,
-            "https://cal.example/a.ics",
-            false,
-        ))
-        .unwrap();
-        env.commit(&event(
-            ProvisionKind::Caldav {
+        let link = |replace| {
+            let url = "https://cal.example/a.ics";
+            event(ProvisionKind::CalendarIcsUrl, None, url, replace)
+        };
+        let login = |replace| {
+            let item = ProvisionKind::Caldav {
                 server: "https://dav.example/".into(),
                 username: "me".into(),
-            },
-            Some("Work"),
-            "app-password",
-            true,
-        ))
-        .unwrap();
+            };
+            event(item, Some("Work"), "app-password", replace)
+        };
+        let now = Instant::now();
+        let stale = now - PROVISION_STALE_AFTER;
         assert_eq!(
-            *calendar.added.borrow(),
-            vec![
-                ("ics".to_owned(), None, false),
-                (
-                    "caldav https://dav.example/ me".to_owned(),
-                    Some("Work".to_owned()),
-                    true
-                ),
-            ]
+            commit(&mut settings, &link(false), stale),
+            Err(TIMED_OUT.to_owned())
         );
-        assert!(files(&dir.0).is_empty());
-        let existing = FakeCalendar {
-            existing: true,
-            ..FakeCalendar::default()
-        };
-        let env = Env {
-            dir: Some(&dir.0),
-            calendar: &existing,
-            worker: None,
-        };
-        let refused = env.commit(&event(
-            ProvisionKind::CalendarIcsUrl,
-            None,
-            "https://cal.example/a.ics",
-            false,
-        ));
-        assert_eq!(refused, Err(ALREADY_SET.to_owned()));
-        assert!(existing.added.borrow().is_empty());
+        assert!(settings.accounts.is_empty());
+        for item in [link(false), login(false)] {
+            assert_eq!(commit(&mut settings, &item, now), Ok(()));
+        }
+        assert_eq!(settings.accounts.len(), 2);
+        for item in [link(false), login(false)] {
+            assert_eq!(
+                commit(&mut settings, &item, now),
+                Err(ALREADY_SET.to_owned())
+            );
+        }
+        for item in [link(true), login(true)] {
+            assert_eq!(commit(&mut settings, &item, now), Ok(()));
+        }
+        assert_eq!(settings.accounts.len(), 2);
+        let secrets: Vec<String> = settings
+            .accounts
+            .iter()
+            .map(|account| {
+                vault
+                    .load(&account.id)
+                    .unwrap()
+                    .unwrap()
+                    .as_str()
+                    .to_owned()
+            })
+            .collect();
+        assert_eq!(secrets, ["https://cal.example/a.ics", "app-password"]);
     }
 
     #[test]
-    fn unknown_kinds_and_missing_storage_are_refused_without_the_value() {
+    fn missing_storage_and_bad_keys_are_refused_without_the_value() {
         let _snapshot = crate::secret_jobs::snapshot_test_lock();
-        let calendar = FakeCalendar::default();
-        let env = Env {
-            dir: None,
-            calendar: &calendar,
-            worker: None,
-        };
-        assert_eq!(
-            env.commit(&event(ProvisionKind::Unknown, None, "SECRET-VALUE", true)),
-            Err(UNSUPPORTED.to_owned())
-        );
-        let error = env
-            .commit(&event(
-                ProvisionKind::GithubToken,
-                None,
-                "SECRET-VALUE",
-                true,
-            ))
-            .unwrap_err();
+        let error = commit(
+            None,
+            &event(ProvisionKind::GithubToken, None, "SECRET-VALUE", true),
+        )
+        .unwrap_err();
         assert!(!error.contains("SECRET-VALUE"));
         // A rejected key is explained without echoing it.
         let dir = TempDir::new();
-        let env = Env {
-            dir: Some(&dir.0),
-            calendar: &calendar,
-            worker: None,
-        };
-        let error = env
-            .commit(&event(
+        let error = commit(
+            Some(&dir.0),
+            &event(
                 ProvisionKind::GithubToken,
                 None,
                 "SECRET VALUE with spaces",
                 true,
-            ))
-            .unwrap_err();
+            ),
+        )
+        .unwrap_err();
         assert!(!error.contains("SECRET"));
         assert!(files(&dir.0).is_empty());
     }
@@ -1392,7 +1180,7 @@ mod tests {
     }
 
     #[test]
-    fn save_stores_calendar_items_through_the_accounts_sink() {
+    fn save_adds_a_calendar_account_and_answers_ok() {
         let dir = TempDir::new();
         let ui = test_ui();
         let shared = queue_shared(&dir.0, &ui);
@@ -1407,9 +1195,19 @@ mod tests {
         );
         shared.queue.borrow_mut().waiting.push_back(request);
         advance(&ui, &shared);
+        settle();
+        assert!(ui.get_provision_open());
         ui.invoke_provision_save();
+        // Not reported until the vault has it; a second tap adds nothing.
+        ui.invoke_provision_save();
+        assert!(answers.try_recv().is_err());
+        settle();
         assert_eq!(answers.try_recv().unwrap(), (1, Ok(())));
+        assert!(answers.try_recv().is_err());
         assert!(!ui.get_provision_open());
+        assert_eq!(slint::Model::row_count(&ui.get_accounts()), 1);
+        let saved = AppSettings::load(&dir.0.join("calendar-accounts.json")).unwrap();
+        assert_eq!(saved.accounts.len(), 1);
     }
 
     #[test]

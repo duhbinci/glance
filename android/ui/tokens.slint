@@ -28,7 +28,7 @@ export global Tokens {
     out property <string> font-sans: "Inter";
     out property <string> font-mono: "Noto Sans Mono";
     out property <string> font-deva: "Mukta";
-    // Large times: a cut of Outfit (scripts/clock_font.py). It has no Devanagari digits, and
+    // Large times: a cut of Inter with a centred colon (scripts/clock_font.py). It has no Devanagari digits, and
     // only Latin ones parse as a number.
     public pure function font-clock(digits: string) -> string {
         digits.is-float() ? "Glance Clock" : root.font-deva

@@ -1,8 +1,10 @@
 //! Crest line of the Music page's mountain range.
 //!
 //! It starts as the Annapurna range seen from Pokhara, and the song shapes the mountains: by its
-//! loudness where that is known, and by a guess of its own (quiet and loud sections drawn from
-//! its name) where it was not heard yet. One song's range morphs into the next.
+//! loudness where that is known from an earlier play, and by a guess of its own (quiet and loud
+//! sections drawn from its name) where it was not heard yet. Each song gets one range when it
+//! starts and keeps it to the end, so only the progress moves. One song's range morphs into the
+//! next.
 
 use std::cell::RefCell;
 use std::fmt::Write as _;
@@ -39,6 +41,10 @@ const JOIN: usize = 4;
 /// How long one range takes to become the next.
 const MORPH: Duration = Duration::from_millis(900);
 const MORPH_STEP: Duration = Duration::from_millis(33);
+/// The loudness of an earlier play may arrive this long after the song itself.
+const SETTLE: Duration = Duration::from_secs(3);
+/// Known parts that make loudness an earlier play, not the start of this one.
+const PLAYED_BEFORE: usize = BINS / 2;
 
 /// Loudness (0..1) guessed for each point of a song nobody has heard here yet: a soft start and
 /// end, and quiet and loud sections in between. The same song always gets the same guess.
@@ -164,9 +170,55 @@ fn path(width: f32, height: f32, crest: &ModelRc<f32>) -> String {
     path
 }
 
+/// The one range a song keeps while it plays.
+struct Range {
+    title: String,
+    artist: String,
+    crest: Vec<f32>,
+    /// Shaped by an earlier play, or too late for one to change it.
+    fixed: bool,
+    since: Instant,
+}
+
+impl Range {
+    fn new(title: &str, artist: &str, bins: &[Option<u8>], now: Instant) -> Self {
+        let fixed = played_before(bins);
+        Self {
+            title: title.to_owned(),
+            artist: artist.to_owned(),
+            crest: crest(title, artist, if fixed { bins } else { &[] }),
+            fixed,
+            since: now,
+        }
+    }
+
+    fn is_for(&self, title: &str, artist: &str) -> bool {
+        self.title == title && self.artist == artist
+    }
+
+    /// Takes the loudness of an earlier play if it comes right after the song started.
+    fn settle(&mut self, bins: &[Option<u8>], now: Instant) {
+        if self.fixed {
+            return;
+        }
+        if now.duration_since(self.since) > SETTLE {
+            self.fixed = true;
+        } else if played_before(bins) {
+            self.crest = crest(&self.title, &self.artist, bins);
+            self.fixed = true;
+        }
+    }
+}
+
+fn played_before(bins: &[Option<u8>]) -> bool {
+    bins.iter().flatten().count() >= PLAYED_BEFORE
+}
+
 /// The change from one range to the next.
 #[derive(Default)]
 struct Morph {
+    /// Range of the last song shown; it survives a short loss of the helper.
+    range: Option<Range>,
     timer: Timer,
     target: Vec<f32>,
     /// A song's range is on screen, so the next one has something to come from.
@@ -183,11 +235,23 @@ fn set(ui: &GlanceApp, crest: Vec<f32>) {
 
 /// Shows the range of a song (title, artist, loudness); `None` shows Annapurna.
 pub fn show(ui: &GlanceApp, song: Option<(&str, &str, &[Option<u8>])>) {
-    let target = song.map_or_else(
-        || ANNAPURNA.to_vec(),
-        |(title, artist, bins)| crest(title, artist, bins),
-    );
     STATE.with_borrow_mut(|state| {
+        let target = song.map_or_else(
+            || ANNAPURNA.to_vec(),
+            |(title, artist, bins)| {
+                let now = Instant::now();
+                match &mut state.range {
+                    Some(range) if range.is_for(title, artist) => {
+                        range.settle(bins, now);
+                        range.crest.clone()
+                    }
+                    range => range
+                        .insert(Range::new(title, artist, bins, now))
+                        .crest
+                        .clone(),
+                }
+            },
+        );
         let from: Vec<f32> = ui.get_music_crest().iter().collect();
         // Called every second: only a changed range is worth drawing again.
         let current = if state.timer.running() {
@@ -274,6 +338,35 @@ mod tests {
             );
             assert!((low..=high).contains(&shaped[point]), "point {point}");
         }
+    }
+
+    #[test]
+    fn a_song_keeps_its_range_while_it_is_heard() {
+        let start = Instant::now();
+        let mut range = Range::new("One", "A", &[], start);
+        let first = range.crest.clone();
+        let mut bins = vec![None; BINS];
+        for second in 0..BINS {
+            bins[second] = Some((second * 37 % 90) as u8);
+            range.settle(&bins, start + Duration::from_secs(second as u64));
+            assert_eq!(range.crest, first, "second {second}");
+        }
+    }
+
+    #[test]
+    fn an_earlier_play_shapes_the_range_only_at_the_start() {
+        let start = Instant::now();
+        let bins: Vec<Option<u8>> = (0..BINS).map(|bin| Some((bin * 7 % 90) as u8)).collect();
+        let shaped = crest("One", "A", &bins);
+        assert_eq!(Range::new("One", "A", &bins, start).crest, shaped);
+
+        let mut soon = Range::new("One", "A", &[], start);
+        soon.settle(&bins, start + Duration::from_secs(1));
+        assert_eq!(soon.crest, shaped);
+
+        let mut late = Range::new("One", "A", &[], start);
+        late.settle(&bins, start + SETTLE + Duration::from_secs(1));
+        assert_eq!(late.crest, crest("One", "A", &[]));
     }
 
     #[test]

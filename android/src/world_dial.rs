@@ -107,7 +107,7 @@ pub fn phase_style(phase: &str) -> PhaseStyle {
 }
 
 /// Cities with their own skyline, as `CityScene` in `scene-cities.slint` names them.
-const DRAWN_SCENES: [&str; 8] = [
+const DRAWN_SCENES: [&str; 10] = [
     "london",
     "sydney",
     "copenhagen",
@@ -116,6 +116,8 @@ const DRAWN_SCENES: [&str; 8] = [
     "madrid",
     "coralgables",
     "fairfax",
+    "newyork",
+    "tokyo",
 ];
 
 /// Background scene key for a city, `generic` when it has no art of its own.
@@ -129,6 +131,10 @@ pub fn scene_for(code: &str, place_scene: &str) -> &'static str {
         "kathmandu"
     } else if code.eq_ignore_ascii_case("PAR") {
         "paris"
+    } else if code.eq_ignore_ascii_case("NYC") {
+        "newyork"
+    } else if code.eq_ignore_ascii_case("TYO") {
+        "tokyo"
     } else {
         "generic"
     }
@@ -141,9 +147,7 @@ pub fn accent_for(code: &str, name: &str, place_scene: &str) -> Rgb {
     }
     match code.to_ascii_uppercase().as_str() {
         "DEL" => Rgb::new(0xE0, 0x8A, 0x5B),
-        "NYC" => Rgb::new(0x5B, 0x8D, 0xEF),
         "HKG" => Rgb::new(0x3F, 0xB8, 0xA0),
-        "TYO" => Rgb::new(0xE5, 0x6B, 0x8A),
         _ => {
             let text = if code.is_empty() { name } else { code };
             let mut hash: u32 = 2_166_136_261;
@@ -1955,22 +1959,16 @@ mod tests {
             Rgb::new(0xE0, 0x8A, 0x5B)
         );
         assert_eq!(
-            accent_for("NYC", "New York", "generic"),
-            Rgb::new(0x5B, 0x8D, 0xEF)
-        );
-        assert_eq!(
             accent_for("HKG", "Hong Kong", "generic"),
             Rgb::new(0x3F, 0xB8, 0xA0)
-        );
-        assert_eq!(
-            accent_for("TYO", "Tokyo", "generic"),
-            Rgb::new(0xE5, 0x6B, 0x8A)
         );
         assert_eq!(scene_for("KTM", "generic"), "kathmandu");
         assert_eq!(scene_for("LON", "london"), "london");
         assert_eq!(scene_for("SYD", "sydney"), "sydney");
         assert_eq!(scene_for("PAR", "generic"), "paris");
         assert_eq!(scene_for("BKK", "bangkok"), "bangkok");
+        assert_eq!(scene_for("NYC", "generic"), "newyork");
+        assert_eq!(scene_for("TYO", "generic"), "tokyo");
         assert_eq!(scene_for("DEL", "generic"), "generic");
         assert_eq!(scene_for("ZZZ", "generic"), "generic");
         assert_eq!(
@@ -1980,5 +1978,6 @@ mod tests {
         assert_eq!(accent_for("KTM", "Home", "generic"), DEFAULT_ACCENT);
         assert_eq!(accent_for("LON", "London", "london"), DEFAULT_ACCENT);
         assert_eq!(accent_for("SYD", "Sydney", "sydney"), DEFAULT_ACCENT);
+        assert_eq!(accent_for("NYC", "New York", "generic"), DEFAULT_ACCENT);
     }
 }

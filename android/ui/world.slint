@@ -306,12 +306,14 @@ export component WorldPage inherits Rectangle {
     private property <length> weather-size: (root.portrait ? 18px : 17px) * root.ts;
     private property <length> diff-size: 15px * root.ts;
 
+    // Mukta has tall lines of its own. Landscape adds nothing to them, so the weather line ends
+    // well above the buttons beside the city name.
     VerticalLayout {
         x: root.right-x;
         y: root.right-y;
         width: root.right-w;
         height: self.preferred-height;
-        spacing: 5px * root.s;
+        spacing: (root.portrait ? 5px : 7px) * root.s;
 
         Text {
             text: root.world-weekday;
@@ -319,7 +321,7 @@ export component WorldPage inherits Rectangle {
             font-size: root.weekday-size;
             font-weight: 700;
             letter-spacing: 1px * root.ts;
-            line-height-factor: 1.25;
+            line-height-factor: root.portrait ? 1.25 : 1.0;
             color: root.info-ink;
             wrap: no-wrap;
             overflow: clip;
@@ -330,7 +332,7 @@ export component WorldPage inherits Rectangle {
             font-family: Tokens.font-deva;
             font-size: root.date-size;
             font-weight: 700;
-            line-height-factor: 1.2;
+            line-height-factor: root.portrait ? 1.2 : 1.0;
             color: root.info-ink;
             wrap: word-wrap;
             vertical-stretch: 0;
@@ -341,7 +343,7 @@ export component WorldPage inherits Rectangle {
             font-family: Tokens.font-deva;
             font-size: root.weather-size;
             font-weight: 600;
-            line-height-factor: 1.4;
+            line-height-factor: root.portrait ? 1.4 : 1.0;
             color: root.info-ink;
             wrap: word-wrap;
             vertical-stretch: 0;
@@ -363,7 +365,7 @@ export component WorldPage inherits Rectangle {
 
     if !root.portrait: Text {
         x: root.info-left;
-        y: root.info-top + root.clock-stack + 2px * root.s + 34px * root.ts;
+        y: root.info-top + root.clock-stack + 6px * root.s + 34px * root.ts;
         width: root.width - root.info-left * 2;
         text: root.world-diff;
         font-family: Tokens.font-deva;
@@ -378,7 +380,7 @@ export component WorldPage inherits Rectangle {
         x: root.info-left;
         y: root.portrait
             ? 468px * root.s
-            : root.info-top + root.clock-stack + 2px * root.s;
+            : root.info-top + root.clock-stack + 6px * root.s;
         text: root.world-city;
         height: (root.portrait ? 36px : 32px) * root.ts;
         vertical-alignment: center;

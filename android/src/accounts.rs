@@ -9,9 +9,8 @@ use std::time::Duration;
 
 use glance_calendar::{
     AccountRow, AppSettings, CalendarError, CalendarRow, CredentialVault, MicrosoftSignInStart,
-    SecretString, SettingsView, SyncReport, TimeRange, add_caldav_account,
-    add_caldav_account_checked, add_ics_account, add_microsoft_account, begin_microsoft_sign_in,
-    remove_account, set_calendar_prefs, sync_all,
+    SecretString, SettingsView, SyncReport, TimeRange, add_caldav_account_checked, add_ics_account,
+    add_microsoft_account, begin_microsoft_sign_in, remove_account, set_calendar_prefs, sync_all,
 };
 use glance_core::Timestamp;
 use slint::{Color, ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
@@ -102,63 +101,54 @@ fn open_browser(_url: &str) -> bool {
 }
 
 /// Credential vault backed by the platform SecretStore file, one encrypted map for all calendars.
-struct CalendarVault {
-    store: Box<dyn SecretStore>,
-    entries: HashMap<String, SecretString>,
-    loaded: bool,
+///
+/// Every call reads or writes the file, which may take long, so use it off the UI thread: through
+/// [`AccountRuntime::with_vault`] or on the sync worker. It keeps no copy, so two of them never
+/// undo each other's changes.
+#[derive(Debug)]
+pub(crate) struct CalendarVault {
+    dir: PathBuf,
 }
 
-impl std::fmt::Debug for CalendarVault {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("CalendarVault")
-            .field("entries", &self.entries.len())
-            .finish()
-    }
-}
+/// Held during a change, so sync and the secret thread cannot both start from the same old map.
+static VAULT_CHANGE: Mutex<()> = Mutex::new(());
 
 impl CalendarVault {
     fn open(dir: &Path) -> Self {
-        let _ = std::fs::create_dir_all(dir);
         Self {
-            store: default_secret_store(dir),
-            entries: HashMap::new(),
-            loaded: false,
+            dir: dir.to_path_buf(),
         }
     }
 
-    fn ensure_loaded(&mut self) -> Result<(), CalendarError> {
-        if self.loaded {
-            return Ok(());
-        }
+    fn file(&self) -> Box<dyn SecretStore> {
+        let _ = std::fs::create_dir_all(&self.dir);
+        default_secret_store(&self.dir)
+    }
+
+    fn read(&self) -> Result<HashMap<String, String>, CalendarError> {
         let text = self
-            .store
+            .file()
             .load()
             .map_err(|error| CalendarError::Storage(error.to_string()))?;
-        if let Some(text) = text {
-            if text.len() > 256 * 1024 {
-                return Err(CalendarError::TooLarge);
-            }
-            let raw: HashMap<String, String> = serde_json::from_str(&text)
-                .map_err(|_| CalendarError::Storage("credential vault is invalid".to_owned()))?;
-            self.entries = raw
-                .into_iter()
-                .map(|(key, value)| (key, SecretString::new(value)))
-                .collect();
+        let Some(text) = text else {
+            return Ok(HashMap::new());
+        };
+        if text.len() > 256 * 1024 {
+            return Err(CalendarError::TooLarge);
         }
-        self.loaded = true;
-        Ok(())
+        serde_json::from_str(&text)
+            .map_err(|_| CalendarError::Storage("credential vault is invalid".to_owned()))
     }
 
-    fn persist(&self) -> Result<(), CalendarError> {
-        let raw: HashMap<&str, &str> = self
-            .entries
-            .iter()
-            .map(|(key, value)| (key.as_str(), value.as_str()))
-            .collect();
-        let text = serde_json::to_string(&raw)
+    fn change(&self, edit: impl FnOnce(&mut HashMap<String, String>)) -> Result<(), CalendarError> {
+        let _change = VAULT_CHANGE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut entries = self.read()?;
+        edit(&mut entries);
+        let text = serde_json::to_string(&entries)
             .map_err(|_| CalendarError::Storage("cannot encode credential vault".to_owned()))?;
-        self.store
+        self.file()
             .save(&text)
             .map_err(|error| CalendarError::Storage(error.to_string()))
     }
@@ -166,36 +156,124 @@ impl CalendarVault {
 
 impl CredentialVault for CalendarVault {
     fn store(&mut self, account_id: &str, secret: &SecretString) -> Result<(), CalendarError> {
-        self.ensure_loaded()?;
-        self.entries.insert(account_id.to_owned(), secret.clone());
-        self.persist()
+        self.change(|entries| {
+            entries.insert(account_id.to_owned(), secret.as_str().to_owned());
+        })
     }
 
-    fn load(&self, _account_id: &str) -> Result<Option<SecretString>, CalendarError> {
-        // Loading may happen through an immutable reference in the provider layer; use a fresh
-        // read so the vault does not need interior mutability.
-        let text = self
-            .store
-            .load()
-            .map_err(|error| CalendarError::Storage(error.to_string()))?;
-        let Some(text) = text else {
-            return Ok(None);
-        };
-        if text.len() > 256 * 1024 {
-            return Err(CalendarError::TooLarge);
-        }
-        let raw: HashMap<String, String> = serde_json::from_str(&text)
-            .map_err(|_| CalendarError::Storage("credential vault is invalid".to_owned()))?;
-        Ok(raw
-            .get(_account_id)
-            .map(|value| SecretString::new(value.clone())))
+    fn load(&self, account_id: &str) -> Result<Option<SecretString>, CalendarError> {
+        Ok(self.read()?.remove(account_id).map(SecretString::new))
     }
 
     fn remove(&mut self, account_id: &str) -> Result<(), CalendarError> {
-        self.ensure_loaded()?;
-        self.entries.remove(account_id);
-        self.persist()
+        self.change(|entries| {
+            entries.remove(account_id);
+        })
     }
+}
+
+/// Brings the account changes a background job made (`base` to `after`) into the settings, which
+/// the user may have edited meanwhile. Their edits win over the job's.
+fn merge_accounts(current: &mut AppSettings, base: &AppSettings, after: AppSettings) {
+    current.accounts.retain(|account| {
+        base.account(&account.id).is_none() || after.account(&account.id).is_some()
+    });
+    for mut account in after.accounts {
+        let Some(old) = base.account(&account.id) else {
+            if current.account(&account.id).is_none()
+                && let Err(error) = current.add_account(account)
+            {
+                crate::logs::record("calendar", message_for_error(&error));
+            }
+            continue;
+        };
+        // Gone from `current`: the user removed it.
+        let Some(mine) = current.account_mut(&account.id) else {
+            continue;
+        };
+        if mine.label != old.label {
+            account.label.clone_from(&mine.label);
+        }
+        if mine.enabled != old.enabled {
+            account.enabled = mine.enabled;
+        }
+        if mine.calendars != old.calendars {
+            account.calendars.clone_from(&mine.calendars);
+        }
+        *mine = account;
+    }
+}
+
+/// Runs `job` on the secret thread with a copy of the settings and the vault. Back on the UI
+/// thread its account changes are merged in, then `done` runs with its result, or with `None` if
+/// the job was lost. Jobs run in the order they were submitted.
+fn with_vault<T: Send + 'static>(
+    ui: &GlanceApp,
+    state: &Rc<RefCell<AccountState>>,
+    job: impl FnOnce(&mut AppSettings, &mut CalendarVault) -> T + Send + 'static,
+    done: impl FnOnce(&GlanceApp, Option<T>) + 'static,
+) {
+    let (base, dir) = {
+        let state = state.borrow();
+        (state.settings.clone(), state.vault_dir())
+    };
+    let mut after = base.clone();
+    let state = state.clone();
+    let weak = ui.as_weak();
+    let done = Rc::new(RefCell::new(Some(done)));
+    let later = done.clone();
+    let queued = crate::secret_jobs::submit(
+        move || {
+            let result = job(&mut after, &mut CalendarVault::open(&dir));
+            (after, result)
+        },
+        move |outcome| {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            let result = outcome.map(|(after, result)| {
+                merge_accounts(&mut state.borrow_mut().settings, &base, after);
+                result
+            });
+            let done = later.borrow_mut().take();
+            if let Some(done) = done {
+                done(&ui, result);
+            }
+        },
+    );
+    if queued.is_err() {
+        let done = done.borrow_mut().take();
+        if let Some(done) = done {
+            done(ui, None);
+        }
+    }
+}
+
+/// Shows the outcome of adding an account and saves the settings when it worked.
+fn finish_add(
+    ui: &GlanceApp,
+    state: &Rc<RefCell<AccountState>>,
+    added: Option<Result<String, CalendarError>>,
+    message: &str,
+) {
+    let mut guard = state.borrow_mut();
+    guard.adding = false;
+    let added =
+        added.unwrap_or_else(|| Err(CalendarError::Storage("secret storage stopped".to_owned())));
+    match added {
+        Ok(id) => {
+            guard.selected_account = id;
+            guard.message = message.to_owned();
+            guard.select_default();
+            guard.persist();
+        }
+        Err(error) => {
+            let message = message_for_error(&error);
+            crate::logs::record("calendar", &message);
+            guard.message = message;
+        }
+    }
+    apply_to_ui(ui, &guard);
 }
 
 struct PendingCaldav {
@@ -224,7 +302,8 @@ struct PendingSignIn {
 struct AccountState {
     path: PathBuf,
     settings: AppSettings,
-    vault: CalendarVault,
+    /// An account is being written to the vault; a second tap is ignored.
+    adding: bool,
     selected_account: String,
     message: String,
     pending: Option<MicrosoftSignInStart>,
@@ -242,6 +321,14 @@ struct AccountState {
 }
 
 impl AccountState {
+    fn vault_dir(&self) -> PathBuf {
+        self.path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default()
+            .join(VAULT_DIR)
+    }
+
     fn persist(&mut self) {
         crate::calendar_cache::update_settings(&self.settings);
         if self.read_only {
@@ -553,13 +640,16 @@ fn run_sync(
         account.enabled && !matches!(account.provider, glance_calendar::ProviderKind::Device)
     });
     if !needs_network {
+        // Device-only accounts have no credentials, so the vault is not read.
+        let mut vault = CalendarVault::open(&guard.vault_dir());
         let result = match glance_calendar::BlockingHttpClient::new() {
-            Ok(client) => {
-                let AccountState {
-                    settings, vault, ..
-                } = guard;
-                Ok(sync_all(settings, vault, &client, now, range))
-            }
+            Ok(client) => Ok(sync_all(
+                &mut guard.settings,
+                &mut vault,
+                &client,
+                now,
+                range,
+            )),
             Err(error) => Err(CalendarError::Http(error)),
         };
         finish_sync(ui, guard, result);
@@ -567,16 +657,12 @@ fn run_sync(
     }
     guard.busy = true;
     apply_to_ui(ui, guard);
-    let settings = guard.settings.clone();
-    let data_dir = guard
-        .path
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_default();
+    let base = guard.settings.clone();
+    let mut settings = base.clone();
+    let vault_dir = guard.vault_dir();
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let mut settings = settings;
-        let mut vault = CalendarVault::open(&data_dir.join(VAULT_DIR));
+        let mut vault = CalendarVault::open(&vault_dir);
         let result = match glance_calendar::BlockingHttpClient::new() {
             Ok(client) => Ok(sync_all(&mut settings, &mut vault, &client, now, range)),
             Err(error) => Err(CalendarError::Http(error)),
@@ -612,7 +698,7 @@ fn run_sync(
         guard.pending_sync = None;
         guard.busy = false;
         let (settings, result) = outcome;
-        guard.settings = settings;
+        merge_accounts(&mut guard.settings, &base, settings);
         finish_sync(&ui, &mut guard, result);
         stop_timer.stop();
     });
@@ -689,54 +775,69 @@ fn exchange_microsoft_tokens(
     tokens.to_vault_json()
 }
 
-/// Applies a finished token exchange to the account screen on the UI thread.
+/// Applies a finished token exchange to the account screen. Tokens are stored first, off the UI
+/// thread.
 fn finish_microsoft_redirect(
     ui: &GlanceApp,
-    guard: &mut AccountState,
-    pending: &MicrosoftSignInStart,
+    state: &Rc<RefCell<AccountState>>,
+    pending: MicrosoftSignInStart,
     outcome: TokenExchange,
 ) {
-    match outcome {
+    let error = match outcome {
         TokenExchange::Unavailable(error) => {
             let message = message_for_error(&CalendarError::Http(error));
             crate::logs::record("calendar", &message);
+            let mut guard = state.borrow_mut();
             guard.message = message;
-            apply_to_ui(ui, guard);
+            apply_to_ui(ui, &guard);
             return;
         }
-        TokenExchange::Failed(error) => {
-            guard.pending = None;
-            guard.pending_until = None;
-            let message = message_for_error(&error);
-            crate::logs::record("calendar", &message);
-            guard.message = message;
-        }
+        TokenExchange::Failed(error) => error,
         TokenExchange::Tokens(serialized) => {
-            let stored = guard
-                .vault
-                .store(&pending.account_id, &SecretString::new(serialized));
-            match stored {
-                Ok(()) => {
-                    if let Some(account) = guard.settings.account_mut(&pending.account_id) {
-                        account.status = glance_calendar::AccountStatus::Ready { last_sync: None };
+            let id = pending.account_id;
+            let job_id = id.clone();
+            let state = state.clone();
+            let handle = state.clone();
+            with_vault(
+                ui,
+                &handle,
+                move |_, vault| vault.store(&job_id, &SecretString::new(serialized)),
+                move |ui, stored| {
+                    let stored = stored.unwrap_or_else(|| {
+                        Err(CalendarError::Storage("secret storage stopped".to_owned()))
+                    });
+                    match stored {
+                        Ok(()) => finish_sign_in(ui, &mut state.borrow_mut(), &id),
+                        Err(error) => fail_sign_in(ui, &mut state.borrow_mut(), &error),
                     }
-                    guard.pending = None;
-                    guard.pending_until = None;
-                    guard.sign_in_url.clear();
-                    guard.message = "Microsoft account signed in".to_owned();
-                    guard.selected_account = pending.account_id.clone();
-                    guard.persist();
-                }
-                Err(error) => {
-                    guard.pending = None;
-                    guard.pending_until = None;
-                    let message = message_for_error(&error);
-                    crate::logs::record("calendar", &message);
-                    guard.message = message;
-                }
-            }
+                },
+            );
+            return;
         }
+    };
+    fail_sign_in(ui, &mut state.borrow_mut(), &error);
+}
+
+fn finish_sign_in(ui: &GlanceApp, guard: &mut AccountState, account_id: &str) {
+    if let Some(account) = guard.settings.account_mut(account_id) {
+        account.status = glance_calendar::AccountStatus::Ready { last_sync: None };
     }
+    guard.pending = None;
+    guard.pending_until = None;
+    guard.sign_in_url.clear();
+    guard.message = "Microsoft account signed in".to_owned();
+    guard.selected_account = account_id.to_owned();
+    guard.persist();
+    guard.select_default();
+    apply_to_ui(ui, guard);
+}
+
+fn fail_sign_in(ui: &GlanceApp, guard: &mut AccountState, error: &CalendarError) {
+    guard.pending = None;
+    guard.pending_until = None;
+    let message = message_for_error(error);
+    crate::logs::record("calendar", &message);
+    guard.message = message;
     guard.select_default();
     apply_to_ui(ui, guard);
 }
@@ -823,7 +924,8 @@ fn complete_microsoft_redirect(
         let Some(pending) = guard.pending_sign_in.take() else {
             return;
         };
-        finish_microsoft_redirect(&ui, &mut guard, &pending.start, outcome);
+        drop(guard);
+        finish_microsoft_redirect(&ui, &state, pending.start, outcome);
         if let Some(timer) = timer_weak.upgrade() {
             timer.stop();
         }
@@ -875,7 +977,7 @@ fn start_poll(
     });
 }
 
-/// Checks a CalDAV login off the UI thread, then adds the account on the UI thread.
+/// Checks a CalDAV login and adds the account, both off the UI thread.
 fn start_caldav_add(
     ui: &GlanceApp,
     state: &Rc<RefCell<AccountState>>,
@@ -941,46 +1043,38 @@ fn start_caldav_add(
         let Some(pending) = guard.pending_caldav.take() else {
             return;
         };
-        guard.busy = false;
-        match outcome {
-            Ok(calendars) => {
-                let result = {
-                    let AccountState {
-                        settings, vault, ..
-                    } = &mut *guard;
-                    glance_calendar::add_caldav_account_checked(
-                        settings,
-                        vault,
-                        &pending.label,
-                        &pending.server,
-                        &pending.username,
-                        &pending.password,
-                        &calendars,
-                    )
-                };
-                match result {
-                    Ok(id) => {
-                        guard.selected_account = id;
-                        guard.message = "CalDAV account added".to_owned();
-                        guard.select_default();
-                        guard.persist();
-                    }
-                    Err(error) => {
-                        let message = message_for_error(&error);
-                        crate::logs::record("calendar", &message);
-                        guard.message = message;
-                    }
-                }
-            }
-            Err(message) => {
-                crate::logs::record("calendar", &message);
-                guard.message = message;
-            }
-        }
-        apply_to_ui(&ui, &guard);
         if let Some(timer) = timer_weak.upgrade() {
             timer.stop();
         }
+        guard.busy = false;
+        let calendars = match outcome {
+            Ok(calendars) => calendars,
+            Err(message) => {
+                crate::logs::record("calendar", &message);
+                guard.message = message;
+                apply_to_ui(&ui, &guard);
+                return;
+            }
+        };
+        guard.adding = true;
+        drop(guard);
+        let done_state = state.clone();
+        with_vault(
+            &ui,
+            &state,
+            move |settings, vault| {
+                add_caldav_account_checked(
+                    settings,
+                    vault,
+                    &pending.label,
+                    &pending.server,
+                    &pending.username,
+                    &pending.password,
+                    &calendars,
+                )
+            },
+            move |ui, added| finish_add(ui, &done_state, added, "CalDAV account added"),
+        );
     });
 }
 
@@ -1013,7 +1107,7 @@ pub enum ProvisionedAccount<'a> {
 
 /// Ids of the accounts a provisioned item would replace: the same CalDAV server and user, the
 /// same ICS link, or (when the helper sent a name) the same label as that name.
-fn provision_matches(
+pub(crate) fn provision_matches(
     settings: &AppSettings,
     vault: &dyn CredentialVault,
     item: ProvisionedAccount<'_>,
@@ -1092,37 +1186,10 @@ fn finish_provision_account(
     Ok(())
 }
 
-/// Adds the account, then removes the ones it replaces. Error texts are fixed strings: calendar
-/// errors can quote the URL, which is a secret.
-fn provision_account(
-    settings: &mut AppSettings,
-    vault: &mut dyn CredentialVault,
-    transport: Option<&dyn glance_calendar::HttpTransport>,
-    item: ProvisionedAccount<'_>,
-    name: Option<&str>,
-    secret: &str,
-    replace: bool,
-) -> Result<(), &'static str> {
-    let ics_url = matches!(item, ProvisionedAccount::Ics).then_some(secret);
-    let old = provision_matches(settings, &*vault, item, ics_url, name);
-    let label = provision_label(item, name);
-    let added = match item {
-        ProvisionedAccount::Ics => add_ics_account(settings, vault, label, secret)
-            .map(|_| ())
-            .map_err(|_| "invalid calendar link"),
-        ProvisionedAccount::CalDav { server, username } => {
-            let transport = transport.ok_or("calendar server unavailable")?;
-            add_caldav_account(settings, vault, transport, label, server, username, secret)
-                .map(|_| ())
-                .map_err(|error| provision_caldav_error(&error))
-        }
-    };
-    finish_provision_account(settings, vault, old, replace, added)
-}
-
-/// Same as [`provision_account`] for CalDAV accounts whose login was checked on a background
-/// thread, so saving never blocks the UI.
-fn provision_account_checked(
+/// Adds the account, then removes the ones it replaces. A CalDAV login must have been checked, and
+/// its `calendars` fetched, before. Error texts are fixed strings: calendar errors can quote the
+/// URL, which is a secret.
+pub(crate) fn provision_account(
     settings: &mut AppSettings,
     vault: &mut dyn CredentialVault,
     item: ProvisionedAccount<'_>,
@@ -1148,78 +1215,55 @@ fn provision_account_checked(
 }
 
 impl AccountRuntime {
-    /// True when a calendar account for this provisioned item already exists.
-    pub fn provision_exists(
-        &self,
-        item: ProvisionedAccount<'_>,
-        ics_url: Option<&str>,
-        name: Option<&str>,
-    ) -> bool {
-        self._state.try_borrow().is_ok_and(|guard| {
-            !provision_matches(&guard.settings, &guard.vault, item, ics_url, name).is_empty()
-        })
-    }
-
-    /// Adds a provisioned ICS or CalDAV account through the same functions as the Calendar
-    /// Accounts screen, saves it and refreshes that screen. The error is a fixed text.
-    ///
-    /// CalDAV logins are verified off the UI thread, so they only save through
-    /// [`Self::add_provisioned_checked`]; calling this for one returns the server-unavailable
-    /// error without touching the network.
-    pub fn add_provisioned(
+    /// Runs `job` with the accounts and their vault off the UI thread; see [`with_vault`].
+    pub(crate) fn with_vault<T: Send + 'static>(
         &self,
         ui: &GlanceApp,
-        item: ProvisionedAccount<'_>,
-        name: Option<&str>,
-        secret: &str,
-        replace: bool,
-    ) -> Result<(), &'static str> {
-        let mut guard = self
-            ._state
-            .try_borrow_mut()
-            .map_err(|_| "calendar accounts are busy")?;
-        let AccountState {
-            settings, vault, ..
-        } = &mut *guard;
-        let result = provision_account(settings, vault, None, item, name, secret, replace);
-        if result.is_ok() {
-            guard.message = "Account added from your PC".to_owned();
-            guard.select_default();
-            guard.persist();
-            crate::calendar_cache::request_refresh();
-        }
-        apply_to_ui(ui, &guard);
-        result
+        job: impl FnOnce(&mut AppSettings, &mut CalendarVault) -> T + Send + 'static,
+        done: impl FnOnce(&GlanceApp, Option<T>) + 'static,
+    ) {
+        with_vault(ui, &self._state, job, done);
     }
 
-    /// Adds a provisioned CalDAV account using calendars already fetched off the UI thread.
-    pub fn add_provisioned_checked(
-        &self,
-        ui: &GlanceApp,
-        item: ProvisionedAccount<'_>,
-        name: Option<&str>,
-        secret: &str,
-        replace: bool,
-        calendars: &[glance_calendar::CalendarInfo],
-    ) -> Result<(), &'static str> {
-        let mut guard = self
-            ._state
-            .try_borrow_mut()
-            .map_err(|_| "calendar accounts are busy")?;
-        let AccountState {
-            settings, vault, ..
-        } = &mut *guard;
-        let result =
-            provision_account_checked(settings, vault, item, name, secret, replace, calendars);
-        if result.is_ok() {
-            guard.message = "Account added from your PC".to_owned();
-            guard.select_default();
-            guard.persist();
-            crate::calendar_cache::request_refresh();
-        }
+    /// Saves and shows the accounts after a provisioned one was added.
+    pub(crate) fn provisioned(&self, ui: &GlanceApp) {
+        let mut guard = self._state.borrow_mut();
+        guard.message = "Account added from your PC".to_owned();
+        guard.select_default();
+        guard.persist();
+        crate::calendar_cache::request_refresh();
         apply_to_ui(ui, &guard);
-        result
     }
+}
+
+/// Moves ICS links that an older version kept in the settings file into the vault.
+fn migrate_links(ui: &GlanceApp, state: &Rc<RefCell<AccountState>>) {
+    let old = state.borrow().settings.accounts.iter().any(|account| {
+        matches!(
+            account.config,
+            glance_calendar::ProviderConfig::Ics { url: Some(_) }
+        )
+    });
+    if !old {
+        return;
+    }
+    let done_state = state.clone();
+    with_vault(
+        ui,
+        state,
+        |settings, vault| glance_calendar::migrate_ics_urls(settings, vault),
+        move |_, moved| match moved {
+            Some(Ok(_)) => done_state.borrow_mut().persist(),
+            Some(Err(error)) => {
+                crate::logs::record(
+                    "calendar",
+                    format!("Could not move ICS links into the vault: {error}"),
+                );
+                eprintln!("Glance: could not move ICS links into the vault: {error}");
+            }
+            None => crate::logs::record("calendar", "Could not move ICS links into the vault"),
+        },
+    );
 }
 
 /// Wires calendar account callbacks and loads persisted accounts without touching the network.
@@ -1230,7 +1274,7 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
         .or_else(crate::storage::app_data_dir)
         .unwrap_or_else(|| std::env::temp_dir().join("glance-calendar-data"));
     let path = data_dir.join(ACCOUNT_FILE);
-    let mut settings = match AppSettings::load(&path) {
+    let settings = match AppSettings::load(&path) {
         Ok(settings) => settings,
         Err(error) => {
             crate::logs::record(
@@ -1241,28 +1285,6 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
             AppSettings::default()
         }
     };
-    let mut vault = CalendarVault::open(&data_dir.join(VAULT_DIR));
-    if options.at.is_none() {
-        match glance_calendar::migrate_ics_urls(&mut settings, &mut vault) {
-            Ok(0) => {}
-            Ok(_) => {
-                if let Err(error) = settings.save(&path) {
-                    crate::logs::record(
-                        "calendar",
-                        format!("Could not save migrated calendar accounts: {error}"),
-                    );
-                    eprintln!("Glance: could not save migrated calendar accounts: {error}");
-                }
-            }
-            Err(error) => {
-                crate::logs::record(
-                    "calendar",
-                    format!("Could not move ICS links into the vault: {error}"),
-                );
-                eprintln!("Glance: could not move ICS links into the vault: {error}");
-            }
-        }
-    }
     if options.at.is_some() {
         crate::calendar_cache::init_blocking(&data_dir);
     } else {
@@ -1272,7 +1294,7 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
     let state = Rc::new(RefCell::new(AccountState {
         path,
         settings,
-        vault,
+        adding: false,
         selected_account: String::new(),
         message: String::new(),
         pending: None,
@@ -1292,6 +1314,9 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
         let client_id = guard.settings.microsoft_client_id().to_owned();
         ui.set_client_id_input(SharedString::from(client_id.as_str()));
         apply_to_ui(ui, &guard);
+    }
+    if !state.borrow().read_only {
+        migrate_links(ui, &state);
     }
     let phone_timer = Rc::new(Timer::default());
     if !state.borrow().read_only && crate::calendar_source::reads_block() {
@@ -1545,7 +1570,7 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
                     Ok(guard) => guard,
                     Err(_) => return,
                 };
-                if guard.busy || guard.pending_caldav.is_some() {
+                if guard.busy || guard.adding || guard.pending_caldav.is_some() {
                     return;
                 }
                 guard.busy = true;
@@ -1563,32 +1588,27 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
             let Some(ui) = weak.upgrade() else {
                 return;
             };
+            {
+                let Ok(mut guard) = state.try_borrow_mut() else {
+                    return;
+                };
+                if guard.adding {
+                    return;
+                }
+                guard.adding = true;
+            }
             let label = label.to_string();
             let url = url.to_string();
-            let mut guard = match state.try_borrow_mut() {
-                Ok(guard) => guard,
-                Err(_) => return,
-            };
-            let result = {
-                let AccountState {
-                    settings, vault, ..
-                } = &mut *guard;
-                add_ics_account(settings, vault, &label, &url)
-            };
-            match result {
-                Ok(id) => {
-                    guard.selected_account = id;
-                    guard.message = "ICS link added; tap Sync now to fetch events".to_owned();
-                    guard.select_default();
-                    guard.persist();
-                }
-                Err(error) => {
-                    let message = message_for_error(&error);
-                    crate::logs::record("calendar", &message);
-                    guard.message = message;
-                }
-            }
-            apply_to_ui(&ui, &guard);
+            let done_state = state.clone();
+            with_vault(
+                &ui,
+                &state,
+                move |settings, vault| add_ics_account(settings, vault, &label, &url),
+                move |ui, added| {
+                    let message = "ICS link added; tap Sync now to fetch events";
+                    finish_add(ui, &done_state, added, message);
+                },
+            );
         });
     }
 
@@ -1628,22 +1648,21 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> AccountRuntime {
                 return;
             };
             let account_id = account_id.to_string();
-            let mut guard = match state.try_borrow_mut() {
-                Ok(guard) => guard,
-                Err(_) => return,
-            };
-            let removed = {
-                let AccountState {
-                    settings, vault, ..
-                } = &mut *guard;
-                remove_account(settings, vault, &account_id)
-            };
-            if removed {
-                guard.message = "Account removed".to_owned();
-                guard.persist();
-            }
-            guard.select_default();
-            apply_to_ui(&ui, &guard);
+            let done_state = state.clone();
+            with_vault(
+                &ui,
+                &state,
+                move |settings, vault| remove_account(settings, vault, &account_id),
+                move |ui, removed| {
+                    let mut guard = done_state.borrow_mut();
+                    if removed == Some(true) {
+                        guard.message = "Account removed".to_owned();
+                        guard.persist();
+                    }
+                    guard.select_default();
+                    apply_to_ui(ui, &guard);
+                },
+            );
         });
     }
 
@@ -1872,7 +1891,7 @@ mod tests {
         let url = "https://cal.example/secret-token/a.ics";
         let item = ProvisionedAccount::Ics;
         assert!(provision_matches(&settings, &vault, item, Some(url), None).is_empty());
-        provision_account(&mut settings, &mut vault, None, item, None, url, false).unwrap();
+        provision_account(&mut settings, &mut vault, item, None, url, false, &[]).unwrap();
         assert_eq!(settings.accounts.len(), 1);
         assert_eq!(settings.accounts[0].label, "Calendar link");
         let first = settings.accounts[0].id.clone();
@@ -1889,7 +1908,7 @@ mod tests {
             vec![first.clone()]
         );
         // Replacing adds the new account first and then removes the old one.
-        provision_account(&mut settings, &mut vault, None, item, None, url, true).unwrap();
+        provision_account(&mut settings, &mut vault, item, None, url, true, &[]).unwrap();
         assert_eq!(settings.accounts.len(), 1);
         assert_ne!(settings.accounts[0].id, first);
     }
@@ -1907,7 +1926,7 @@ mod tests {
             name: "Work".to_owned(),
             color: Some("#1e7a3a".to_owned()),
         }];
-        provision_account_checked(
+        provision_account(
             &mut settings,
             &mut vault,
             item,
@@ -1927,7 +1946,7 @@ mod tests {
             vec![id.clone()]
         );
         // Replacing swaps in a fresh account with the same label.
-        provision_account_checked(
+        provision_account(
             &mut settings,
             &mut vault,
             item,
@@ -1954,31 +1973,31 @@ mod tests {
         let error = provision_account(
             &mut settings,
             &mut vault,
-            None,
             ProvisionedAccount::Ics,
             None,
             "ftp://cal.example/SECRET-TOKEN.ics",
             false,
+            &[],
         )
         .unwrap_err();
         assert!(!error.contains("SECRET-TOKEN"));
         assert!(settings.accounts.is_empty());
         let caldav = ProvisionedAccount::CalDav {
-            server: "https://dav.example/",
+            server: "not a server",
             username: "me",
         };
-        assert_eq!(
-            provision_account(
-                &mut settings,
-                &mut vault,
-                None,
-                caldav,
-                None,
-                "SECRET-PW",
-                false
-            ),
-            Err("calendar server unavailable")
-        );
+        let error = provision_account(
+            &mut settings,
+            &mut vault,
+            caldav,
+            None,
+            "SECRET-PW",
+            false,
+            &[],
+        )
+        .unwrap_err();
+        assert!(!error.contains("SECRET-PW"));
+        assert!(settings.accounts.is_empty());
     }
 
     #[test]
@@ -2014,6 +2033,83 @@ mod tests {
         assert!(disk.contains("acct-1"));
         vault.remove("acct-1").unwrap();
         assert!(vault.load("acct-1").unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn two_open_vaults_keep_each_others_changes() {
+        let dir = temp_data_dir("two-vaults");
+        let (mut sync, mut screen) = (CalendarVault::open(&dir), CalendarVault::open(&dir));
+        sync.store("work", &SecretString::new("old")).unwrap();
+        screen.store("home", &SecretString::new("link")).unwrap();
+        sync.store("work", &SecretString::new("new")).unwrap();
+        screen.remove("home").unwrap();
+        assert_eq!(screen.load("work").unwrap().unwrap().as_str(), "new");
+        assert!(sync.load("home").unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn merging_a_job_keeps_what_the_user_changed_meanwhile() {
+        let account = |label: &str| glance_calendar::AccountSettings::ics(label).unwrap();
+        let mut base = AppSettings::default();
+        for label in ["edited", "removed by user", "removed by job"] {
+            base.add_account(account(label)).unwrap();
+        }
+        let id = |index: usize| base.accounts[index].id.clone();
+        let (edited, by_user, by_job) = (id(0), id(1), id(2));
+
+        let mut after = base.clone();
+        after.remove_account(&by_job);
+        after.account_mut(&edited).unwrap().status =
+            glance_calendar::AccountStatus::Ready { last_sync: None };
+        after.add_account(account("added by job")).unwrap();
+
+        let mut current = base.clone();
+        current.remove_account(&by_user);
+        current.account_mut(&edited).unwrap().enabled = false;
+        current.add_account(account("added by user")).unwrap();
+
+        merge_accounts(&mut current, &base, after);
+        let labels: Vec<&str> = current
+            .accounts
+            .iter()
+            .map(|account| account.label.as_str())
+            .collect();
+        assert_eq!(labels, ["edited", "added by user", "added by job"]);
+        let kept = current.account(&edited).unwrap();
+        assert!(!kept.enabled);
+        assert_eq!(
+            kept.status,
+            glance_calendar::AccountStatus::Ready { last_sync: None }
+        );
+    }
+
+    #[test]
+    fn old_ics_links_move_into_the_vault_after_the_start() {
+        let dir = temp_data_dir("migrate");
+        let path = dir.join(ACCOUNT_FILE);
+        let url = "https://example.invalid/old.ics";
+        let mut settings = AppSettings::default();
+        let mut account = glance_calendar::AccountSettings::ics("Old").unwrap();
+        account.config = ProviderConfig::Ics {
+            url: Some(url.to_owned()),
+        };
+        let id = account.id.clone();
+        settings.add_account(account).unwrap();
+        settings.save(&path).unwrap();
+
+        let ui = test_ui();
+        let options = Options {
+            data_dir: Some(dir.clone()),
+            ..Options::default()
+        };
+        let runtime = attach(&ui, &options);
+        crate::secret_jobs::settle();
+        let vault = CalendarVault::open(&dir.join(VAULT_DIR));
+        assert_eq!(vault.load(&id).unwrap().unwrap().as_str(), url);
+        assert!(!std::fs::read_to_string(&path).unwrap().contains(url));
+        drop(runtime);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2090,7 +2186,7 @@ mod tests {
         let calendars = selected_calendar_rows(&AccountState {
             path: PathBuf::new(),
             settings,
-            vault: CalendarVault::open(&std::env::temp_dir()),
+            adding: false,
             selected_account: view.accounts[0].id.clone(),
             message: String::new(),
             pending: None,
@@ -2242,6 +2338,7 @@ mod tests {
             .id
             .to_string();
         ui.invoke_remove_account(microsoft_id.into());
+        crate::secret_jobs::settle();
         assert_eq!(ui.get_accounts().row_count(), 1);
         assert_eq!(ui.get_status_message().as_str(), "Account removed");
 
@@ -2250,9 +2347,11 @@ mod tests {
             "Holidays".into(),
             "https://example.invalid/holidays.ics".into(),
         );
+        crate::secret_jobs::settle();
         assert!(ui.get_status_message().as_str().contains("ICS link added"));
         assert_eq!(ui.get_accounts().row_count(), 2);
         ui.invoke_add_ics("Bad".into(), "ftp://example.invalid/x".into());
+        crate::secret_jobs::settle();
         assert!(!ui.get_status_message().as_str().contains("ICS link added"));
 
         ui.invoke_add_phone_account("google".into());

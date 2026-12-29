@@ -39,6 +39,9 @@ Each epic from [MILESTONES.md](MILESTONES.md) is broken into stories, and each s
   - [x] New Windows helper installed (old one kept as `glance-helper.old.exe`); song mountains seen on the phone
   - [ ] Claude and Codex usage seen on the phone (Claude needs `scripts/claude-usage-tap.sh` in the status line)
   - [x] Redesigned: the cover is a record rising behind the Himalaya, the ridge is the progress bar, the sky takes the cover's colours, all controls sit together
+  - [x] One mountain per song: the shape is fixed after the first 3 seconds and progress is traced along it
+  - [ ] Fixed mountain seen on the phone
+  - [ ] Faint back/home/menu shapes reported on this page only; the app draws none, cause not found
   - [ ] Redesign checked on the phone (phone)
   - [ ] Checked with a real track from the PC helper (phone)
 - **GL-1.6 Phone check**
@@ -54,8 +57,9 @@ Each epic from [MILESTONES.md](MILESTONES.md) is broken into stories, and each s
 - **GL-2.3 Focus:** [x] Machhapuchhre and sailboat art (agy) installed
 - **GL-2.4 Claude / AI Usages:** [x] Corrected Boudhanath stupa installed · [ ] Checked on the phone (phone)
 - **GL-2.5 Sessions:** [x] Page removed; running sessions show on AI Usages, GitHub reviews on Ship · the hillside house art is unused now
-- **GL-2.8 City art:** [x] Kathmandu redrawn and Paris added (`scripts/city_scenes.py`) · [x] Copenhagen, Hong Kong, Sydney, Bangkok, Madrid, Coral Gables and Fairfax (`scripts/city_landmarks.py`) · [ ] New York and Tokyo
-- **GL-2.9 Clock font:** [x] Outfit cut as "Glance Clock" for the large times (`scripts/clock_font.py`)
+- **GL-2.8 City art:** [x] Kathmandu redrawn and Paris added (`scripts/city_scenes.py`) · [x] Copenhagen, Hong Kong, Sydney, Bangkok, Madrid, Coral Gables and Fairfax (`scripts/city_landmarks.py`) · [x] New York and Tokyo drawn · [ ] both seen on the phone
+- **GL-2.10 System and Shortcuts art:** [x] Khumbu gorge and Mustang caravan drawn in four phases (`scripts/himal_scenes.py`) · [ ] seen on the phone
+- **GL-2.9 Clock font:** [x] Inter cut as "Glance Clock" with a clear 1 and a colon centred on the digits (`scripts/clock_font.py`; it was Outfit) · [ ] seen on the phone
 - **GL-2.6 Ship:** [x] Gemini image 2 (pagoda house on a curved terraced hill) installed, all four phases plus blurs · [ ] Checked on the phone (phone)
 - **GL-2.7 Remaining pages:** [ ] System · [ ] Shortcuts · [x] Music (drawn in the app, no picture files)
 
@@ -82,7 +86,9 @@ The user asked for it to be removed on 2026-12-19.
 - [x] World page text uses Mukta, so Nepali digits render (they showed "NO GLYPH")
 - [x] Home shows its time zone's city instead of "Home" (`Asia/Kathmandu` reads "Kathmandu", `KTM`), including "ahead of / behind Kathmandu"
 - [x] Home gets its city art even when the city is not a saved place (it fell back to the generic skyline)
-- [ ] Own art for cities other than Kathmandu, London and Sydney (they share one skyline in different colours)
+- [x] Own art for the ten drawn cities; any other city shares one skyline in different colours
+- [x] Landscape: more room between the city, the time and the + and reload buttons
+- [ ] The buttons no longer touch the text above (check on the phone with weather showing)
 - [ ] World page: the refresh button overlaps a dial label in portrait; "Add city" is hard to read over dark art in landscape
 - [ ] All checked on the phone (phone)
 
@@ -240,8 +246,10 @@ Deferred findings from the similar-bug scan; fix after GL-17/GL-18 are verified.
 - [x] Device-calendar snapshot fetched off the UI thread (1 s ticker path)
 - [x] Calendar cache JSON (≤ 4 MB) load/save off the UI thread
 - [x] Keystore saves and mask refreshes off the UI thread (keys, provision, remote)
-- [ ] Calendar vault Keystore calls off the UI thread (accounts screen, provisioned ICS and CalDAV)
-- [ ] Paired-helper credentials loaded off the UI thread at startup (`PairingStore::load`)
+- [x] Calendar vault Keystore calls off the UI thread (accounts screen, provisioned ICS and CalDAV)
+- [x] Sync and the accounts screen no longer undo each other's vault changes
+- [x] Paired-helper credentials loaded off the UI thread at startup (`PairingStore::load`)
+- [ ] Accounts and pairings still work on the phone after both moves
 - [x] Music cover JPEG decode off the UI thread; drop the thread-local shown-cover cache
 - [x] `shared/helper` GitHub TLS config: stop caching a permanent failure in the OnceLock
 

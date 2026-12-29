@@ -17,7 +17,7 @@ Both files are updated as soon as any subtask is finished.
 | Epic | Title | Status | Summary |
 |---|---|---|---|
 | GL-1 | Apple TV page redesign | Built | Every page uses the frosted Top Shelf look with Inter. The Home, World, Focus and Claude pages were approved. The other pages were reworked after "meh" feedback. |
-| GL-2 | Page artwork | In progress | Flat Nepal scenes in four phases (day, dawn, dusk, night). Home, Focus, Sessions, Ship and Claude are new. Music is drawn in the app with the real Annapurna skyline. System and Shortcuts still use old art. |
+| GL-2 | Page artwork | In progress | Flat Nepal scenes in four phases (day, dawn, dusk, night). Home, Focus, Sessions, Ship and Claude are new. Music is drawn in the app with the real Annapurna skyline. System, Shortcuts, New York and Tokyo are drawn and wait for a check on the phone. |
 | GL-3 | Idle fade (removed) | Built | Removed at the user's request; taps go straight to the controls. |
 | GL-4 | Clock and world correctness | Built | Phone time zone instead of UTC. Home and a place in the same zone show once, named after the zone's city (Kathmandu) with that city's art. Nepali digits render on the World page. |
 | GL-5 | Calendar accounts screen | Built | Redesigned in the style of the Settings screen. |
@@ -35,6 +35,6 @@ Both files are updated as soon as any subtask is finished.
 | GL-17 | Background-thread JNI class loading | Done | Caching global class refs and warming them in `JNI_OnLoad` plus `android_main` fixed both user bugs, verified on the phone: PayCargo ICS syncs clean, and pairing survives force-stop/restart plus a helper restart. |
 | GL-18 | Settings → Logs page | Done | An overlay listing app errors (time, tag, message), newest first, capped and persisted, with a Clear button, fed by every error site; record → display → clear verified on the phone. |
 | GL-19 | Pairing screen and UI polish | Done | Kimi agent fixed the heading/row overlap with cumulative offsets, made the pairing form scrollable with fields that fit their content, and polished the Logs page portrait (new snapshot test); verified on the phone. |
-| GL-20 | Thread-affinity follow-ups | In progress | Microsoft token exchange moved off the UI thread, `add_provisioned` no longer does network on the UI thread, and the GitHub TLS config no longer caches failures; the heavier IO/Keystore moves remain. |
+| GL-20 | Thread-affinity follow-ups | In progress | Microsoft token exchange moved off the UI thread, `add_provisioned` no longer does network on the UI thread, and the GitHub TLS config no longer caches failures; calendar vault and paired-helper loading moved too. A check on the phone remains. |
 | GL-21 | Helper stored-secrets tab | Built | The tray app lists stored secrets with masked last-4 characters and reveals a value only after Windows Hello agrees; interactive prompt check pending (needs the user). |
 | GL-22 | Auto-refresh preference and per-page refresh | Built | A 1–60 minute interval setting drives the weather and calendar cadences, and every network-backed page gets a refresh button; remote cadence and helper-push pages noted as gaps. |

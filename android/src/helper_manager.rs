@@ -40,8 +40,6 @@ const REFRESH_COOLDOWN: Duration = Duration::from_secs(3);
 /// Error starting the background helper manager.
 #[derive(Debug)]
 pub enum ManagerError {
-    /// Paired helper files could not be loaded.
-    Store(crate::pairing_store::StoreError),
     /// The background thread could not be spawned.
     Thread(std::io::Error),
     /// The async runtime could not be built.
@@ -51,7 +49,6 @@ pub enum ManagerError {
 impl fmt::Display for ManagerError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Store(error) => write!(formatter, "{error}"),
             Self::Thread(error) => write!(formatter, "helper manager thread failed: {error}"),
             Self::Runtime(message) => write!(formatter, "helper manager runtime failed: {message}"),
         }
@@ -59,12 +56,6 @@ impl fmt::Display for ManagerError {
 }
 
 impl std::error::Error for ManagerError {}
-
-impl From<crate::pairing_store::StoreError> for ManagerError {
-    fn from(error: crate::pairing_store::StoreError) -> Self {
-        Self::Store(error)
-    }
-}
 
 /// Commands sent from the UI to the background manager.
 enum Command {
@@ -600,6 +591,40 @@ fn format_permissions(permissions: Permissions) -> String {
     }
 }
 
+/// Pairing status until the paired helpers are loaded.
+const LOADING: &str = "Loading paired helpers…";
+
+/// Fills the state with the paired helpers. Reads the credentials from the Keystore, which can be
+/// slow, so it runs on the manager's thread.
+fn load_helpers(
+    store: &PairingStore,
+    shared: &Arc<Mutex<ManagerState>>,
+) -> Result<(), crate::pairing_store::StoreError> {
+    let loaded = store.load()?;
+    let mut slots: Vec<HelperSlot> = loaded
+        .helpers
+        .into_iter()
+        .map(HelperSlot::from_stored)
+        .collect();
+    for id in loaded.missing_credentials {
+        if let Ok(ident) = Ident::parse(&id) {
+            slots.push(HelperSlot::missing_credential(ident));
+        }
+    }
+    let mut state = lock_state(shared);
+    state.selected = loaded
+        .selected
+        .filter(|id| slots.iter().any(|slot| slot.id.as_str() == id))
+        .or_else(|| slots.first().map(|slot| slot.id.as_str().to_owned()));
+    state.pairing.status = match slots.len() {
+        0 => "No helpers paired".to_owned(),
+        1 => "1 helper paired".to_owned(),
+        count => format!("{count} helpers paired"),
+    };
+    state.slots = slots;
+    Ok(())
+}
+
 /// Owns the background thread; dropping it stops the manager.
 pub struct HelperManager {
     handle: ManagerHandle,
@@ -607,7 +632,8 @@ pub struct HelperManager {
 }
 
 impl HelperManager {
-    /// Loads paired helpers and starts discovery, reconnect and pairing tasks.
+    /// Starts a thread that loads the paired helpers and runs discovery, reconnect and pairing
+    /// tasks. The snapshot has no helpers until they are loaded.
     pub fn start(store: Arc<PairingStore>, device_name: String) -> Result<Self, ManagerError> {
         Self::start_inner(store, device_name, true)
     }
@@ -617,7 +643,11 @@ impl HelperManager {
         store: Arc<PairingStore>,
         device_name: String,
     ) -> Result<Self, ManagerError> {
-        Self::start_inner(store, device_name, false)
+        let manager = Self::start_inner(store, device_name, false)?;
+        while manager.handle.snapshot().pairing_status == LOADING {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Ok(manager)
     }
 
     fn start_inner(
@@ -625,39 +655,11 @@ impl HelperManager {
         device_name: String,
         enable_discovery: bool,
     ) -> Result<Self, ManagerError> {
-        let loaded = match store.load() {
-            Ok(loaded) => loaded,
-            Err(error) => {
-                crate::logs::record("pairing", format!("Loading paired helpers failed: {error}"));
-                return Err(error.into());
-            }
-        };
-        let mut slots: Vec<HelperSlot> = loaded
-            .helpers
-            .into_iter()
-            .map(HelperSlot::from_stored)
-            .collect();
-        for id in loaded.missing_credentials {
-            if let Ok(ident) = Ident::parse(&id) {
-                slots.push(HelperSlot::missing_credential(ident));
-            }
-        }
-        let selected = loaded
-            .selected
-            .filter(|id| slots.iter().any(|slot| slot.id.as_str() == id))
-            .or_else(|| slots.first().map(|slot| slot.id.as_str().to_owned()));
-        let status = if slots.is_empty() {
-            "No helpers paired".to_owned()
-        } else if slots.len() == 1 {
-            "1 helper paired".to_owned()
-        } else {
-            format!("{} helpers paired", slots.len())
-        };
         let shared = Arc::new(Mutex::new(ManagerState {
-            slots,
-            selected,
+            slots: Vec::new(),
+            selected: None,
             pairing: PairingUi {
-                status,
+                status: LOADING.to_owned(),
                 busy: false,
             },
             discovered: Vec::new(),
@@ -673,6 +675,17 @@ impl HelperManager {
         let thread_handle = std::thread::Builder::new()
             .name("glance-helpers".to_owned())
             .spawn(move || {
+                // Without the list nothing may run: saving a new pairing would overwrite it.
+                if let Err(error) = load_helpers(&store, &thread_shared) {
+                    crate::logs::record(
+                        "pairing",
+                        format!("Loading paired helpers failed: {error}"),
+                    );
+                    eprintln!("Glance: loading paired helpers failed: {error}");
+                    let mut state = lock_state(&thread_shared);
+                    state.pairing.status = "Helper service unavailable".to_owned();
+                    return;
+                }
                 let runtime = match tokio::runtime::Builder::new_multi_thread()
                     .worker_threads(1)
                     .enable_all()

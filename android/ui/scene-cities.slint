@@ -89,6 +89,16 @@ export component CityScene inherits Rectangle {
                 root.phase == "dusk" ? @image-url("scene-fairfax-dusk.svgz") :
                 root.phase == "dawn" ? @image-url("scene-fairfax-dawn.svgz") :
                 @image-url("scene-fairfax-day.svgz")) :
+            root.city == "newyork" ? (
+                root.phase == "night" ? @image-url("scene-newyork-night.svgz") :
+                root.phase == "dusk" ? @image-url("scene-newyork-dusk.svgz") :
+                root.phase == "dawn" ? @image-url("scene-newyork-dawn.svgz") :
+                @image-url("scene-newyork-day.svgz")) :
+            root.city == "tokyo" ? (
+                root.phase == "night" ? @image-url("scene-tokyo-night.svgz") :
+                root.phase == "dusk" ? @image-url("scene-tokyo-dusk.svgz") :
+                root.phase == "dawn" ? @image-url("scene-tokyo-dawn.svgz") :
+                @image-url("scene-tokyo-day.svgz")) :
             root.phase == "night" ? @image-url("scene-kathmandu-night.svgz") :
             root.phase == "dusk" ? @image-url("scene-kathmandu-dusk.svgz") :
             root.phase == "dawn" ? @image-url("scene-kathmandu-dawn.svgz") :
