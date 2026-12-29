@@ -3,14 +3,17 @@
 # status line command you had before. Use it as the statusLine command in ~/.claude/settings.json:
 #   bash /path/to/claude-usage-tap.sh bash ~/.claude/statusline-command.sh
 # Reads stdin once and writes ONLY {"fiveHour": {"pct", "resetsAt"} | null, "sevenDay": {...} | null, "at"} (percent
-# 0-100, reset and write times in Unix milliseconds) to ${CLAUDE_USAGE_FILE:-$HOME/.local/state/glance/claude-usage.json},
+# 0-100, reset and write times in Unix milliseconds) to $CLAUDE_USAGE_FILE, by default
+# ~/.local/state/glance/claude-usage.json, or %LOCALAPPDATA%\Glance\claude-usage.json in Git Bash on Windows,
 # atomically, and only when the input has rate_limits (a missing value never overwrites good data). Nothing else
 # from the input is kept and no token is read. The same stdin goes to the original command, whose output is printed;
 # with no original command nothing is printed. A failure here never fails the status line.
 # Needs jq or python3 to write the file; with neither it only passes the input on.
 
 input=$(cat 2>/dev/null) || input=
-file=${CLAUDE_USAGE_FILE:-$HOME/.local/state/glance/claude-usage.json}
+file=$HOME/.local/state/glance/claude-usage.json
+[ -n "${LOCALAPPDATA:-}" ] && file=${LOCALAPPDATA//\\//}/Glance/claude-usage.json
+file=${CLAUDE_USAGE_FILE:-$file}
 
 # one window: only with both numbers present
 JQ='def win: if type == "object" and (.used_percentage | type) == "number" and (.resets_at | type) == "number"

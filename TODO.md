@@ -175,7 +175,7 @@ The plan is in [docs/phonebox-port-plan.md](docs/phonebox-port-plan.md).
 - **GL-11.5 WP-B4 github** (ship and work topics): [x] Module · [x] Tests
 - **GL-11.6 WP-C Linux binary:** [x] Register the modules · [x] `*_file` secrets · [x] Compose example · [x] systemd unit
 - **GL-11.7 Linux check:** [x] Lints clean for Linux, tests included (from Windows, with the NDK C headers) · [ ] Tests and helper run on a Linux machine
-- **GL-11.7 WP-F Phone:** [x] Parse `ai.claude`, `work` and `ship` · [x] Server page sections for downloads, activity and upcoming
+- **GL-11.8 WP-F Phone:** [x] Parse `ai.claude`, `work` and `ship` · [x] Server page sections for downloads, activity and upcoming
 
 ## GL-12: Retire PhoneBox
 
