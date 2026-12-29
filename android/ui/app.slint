@@ -4,6 +4,7 @@ import { Tokens } from "tokens.slint";
 import { WorldCityLabel } from "types.slint";
 import { FocusSessionRow } from "focus-types.slint";
 import { ActivityView, InsightRowData, UsageColumnView, UsageTileView } from "work-types.slint";
+import { PageCard } from "page-card.slint";
 import { HomePage } from "home.slint";
 import { WorldPage } from "world.slint";
 import { FocusPage } from "focus.slint";
@@ -163,8 +164,8 @@ export component GlanceApp inherits Window {
     private property <float> page-rest: 0.0;
     private property <float> page-offset: 0.0;
     private property <float> page-speed: 0.0;
-    // 2π / 0.35 s response.
-    private property <float> page-stiffness: 17.95;
+    // 2π / 0.45 s response: long enough to see the cards change places.
+    private property <float> page-stiffness: 13.96;
     // Seconds since the release.
     private property <float> page-clock: 1.0;
     private property <duration> page-clock-time: 0ms;
@@ -187,8 +188,8 @@ export component GlanceApp inherits Window {
         root.page-rest = slot;
         root.page-clock-time = 0ms;
         root.page-clock = 0.0;
-        root.page-clock-time = 650ms;
-        root.page-clock = 0.65;
+        root.page-clock-time = 850ms;
+        root.page-clock = 0.85;
         root.page-dragging = false;
     }
 
@@ -514,280 +515,303 @@ export component GlanceApp inherits Window {
         }
     }
 
-    HomePage {
-        x: (root.page-slots[0] - root.page-position) * root.width;
-        show-art: root.page-art[0];
-        y: 0;
-        width: 100%;
-        height: 100%;
-        visible: abs(root.page-slots[0] - root.page-position) < 1;
-        inset-left: root.safe-l;
-        inset-top: root.safe-t;
-        inset-right: root.safe-r;
-        inset-bottom: root.safe-b;
-        home-hh: root.home-hh;
-        home-mm: root.home-mm;
-        home-weekday: root.home-weekday;
-        home-day: root.home-day;
-        home-month-year: root.home-month-year;
-        home-np-day: root.home-np-day;
-        home-np-month-year: root.home-np-month-year;
-        home-temp: root.home-temp;
-        home-cond: root.home-cond;
-        home-mood: root.home-mood;
-        home-detail: root.home-detail;
-        phase: root.home-phase;
-        open-settings => { root.config-open = true; }
-        refresh-requested => { root.refresh-page(0); }
+    // What the cards draw back from.
+    Rectangle {
+        background: #0b0d12;
     }
 
-    world-page := WorldPage {
-        x: (root.page-slots[2] - root.page-position) * root.width;
-        show-art: root.page-art[2];
-        y: 0;
-        width: 100%;
-        height: 100%;
-        visible: abs(root.page-slots[2] - root.page-position) < 1;
-        inset-left: root.safe-l;
-        inset-top: root.safe-t;
-        inset-right: root.safe-r;
-        inset-bottom: root.safe-b;
-        world-hh: root.world-hh;
-        world-mm: root.world-mm;
-        world-ampm: root.world-ampm;
-        world-weekday: root.world-weekday;
-        world-city: root.world-city;
-        world-mood: root.world-mood;
-        world-phase: root.world-phase;
-        world-scene: root.world-scene;
-        world-scale: root.world-scale;
-        world-portrait: root.world-portrait;
-        world-date: root.world-date;
-        world-weather-line: root.world-weather-line;
-        world-diff: root.world-diff;
-        world-ink: root.world-ink;
-        world-red: root.world-red;
-        world-sky: root.world-sky;
-        world-scene-accent: root.world-scene-accent;
-        world-readout: root.world-readout;
-        world-readout-x: root.world-readout-x;
-        world-readout-y: root.world-readout-y;
-        world-readout-ink: root.world-readout-ink;
-        world-readout-away: root.world-readout-away;
-        world-disc-cx: root.world-disc-cx;
-        world-disc-cy: root.world-disc-cy;
-        world-disc-r: root.world-disc-r;
-        world-disc-glass: root.world-disc-glass;
-        world-marks-quarter: root.world-marks-quarter;
-        world-marks-hour: root.world-marks-hour;
-        world-city-lines: root.world-city-lines;
-        world-pointer: root.world-pointer;
-        world-cities: root.world-cities;
-        open-places => { root.config-open = true; }
-        refresh-requested => { root.refresh-page(2); }
+    card-0 := PageCard {
+        offset: root.page-slots[0] - root.page-position;
+        HomePage {
+            show-art: root.page-art[0];
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            inset-left: root.safe-l;
+            inset-top: root.safe-t;
+            inset-right: root.safe-r;
+            inset-bottom: root.safe-b;
+            home-hh: root.home-hh;
+            home-mm: root.home-mm;
+            home-weekday: root.home-weekday;
+            home-day: root.home-day;
+            home-month-year: root.home-month-year;
+            home-np-day: root.home-np-day;
+            home-np-month-year: root.home-np-month-year;
+            home-temp: root.home-temp;
+            home-cond: root.home-cond;
+            home-mood: root.home-mood;
+            home-detail: root.home-detail;
+            phase: root.home-phase;
+            open-settings => { root.config-open = true; }
+            refresh-requested => { root.refresh-page(0); }
+        }
     }
 
-    focus-page := FocusPage {
-        x: (root.page-slots[8] - root.page-position) * root.width;
-        show-art: root.page-art[8];
-        y: 0;
-        width: 100%;
-        height: 100%;
-        visible: abs(root.page-slots[8] - root.page-position) < 1;
-        inset-left: root.safe-l;
-        inset-top: root.safe-t;
-        inset-right: root.safe-r;
-        inset-bottom: root.safe-b;
-        focus-time: root.focus-time;
-        focus-hint: root.focus-hint;
-        focus-mode: root.focus-mode;
-        focus-round: root.focus-round;
-        focus-total: root.focus-total;
-        focus-play: root.focus-play;
-        focus-progress: root.focus-progress;
-        focus-sessions: root.focus-sessions;
-        phase: root.focus-phase;
+    card-2 := PageCard {
+        offset: root.page-slots[2] - root.page-position;
+        world-page := WorldPage {
+            show-art: root.page-art[2];
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            inset-left: root.safe-l;
+            inset-top: root.safe-t;
+            inset-right: root.safe-r;
+            inset-bottom: root.safe-b;
+            world-hh: root.world-hh;
+            world-mm: root.world-mm;
+            world-ampm: root.world-ampm;
+            world-weekday: root.world-weekday;
+            world-city: root.world-city;
+            world-mood: root.world-mood;
+            world-phase: root.world-phase;
+            world-scene: root.world-scene;
+            world-scale: root.world-scale;
+            world-portrait: root.world-portrait;
+            world-date: root.world-date;
+            world-weather-line: root.world-weather-line;
+            world-diff: root.world-diff;
+            world-ink: root.world-ink;
+            world-red: root.world-red;
+            world-sky: root.world-sky;
+            world-scene-accent: root.world-scene-accent;
+            world-readout: root.world-readout;
+            world-readout-x: root.world-readout-x;
+            world-readout-y: root.world-readout-y;
+            world-readout-ink: root.world-readout-ink;
+            world-readout-away: root.world-readout-away;
+            world-disc-cx: root.world-disc-cx;
+            world-disc-cy: root.world-disc-cy;
+            world-disc-r: root.world-disc-r;
+            world-disc-glass: root.world-disc-glass;
+            world-marks-quarter: root.world-marks-quarter;
+            world-marks-hour: root.world-marks-hour;
+            world-city-lines: root.world-city-lines;
+            world-pointer: root.world-pointer;
+            world-cities: root.world-cities;
+            open-places => { root.config-open = true; }
+            refresh-requested => { root.refresh-page(2); }
+        }
     }
 
-    usages-page := UsagesPage {
-        x: (root.page-slots[3] - root.page-position) * root.width;
-        show-art: root.page-art[3];
-        y: 0;
-        width: 100%;
-        height: 100%;
-        visible: abs(root.page-slots[3] - root.page-position) < 1;
-        inset-left: root.safe-l;
-        inset-top: root.safe-t;
-        inset-right: root.safe-r;
-        inset-bottom: root.safe-b;
-        featured: root.usage-featured;
-        tiles: root.usage-tiles;
-        empty-text: root.usage-empty;
-        activity: root.usage-activity;
-        featured-key: root.usage-key;
-        working: root.sessions-working;
-        pinned: root.usage-pinned;
-        phase: root.insights-phase;
-        refresh-requested => { root.refresh-page(3); }
-        pin(id) => { root.usage-pin(id); }
-        auto => { root.usage-auto(); }
-        // As on Calendar: add the swipe offset back to keep root coordinates.
-        pointer-down(x, y) => { root.pointer-down(x + (root.page-slots[3] - root.page-position) * root.width, y); }
-        pointer-move(x, y) => { root.pointer-move(x + (root.page-slots[3] - root.page-position) * root.width, y); }
-        pointer-up(x, y) => { root.pointer-up(x + (root.page-slots[3] - root.page-position) * root.width, y); }
-        pointer-cancel => { root.pointer-cancel(); }
+    card-8 := PageCard {
+        offset: root.page-slots[8] - root.page-position;
+        focus-page := FocusPage {
+            show-art: root.page-art[8];
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            inset-left: root.safe-l;
+            inset-top: root.safe-t;
+            inset-right: root.safe-r;
+            inset-bottom: root.safe-b;
+            focus-time: root.focus-time;
+            focus-hint: root.focus-hint;
+            focus-mode: root.focus-mode;
+            focus-round: root.focus-round;
+            focus-total: root.focus-total;
+            focus-play: root.focus-play;
+            focus-progress: root.focus-progress;
+            focus-sessions: root.focus-sessions;
+            phase: root.focus-phase;
+        }
     }
 
-    ShipPage {
-        x: (root.page-slots[4] - root.page-position) * root.width;
-        show-art: root.page-art[4];
-        y: 0;
-        width: 100%;
-        height: 100%;
-        visible: abs(root.page-slots[4] - root.page-position) < 1;
-        inset-left: root.safe-l;
-        inset-top: root.safe-t;
-        inset-right: root.safe-r;
-        inset-bottom: root.safe-b;
-        merged-today: root.ship-merged-today;
-        reviews: root.sessions-reviews;
-        queue: root.sessions-github;
-        failed-runs: root.ship-failed-runs;
-        shipped: root.ship-shipped;
-        failed: root.ship-failed;
-        shipped-empty: root.ship-shipped-empty;
-        failed-empty: root.ship-failed-empty;
-        phase: root.insights-phase;
-        refresh-requested => { root.refresh-page(4); }
+    card-3 := PageCard {
+        offset: root.page-slots[3] - root.page-position;
+        usages-page := UsagesPage {
+            show-art: root.page-art[3];
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            inset-left: root.safe-l;
+            inset-top: root.safe-t;
+            inset-right: root.safe-r;
+            inset-bottom: root.safe-b;
+            featured: root.usage-featured;
+            tiles: root.usage-tiles;
+            empty-text: root.usage-empty;
+            activity: root.usage-activity;
+            featured-key: root.usage-key;
+            working: root.sessions-working;
+            pinned: root.usage-pinned;
+            phase: root.insights-phase;
+            refresh-requested => { root.refresh-page(3); }
+            pin(id) => { root.usage-pin(id); }
+            auto => { root.usage-auto(); }
+            // As on Calendar: back to root coordinates.
+            pointer-down(x, y) => { root.pointer-down(card-3.screen-x(x), card-3.screen-y(y)); }
+            pointer-move(x, y) => { root.pointer-move(card-3.screen-x(x), card-3.screen-y(y)); }
+            pointer-up(x, y) => { root.pointer-up(card-3.screen-x(x), card-3.screen-y(y)); }
+            pointer-cancel => { root.pointer-cancel(); }
+        }
     }
 
-    MusicPage {
-        x: (root.page-slots[5] - root.page-position) * root.width;
-        show-art: root.page-art[5];
-        y: 0;
-        width: 100%;
-        height: 100%;
-        visible: abs(root.page-slots[5] - root.page-position) < 1;
-        inset-left: root.safe-l;
-        inset-top: root.safe-t;
-        inset-right: root.safe-r;
-        inset-bottom: root.safe-b;
-        music-source: root.music-source;
-        music-title: root.music-title;
-        music-artist: root.music-artist;
-        music-album: root.music-album;
-        music-progress: root.music-progress;
-        music-time: root.music-time;
-        music-ends: root.music-ends;
-        music-crest: root.music-crest;
-        music-playing: root.music-playing;
-        music-has-track: root.music-has-track;
-        music-volume: root.music-volume;
-        music-has-volume: root.music-has-volume;
-        music-cover: root.music-cover;
-        music-has-cover: root.music-has-cover;
-        music-ambient: root.music-ambient;
-        phase: root.home-phase;
-        music-prev => { root.music-prev(); }
-        music-play => { root.music-play(); }
-        music-next => { root.music-next(); }
-        music-volume-down => { root.music-volume-down(); }
-        music-volume-up => { root.music-volume-up(); }
-        refresh-requested => { root.refresh-page(5); }
+    card-4 := PageCard {
+        offset: root.page-slots[4] - root.page-position;
+        ShipPage {
+            show-art: root.page-art[4];
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            inset-left: root.safe-l;
+            inset-top: root.safe-t;
+            inset-right: root.safe-r;
+            inset-bottom: root.safe-b;
+            merged-today: root.ship-merged-today;
+            reviews: root.sessions-reviews;
+            queue: root.sessions-github;
+            failed-runs: root.ship-failed-runs;
+            shipped: root.ship-shipped;
+            failed: root.ship-failed;
+            shipped-empty: root.ship-shipped-empty;
+            failed-empty: root.ship-failed-empty;
+            phase: root.insights-phase;
+            refresh-requested => { root.refresh-page(4); }
+        }
     }
 
-    SystemPage {
-        x: (root.page-slots[6] - root.page-position) * root.width;
-        show-art: root.page-art[6];
-        y: 0;
-        width: 100%;
-        height: 100%;
-        visible: abs(root.page-slots[6] - root.page-position) < 1;
-        inset-left: root.safe-l;
-        inset-top: root.safe-t;
-        inset-right: root.safe-r;
-        inset-bottom: root.safe-b;
-        phase: root.home-phase;
-        cpu-value: root.system-cpu-value;
-        cpu-unit: root.system-cpu-unit;
-        cpu-sub: root.system-cpu-sub;
-        gpu-value: root.system-gpu-value;
-        gpu-unit: root.system-gpu-unit;
-        gpu-sub: root.system-gpu-sub;
-        memory-value: root.system-memory-value;
-        memory-unit: root.system-memory-unit;
-        memory-sub: root.system-memory-sub;
-        vram-value: root.system-vram-value;
-        vram-unit: root.system-vram-unit;
-        vram-sub: root.system-vram-sub;
-        disk-value: root.system-disk-value;
-        disk-unit: root.system-disk-unit;
-        disk-sub: root.system-disk-sub;
-        download-value: root.system-download-value;
-        download-unit: root.system-download-unit;
-        download-sub: root.system-download-sub;
-        upload-value: root.system-upload-value;
-        upload-unit: root.system-upload-unit;
-        upload-sub: root.system-upload-sub;
-        refresh-requested => { root.refresh-page(6); }
+    card-5 := PageCard {
+        offset: root.page-slots[5] - root.page-position;
+        MusicPage {
+            show-art: root.page-art[5];
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            inset-left: root.safe-l;
+            inset-top: root.safe-t;
+            inset-right: root.safe-r;
+            inset-bottom: root.safe-b;
+            music-source: root.music-source;
+            music-title: root.music-title;
+            music-artist: root.music-artist;
+            music-album: root.music-album;
+            music-progress: root.music-progress;
+            music-time: root.music-time;
+            music-ends: root.music-ends;
+            music-crest: root.music-crest;
+            music-playing: root.music-playing;
+            music-has-track: root.music-has-track;
+            music-volume: root.music-volume;
+            music-has-volume: root.music-has-volume;
+            music-cover: root.music-cover;
+            music-has-cover: root.music-has-cover;
+            music-ambient: root.music-ambient;
+            phase: root.home-phase;
+            music-prev => { root.music-prev(); }
+            music-play => { root.music-play(); }
+            music-next => { root.music-next(); }
+            music-volume-down => { root.music-volume-down(); }
+            music-volume-up => { root.music-volume-up(); }
+            refresh-requested => { root.refresh-page(5); }
+        }
     }
 
-    ShortcutsPage {
-        x: (root.page-slots[7] - root.page-position) * root.width;
-        show-art: root.page-art[7];
-        y: 0;
-        width: 100%;
-        height: 100%;
-        visible: abs(root.page-slots[7] - root.page-position) < 1;
-        inset-left: root.safe-l;
-        inset-top: root.safe-t;
-        inset-right: root.safe-r;
-        inset-bottom: root.safe-b;
-        phase: root.home-phase;
-        items: root.shortcut-items;
-        action(id) => { root.shortcut-action(id); }
-        open-apps => { root.open-app-drawer(); }
-        // The page is translated by the swipe, so add its offset back to keep the
-        // forwarded pointer coordinates in root space.
-        pointer-down(x, y) => { root.pointer-down(x + (root.page-slots[7] - root.page-position) * root.width, y); }
-        pointer-move(x, y) => { root.pointer-move(x + (root.page-slots[7] - root.page-position) * root.width, y); }
-        pointer-up(x, y) => { root.pointer-up(x + (root.page-slots[7] - root.page-position) * root.width, y); }
-        pointer-cancel => { root.pointer-cancel(); }
+    card-6 := PageCard {
+        offset: root.page-slots[6] - root.page-position;
+        SystemPage {
+            show-art: root.page-art[6];
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            inset-left: root.safe-l;
+            inset-top: root.safe-t;
+            inset-right: root.safe-r;
+            inset-bottom: root.safe-b;
+            phase: root.home-phase;
+            cpu-value: root.system-cpu-value;
+            cpu-unit: root.system-cpu-unit;
+            cpu-sub: root.system-cpu-sub;
+            gpu-value: root.system-gpu-value;
+            gpu-unit: root.system-gpu-unit;
+            gpu-sub: root.system-gpu-sub;
+            memory-value: root.system-memory-value;
+            memory-unit: root.system-memory-unit;
+            memory-sub: root.system-memory-sub;
+            vram-value: root.system-vram-value;
+            vram-unit: root.system-vram-unit;
+            vram-sub: root.system-vram-sub;
+            disk-value: root.system-disk-value;
+            disk-unit: root.system-disk-unit;
+            disk-sub: root.system-disk-sub;
+            download-value: root.system-download-value;
+            download-unit: root.system-download-unit;
+            download-sub: root.system-download-sub;
+            upload-value: root.system-upload-value;
+            upload-unit: root.system-upload-unit;
+            upload-sub: root.system-upload-sub;
+            refresh-requested => { root.refresh-page(6); }
+        }
     }
 
-    CalendarPage {
-        x: (root.page-slots[1] - root.page-position) * root.width;
-        show-art: root.page-art[1];
-        y: 0;
-        width: 100%;
-        height: 100%;
-        visible: abs(root.page-slots[1] - root.page-position) < 1;
-        inset-left: root.safe-l;
-        inset-top: root.safe-t;
-        inset-right: root.safe-r;
-        inset-bottom: root.safe-b;
-        phase: root.calendar-phase;
-        permission-needed: root.calendar-permission-needed;
-        hero-kind: root.calendar-hero-kind;
-        hero-time: root.calendar-hero-time;
-        hero-ampm: root.calendar-hero-ampm;
-        hero-title: root.calendar-hero-title;
-        hero-detail: root.calendar-hero-detail;
-        hero-location: root.calendar-hero-location;
-        hero-calendar: root.calendar-hero-calendar;
-        hero-color: root.calendar-hero-color;
-        agenda: root.calendar-agenda;
-        agenda-total: root.calendar-agenda-total;
-        agenda-more: root.calendar-agenda-more;
-        open-accounts => { root.calendar-accounts-open = true; }
-        request-permission => { root.calendar-request-permission(); }
-        refresh-requested => { root.refresh-page(1); }
-        // The page is translated by the swipe, so add its offset back to keep the
-        // forwarded pointer coordinates in root space.
-        pointer-down(x, y) => { root.pointer-down(x + (root.page-slots[1] - root.page-position) * root.width, y); }
-        pointer-move(x, y) => { root.pointer-move(x + (root.page-slots[1] - root.page-position) * root.width, y); }
-        pointer-up(x, y) => { root.pointer-up(x + (root.page-slots[1] - root.page-position) * root.width, y); }
-        pointer-cancel => { root.pointer-cancel(); }
+    card-7 := PageCard {
+        offset: root.page-slots[7] - root.page-position;
+        ShortcutsPage {
+            show-art: root.page-art[7];
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            inset-left: root.safe-l;
+            inset-top: root.safe-t;
+            inset-right: root.safe-r;
+            inset-bottom: root.safe-b;
+            phase: root.home-phase;
+            items: root.shortcut-items;
+            action(id) => { root.shortcut-action(id); }
+            open-apps => { root.open-app-drawer(); }
+            // The swipe moves and shrinks the page, so map them back to keep the
+            // forwarded pointer coordinates in root space.
+            pointer-down(x, y) => { root.pointer-down(card-7.screen-x(x), card-7.screen-y(y)); }
+            pointer-move(x, y) => { root.pointer-move(card-7.screen-x(x), card-7.screen-y(y)); }
+            pointer-up(x, y) => { root.pointer-up(card-7.screen-x(x), card-7.screen-y(y)); }
+            pointer-cancel => { root.pointer-cancel(); }
+        }
+    }
+
+    card-1 := PageCard {
+        offset: root.page-slots[1] - root.page-position;
+        CalendarPage {
+            show-art: root.page-art[1];
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            inset-left: root.safe-l;
+            inset-top: root.safe-t;
+            inset-right: root.safe-r;
+            inset-bottom: root.safe-b;
+            phase: root.calendar-phase;
+            permission-needed: root.calendar-permission-needed;
+            hero-kind: root.calendar-hero-kind;
+            hero-time: root.calendar-hero-time;
+            hero-ampm: root.calendar-hero-ampm;
+            hero-title: root.calendar-hero-title;
+            hero-detail: root.calendar-hero-detail;
+            hero-location: root.calendar-hero-location;
+            hero-calendar: root.calendar-hero-calendar;
+            hero-color: root.calendar-hero-color;
+            agenda: root.calendar-agenda;
+            agenda-total: root.calendar-agenda-total;
+            agenda-more: root.calendar-agenda-more;
+            open-accounts => { root.calendar-accounts-open = true; }
+            request-permission => { root.calendar-request-permission(); }
+            refresh-requested => { root.refresh-page(1); }
+            // The swipe moves and shrinks the page, so map them back to keep the
+            // forwarded pointer coordinates in root space.
+            pointer-down(x, y) => { root.pointer-down(card-1.screen-x(x), card-1.screen-y(y)); }
+            pointer-move(x, y) => { root.pointer-move(card-1.screen-x(x), card-1.screen-y(y)); }
+            pointer-up(x, y) => { root.pointer-up(card-1.screen-x(x), card-1.screen-y(y)); }
+            pointer-cancel => { root.pointer-cancel(); }
+        }
     }
 
     ConfigScreen {
@@ -1038,53 +1062,56 @@ export component GlanceApp inherits Window {
         close-requested => { root.logs-open = false; }
     }
 
-    CustomPageScreen {
-        x: 0;
-        y: 0;
-        width: 100%;
-        height: 100%;
-        visible: root.page-index == 9;
-        inset-left: root.safe-l;
-        inset-top: root.safe-t;
-        inset-right: root.safe-r;
-        inset-bottom: root.safe-b;
-        phase: root.home-phase;
-        shapes: root.custom-shapes;
-        texts: root.custom-texts;
-        editing: root.custom-editing;
-        has-pages: root.custom-has-pages;
-        page-count: root.custom-page-count;
-        page-index: root.custom-page-index;
-        widget-count: root.custom-widget-count;
-        has-widget: root.custom-has-widget;
-        page-name <=> root.custom-page-name;
-        page-counter: root.custom-page-counter;
-        widget-kind: root.custom-widget-kind;
-        widget-type-label: root.custom-widget-type-label;
-        widget-label <=> root.custom-widget-label;
-        widget-text <=> root.custom-widget-text;
-        widget-value <=> root.custom-widget-value;
-        widget-unit <=> root.custom-widget-unit;
-        widget-timezone <=> root.custom-widget-timezone;
-        widget-min <=> root.custom-widget-min;
-        widget-max <=> root.custom-widget-max;
-        widget-warn <=> root.custom-widget-warn;
-        widget-x <=> root.custom-widget-x;
-        widget-y <=> root.custom-widget-y;
-        widget-w <=> root.custom-widget-w;
-        widget-h <=> root.custom-widget-h;
-        import-text <=> root.custom-import-text;
-        status: root.custom-status;
-        page-rows: root.custom-page-rows;
-        widget-rows: root.custom-widget-rows;
-        action(action-name, action-index, action-value) => {
-            root.custom-action(action-name, action-index, action-value);
-        }
-        field(field-name, field-value) => {
-            root.custom-field(field-name, field-value);
-        }
-        editing-changed(editing) => {
-            root.custom-editing-changed(editing);
+    // Without a place among the dots it still opens, straight in the middle.
+    PageCard {
+        offset: root.page-index == 9 && root.page-slots[9] < 0 ? 0 : root.page-slots[9] - root.page-position;
+        CustomPageScreen {
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            inset-left: root.safe-l;
+            inset-top: root.safe-t;
+            inset-right: root.safe-r;
+            inset-bottom: root.safe-b;
+            phase: root.home-phase;
+            shapes: root.custom-shapes;
+            texts: root.custom-texts;
+            editing: root.custom-editing;
+            has-pages: root.custom-has-pages;
+            page-count: root.custom-page-count;
+            page-index: root.custom-page-index;
+            widget-count: root.custom-widget-count;
+            has-widget: root.custom-has-widget;
+            page-name <=> root.custom-page-name;
+            page-counter: root.custom-page-counter;
+            widget-kind: root.custom-widget-kind;
+            widget-type-label: root.custom-widget-type-label;
+            widget-label <=> root.custom-widget-label;
+            widget-text <=> root.custom-widget-text;
+            widget-value <=> root.custom-widget-value;
+            widget-unit <=> root.custom-widget-unit;
+            widget-timezone <=> root.custom-widget-timezone;
+            widget-min <=> root.custom-widget-min;
+            widget-max <=> root.custom-widget-max;
+            widget-warn <=> root.custom-widget-warn;
+            widget-x <=> root.custom-widget-x;
+            widget-y <=> root.custom-widget-y;
+            widget-w <=> root.custom-widget-w;
+            widget-h <=> root.custom-widget-h;
+            import-text <=> root.custom-import-text;
+            status: root.custom-status;
+            page-rows: root.custom-page-rows;
+            widget-rows: root.custom-widget-rows;
+            action(action-name, action-index, action-value) => {
+                root.custom-action(action-name, action-index, action-value);
+            }
+            field(field-name, field-value) => {
+                root.custom-field(field-name, field-value);
+            }
+            editing-changed(editing) => {
+                root.custom-editing-changed(editing);
+            }
         }
     }
 

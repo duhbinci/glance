@@ -286,4 +286,8 @@ Deferred findings from the similar-bug scan; fix after GL-17/GL-18 are verified.
 - [x] World dial settles on a spring from the finger's speed and redraws only its own page while turning
 - [x] Shared motion tokens; tiles sink under a finger
 - [x] New build on the phone; a page swipe settles there
-- [ ] Feel of swipes, dial and tiles confirmed on the phone (user)
+- [x] Pages draw back into rounded, dimmed cards and the next one comes forward, following the finger
+- [x] AI Usages with real data looks right on the phone (user)
+- [x] Ghost buttons on Music are gone (user)
+- [x] New page transition on the phone, confirmed by the user
+- [ ] Feel of the dial and tiles confirmed on the phone (user)
