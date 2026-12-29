@@ -116,7 +116,7 @@ The value keeps the Linux module's shape (the phone already parses it) and adds 
 
 ```json
 {
-  "host": "MEOW",
+  "host": "MY-PC",
   "uptimeSec": 12345.0,
   "load1": null,
   "cpuPercent": 23.5,
