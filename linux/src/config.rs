@@ -134,11 +134,16 @@ struct RawModules {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawMedia {}
+struct RawMedia {
+    #[serde(default)]
+    enabled: Option<bool>,
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawSystem {
+    #[serde(default)]
+    enabled: Option<bool>,
     #[serde(default)]
     proc: Option<String>,
     #[serde(default)]
@@ -197,12 +202,16 @@ struct RawMediaLibrary {
 #[serde(deny_unknown_fields)]
 struct RawClaudeUsage {
     #[serde(default)]
+    enabled: Option<bool>,
+    #[serde(default)]
     tap_file: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawCodexUsage {
+    #[serde(default)]
+    enabled: Option<bool>,
     #[serde(default)]
     sessions_dir: Option<String>,
     #[serde(default)]
@@ -261,7 +270,12 @@ pub fn parse_config(text: &str) -> Result<Config, String> {
         return Err("data_dir must not be empty".to_string());
     }
 
-    let system = raw.modules.system.map(parse_system).transpose()?;
+    let system = raw
+        .modules
+        .system
+        .filter(|raw| on(raw.enabled))
+        .map(parse_system)
+        .transpose()?;
     let docker = raw.modules.docker.map(parse_docker).transpose()?;
     let custom = raw.modules.custom.map(parse_custom).transpose()?;
     let downloads = raw.modules.downloads.map(parse_downloads).transpose()?;
@@ -273,9 +287,15 @@ pub fn parse_config(text: &str) -> Result<Config, String> {
     let claude_usage = raw
         .modules
         .claude_usage
+        .filter(|raw| on(raw.enabled))
         .map(parse_claude_usage)
         .transpose()?;
-    let codex_usage = raw.modules.codex_usage.map(parse_codex_usage).transpose()?;
+    let codex_usage = raw
+        .modules
+        .codex_usage
+        .filter(|raw| on(raw.enabled))
+        .map(parse_codex_usage)
+        .transpose()?;
     let github = raw.modules.github.map(parse_github).transpose()?;
 
     Ok(Config {
@@ -284,7 +304,7 @@ pub fn parse_config(text: &str) -> Result<Config, String> {
         advertise: raw.advertise,
         data_dir,
         system,
-        media: raw.modules.media.is_some(),
+        media: raw.modules.media.is_some_and(|raw| on(raw.enabled)),
         docker,
         custom,
         downloads,
@@ -293,6 +313,11 @@ pub fn parse_config(text: &str) -> Result<Config, String> {
         codex_usage,
         github,
     })
+}
+
+/// A module with a section runs unless the section says `enabled = false`.
+fn on(enabled: Option<bool>) -> bool {
+    enabled.unwrap_or(true)
 }
 
 fn parse_system(raw: RawSystem) -> Result<SystemConfig, String> {
@@ -685,10 +710,20 @@ mod tests {
     }
 
     #[test]
+    fn a_module_can_be_switched_off_and_keep_its_settings() {
+        let text = "name = \"A\"\n[modules.system]\nenabled = false\ninterface = \"eth0\"\n\
+                    [modules.media]\nenabled = false\n[modules.codex_usage]\nenabled = true\n";
+        let config = parse_config(text).unwrap();
+        assert!(config.system.is_none());
+        assert!(!config.media);
+        assert!(config.codex_usage.is_some());
+    }
+
+    #[test]
     fn defaults_without_optional_fields() {
         let config = parse_config("name = \"Test helper\"\n").unwrap();
         assert_eq!(config.listen, vec!["0.0.0.0:47800".parse().unwrap()]);
-        assert_eq!(config.data_dir, PathBuf::from("/data"));
+        assert_eq!(config.data_dir, Config::default_data_dir());
         assert!(config.advertise.is_none());
         assert!(config.system.is_none());
         assert!(config.docker.is_none());

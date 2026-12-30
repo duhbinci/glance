@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Glance Helper
+Comment=Shows this computer on the Glance dashboard
+Exec=glance-window
+Icon=glance-helper
+Terminal=false
+Categories=Utility;
+StartupWMClass=glance-helper

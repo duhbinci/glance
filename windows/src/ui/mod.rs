@@ -15,7 +15,6 @@
 
 mod forms;
 mod icon;
-mod qr;
 mod stored_secrets;
 mod tray;
 mod win;
@@ -51,7 +50,7 @@ use windows::core::{PCWSTR, w};
 use crate::config::{self, Config};
 use crate::runtime::{self, RuntimeCommand, RuntimeEvent, RuntimeHandle};
 use crate::{autostart, logbuf};
-use forms::capitalize;
+use glance_helper_ui::capitalize;
 use icon::Icon;
 use window::{MainWindow, Page, show_later};
 

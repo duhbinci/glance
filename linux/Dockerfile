@@ -71,8 +71,8 @@ WORKDIR /src
 # Copy workspace manifests and stub sources so dependencies build in their own layer.
 COPY Cargo.toml Cargo.lock ./
 COPY --parents shared/*/Cargo.toml ./
-COPY --parents linux/Cargo.toml windows/Cargo.toml android/Cargo.toml ./
-RUN mkdir -p linux/src windows/src android/src android/src/bin \
+COPY --parents linux/Cargo.toml windows/Cargo.toml desktop/Cargo.toml android/Cargo.toml ./
+RUN mkdir -p linux/src windows/src desktop/src android/src android/src/bin \
     && for manifest in shared/*/Cargo.toml; do \
         dir="$(dirname "$manifest")"; \
         mkdir -p "$dir/src"; \
@@ -80,6 +80,7 @@ RUN mkdir -p linux/src windows/src android/src android/src/bin \
     done \
     && printf 'fn main() {}\n' > linux/src/main.rs \
     && printf 'fn main() {}\n' > windows/src/main.rs \
+    && printf 'fn main() {}\n' > desktop/src/main.rs \
     && : > android/src/lib.rs \
     && printf 'fn main() {}\n' > android/src/bin/glance-preview.rs \
     && : > android/build.rs

@@ -9,6 +9,7 @@ on:
       - "shared/**"
       - "windows/**"
       - "linux/**"
+      - "desktop/**"
       - "mac/**"
       - "scripts/claude-usage-tap.*"
       - "Cargo.toml"
@@ -20,6 +21,7 @@ on:
       - "shared/**"
       - "windows/**"
       - "linux/**"
+      - "desktop/**"
       - "mac/**"
       - "scripts/claude-usage-tap.*"
       - "Cargo.toml"
@@ -256,7 +258,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Test
-        run: cargo test --release --locked -p glance-helper-windows -p glance-helper-core
+        run: cargo test --release --locked -p glance-helper-windows -p glance-helper-core -p glance-helper-ui
 
       - name: Build
         run: cargo build --release --locked -p glance-helper-windows
@@ -303,7 +305,7 @@ jobs:
 
       - name: Test
         if: matrix.arch == 'amd64'
-        run: cargo test --locked -p glance-helper -p glance-helper-core
+        run: cargo test --locked -p glance-helper -p glance-helper-core -p glance-helper-desktop -p glance-helper-ui
 
       - name: Package
         run: linux/package.sh ${{ matrix.arch }}
@@ -313,6 +315,80 @@ jobs:
         with:
           name: glance-helper-linux-${{ matrix.arch }}
           path: dist/glance-helper-linux-*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  # The window for Linux desktops, on an old release so that it starts on newer ones too.
+  linux-desktop:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-22.04
+          - arch: aarch64
+            runner: ubuntu-22.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install build and display tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev \
+            xvfb imagemagick x11-utils libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 \
+            libgl1 libegl1 libgl1-mesa-dri fonts-dejavu-core
+
+      - name: Package
+        run: linux/appimage.sh
+
+      - name: Start the app
+        run: |
+          set -euo pipefail
+          app="$PWD/dist/glance-helper-linux-${{ matrix.arch }}.AppImage"
+          export APPIMAGE_EXTRACT_AND_RUN=1 DISPLAY=:99
+          Xvfb :99 -screen 0 1280x800x24 >/dev/null 2>&1 &
+          sleep 2
+          "$app" > window.txt 2>&1 &
+          pid=$!
+          config="$HOME/.config/glance-helper/config.toml"
+          for _ in $(seq 20); do
+            sleep 1
+            if target/appimage/AppDir/usr/bin/glance-helper status --config "$config" > status.txt 2>&1; then break; fi
+          done
+          sleep 4
+          cat window.txt status.txt "$config"
+          import -window root linux-window.png
+          grep -q system status.txt
+          xwininfo -root -tree | grep "Glance Helper"
+          kill -0 "$pid"
+
+      - name: Upload the picture
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: window-linux-${{ matrix.arch }}
+          path: linux-window.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload helper
+        uses: actions/upload-artifact@v4
+        with:
+          name: glance-helper-desktop-${{ matrix.arch }}
+          path: dist/glance-helper-linux-*.AppImage
           if-no-files-found: error
           retention-days: 7
 
@@ -334,7 +410,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Test
-        run: cargo test --locked -p glance-helper -p glance-helper-core
+        run: cargo test --locked -p glance-helper -p glance-helper-core -p glance-helper-desktop -p glance-helper-ui
 
       - name: Package
         run: mac/package.sh
@@ -345,6 +421,7 @@ jobs:
           hdiutil attach -nobrowse -readonly -mountpoint /tmp/glance dist/glance-helper-macos.dmg
           app="/tmp/glance/Glance Helper.app/Contents/MacOS"
           lipo "$app/glance-helper" -verify_arch arm64 x86_64
+          lipo "$app/glance-window" -verify_arch arm64 x86_64
           lipo "$app/GlanceHelper" -verify_arch arm64 x86_64
           "$app/GlanceHelper" &
           pid=$!
@@ -356,7 +433,20 @@ jobs:
           grep -q system /tmp/status.txt
           grep -q media /tmp/status.txt
           kill -0 "$pid"
+          # The first start opens the window too.
+          sleep 5
+          pgrep -x glance-window
+          screencapture -x mac-window.png || true
           kill "$pid"
+
+      - name: Upload the picture
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: window-mac
+          path: mac-window.png
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Upload helper
         uses: actions/upload-artifact@v4
@@ -367,7 +457,7 @@ jobs:
           retention-days: 7
 
   package:
-    needs: [build, windows-helper, linux-helper, mac-helper]
+    needs: [build, windows-helper, linux-helper, linux-desktop, mac-helper]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -448,6 +538,8 @@ jobs:
               "glance-helper-macos.dmg",
               "glance-helper-linux-x86_64.tar.gz",
               "glance-helper-linux-aarch64.tar.gz",
+              "glance-helper-linux-x86_64.AppImage",
+              "glance-helper-linux-aarch64.AppImage",
               "claude-usage-tap.ps1",
               "claude-usage-tap.sh",
           ):

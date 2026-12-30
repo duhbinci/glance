@@ -1884,20 +1884,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "glance-helper-desktop"
+version = "0.4.2"
+dependencies = [
+ "glance-helper-ui",
+ "glance-protocol",
+ "png",
+ "serde",
+ "serde_json",
+ "slint",
+ "toml_edit",
+]
+
+[[package]]
+name = "glance-helper-ui"
+version = "0.4.2"
+dependencies = [
+ "qrcode",
+ "slint",
+ "slint-build",
+]
+
+[[package]]
 name = "glance-helper-windows"
 version = "0.4.2"
 dependencies = [
  "embed-resource",
  "getrandom 0.4.4",
  "glance-helper-core",
+ "glance-helper-ui",
  "glance-protocol",
  "png",
- "qrcode",
  "raw-window-handle",
  "serde",
  "serde_json",
  "slint",
- "slint-build",
  "tokio",
  "toml",
  "tracing",

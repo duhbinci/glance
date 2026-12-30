@@ -14,17 +14,20 @@ rm -rf "$work"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$work/AppIcon.iconset" dist
 
 rust=()
+window=()
 swift=()
 for arch in arm64 x86_64; do
     triple=${arch/arm64/aarch64}-apple-darwin
     rustup target add "$triple"
-    cargo build --release --locked -p glance-helper --target "$triple"
+    cargo build --release --locked -p glance-helper -p glance-helper-desktop --target "$triple"
     rust+=("target/$triple/release/glance-helper")
+    window+=("target/$triple/release/glance-window")
     swiftc -O -swift-version 5 -parse-as-library -target "$arch-apple-macos13.0" \
         mac/GlanceHelper.swift -o "$work/GlanceHelper-$arch"
     swift+=("$work/GlanceHelper-$arch")
 done
 lipo -create "${rust[@]}" -output "$app/Contents/MacOS/glance-helper"
+lipo -create "${window[@]}" -output "$app/Contents/MacOS/glance-window"
 lipo -create "${swift[@]}" -output "$app/Contents/MacOS/GlanceHelper"
 
 for size in 16 32 128 256 512; do
@@ -38,6 +41,7 @@ plutil -lint "$app/Contents/Info.plist"
 cp LICENSE scripts/claude-usage-tap.sh "$app/Contents/Resources/"
 
 codesign --force --sign - "$app/Contents/MacOS/glance-helper"
+codesign --force --sign - "$app/Contents/MacOS/glance-window"
 codesign --force --sign - "$app"
 codesign --verify --strict --deep "$app"
 

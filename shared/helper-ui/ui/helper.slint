@@ -291,6 +291,7 @@ component Page inherits ScrollView {
 
 component PhoneCard inherits Card {
     in property <PhoneRow> phone;
+    in property <bool> can-rename;
     callback rename(string);
     callback revoke();
     private property <string> draft;
@@ -354,7 +355,7 @@ component PhoneCard inherits Card {
                     primary: true;
                     clicked => { root.rename(root.draft); root.editing = false; }
                 }
-                Button {
+                if root.can-rename : Button {
                     text: root.editing ? "Cancel" : "Rename";
                     clicked => {
                         root.draft = root.phone.name;
@@ -390,10 +391,26 @@ export component HelperWindow inherits Window {
     min-width: 780px;
     min-height: 520px;
     background: Look.page;
-    default-font-family: "Segoe UI Variable Text";
+    default-font-family: root.font;
     default-font-size: 13.5px;
 
-    // Follows Windows; previews set it.
+    // What this computer's helper offers; the defaults are those of Windows.
+    in property <string> font: "Segoe UI Variable Text";
+    in property <string> mono-font: "Cascadia Mono";
+    in property <string> computer: "PC";
+    in property <bool> has-pause: true;
+    in property <bool> has-rename: true;
+    in property <bool> has-music: true;
+    in property <bool> has-shortcuts: true;
+    in property <bool> has-secrets: true;
+    in property <bool> has-usb: true;
+    in property <bool> has-ai-switch;
+    in property <bool> has-autostart: true;
+    in property <bool> has-log-tools: true;
+    in property <string> autostart-text: "Start with Windows";
+    in property <string> connect-hint: "Connect the phone with a USB cable";
+
+    // Follows the system; previews set it.
     in-out property <ColorScheme> scheme <=> Palette.color-scheme;
     in-out property <int> page: 0;
     callback page-opened(int);
@@ -453,12 +470,14 @@ export component HelperWindow inherits Window {
     in-out property <bool> set-media;
     in-out property <bool> set-system;
     in-out property <bool> set-usb;
+    in-out property <bool> set-ai;
     in-out property <bool> set-autostart;
     in property <string> set-message;
     in property <string> set-paths;
     callback browse-adb();
     callback browse-tap();
     callback save-settings();
+    callback open-settings-file();
 
     // Newest first.
     in property <[string]> log-lines;
@@ -467,6 +486,20 @@ export component HelperWindow inherits Window {
     callback clear-log();
     callback open-log-folder();
     callback escape();
+
+    /// Puts text on the clipboard.
+    public function copy-text(text: string) {
+        clip.text = text;
+        clip.select-all();
+        clip.copy();
+        clip.text = "";
+    }
+    clip := TextInput {
+        width: 0;
+        height: 0;
+        visible: false;
+        single-line: false;
+    }
 
     forward-focus: keys;
     keys := FocusScope {
@@ -505,8 +538,8 @@ export component HelperWindow inherits Window {
                     }
                     NavItem { text: "Phones"; icon: Icons.phone; selected: root.page == 0; clicked => { root.open(0); } }
                     NavItem { text: "Pair a phone"; icon: Icons.pair; selected: root.page == 1; clicked => { root.open(1); } }
-                    NavItem { text: "Send a secret"; icon: Icons.send; selected: root.page == 2; clicked => { root.open(2); } }
-                    NavItem { text: "Stored secrets"; icon: Icons.lock; selected: root.page == 3; clicked => { root.open(3); } }
+                    if root.has-secrets : NavItem { text: "Send a secret"; icon: Icons.send; selected: root.page == 2; clicked => { root.open(2); } }
+                    if root.has-secrets : NavItem { text: "Stored secrets"; icon: Icons.lock; selected: root.page == 3; clicked => { root.open(3); } }
                     NavItem { text: "Settings"; icon: Icons.settings; selected: root.page == 4; clicked => { root.open(4); } }
                     NavItem { text: "Log"; icon: Icons.log; selected: root.page == 5; clicked => { root.open(5); } }
                     Rectangle { vertical-stretch: 1; }
@@ -526,7 +559,7 @@ export component HelperWindow inherits Window {
                             Label { text: root.state-title; font-weight: 600; overflow: elide; horizontal-stretch: 1; }
                         }
                         Hint { text: root.state-detail; }
-                        Button {
+                        if root.has-pause : Button {
                             text: root.paused ? "Resume sharing" : "Pause sharing";
                             clicked => { root.set-paused(!root.paused); }
                         }
@@ -539,7 +572,7 @@ export component HelperWindow inherits Window {
                 clip: true;
 
                 if root.page == 0 : Page {
-                    Heading { title: "Phones"; note: "Phones paired with this PC."; }
+                    Heading { title: "Phones"; note: "Phones paired with this " + root.computer + "."; }
                     if root.phones.length == 0 : Card {
                         inner: 30px;
                         Text {
@@ -550,7 +583,7 @@ export component HelperWindow inherits Window {
                             horizontal-alignment: center;
                         }
                         Hint {
-                            text: "Connect the phone with a USB cable, then scan a pairing code with Glance.";
+                            text: root.connect-hint + ", then scan a pairing code with Glance.";
                             horizontal-alignment: center;
                         }
                         HorizontalLayout {
@@ -560,6 +593,7 @@ export component HelperWindow inherits Window {
                     }
                     for phone in root.phones : PhoneCard {
                         phone: phone;
+                        can-rename: root.has-rename;
                         rename(name) => { root.rename-phone(phone.id, name); }
                         revoke => { root.revoke-phone(phone.id); }
                     }
@@ -568,24 +602,25 @@ export component HelperWindow inherits Window {
                 if root.page == 1 : Page {
                     Heading {
                         title: "Pair a phone";
-                        note: "Connect the phone with a USB cable, choose what it may do, and scan the code in Glance.";
+                        note: root.connect-hint + (root.has-music || root.has-shortcuts ? ", choose what it may do, and" : " and") + " scan the code in Glance.";
                     }
                     if !root.pair-open : Card {
-                        Switch {
+                        if root.has-music : Switch {
                             text: "Music";
                             note: "Play, pause, skip and change the volume.";
                             checked <=> root.allow-media;
                         }
-                        Switch {
+                        if root.has-shortcuts : Switch {
                             text: "Shortcuts";
                             note: "Open the apps on the phone's Shortcuts page, lock this PC and turn its screen off.";
                             checked <=> root.allow-actions;
                         }
-                        Switch {
+                        if root.has-secrets : Switch {
                             text: "Receive secrets";
                             note: "Lets this PC send API keys and calendar links to the phone, which asks before it keeps them.";
                             checked <=> root.allow-secrets;
                         }
+                        if !root.has-music && !root.has-shortcuts : Label { text: "The phone can see the figures of this " + root.computer + "."; }
                         HorizontalLayout {
                             alignment: start;
                             padding-top: 4px;
@@ -708,7 +743,7 @@ export component HelperWindow inherits Window {
                 if root.page == 4 : Page {
                     Heading { title: "Settings"; }
                     Card {
-                        Switch {
+                        if root.has-music : Switch {
                             text: "Share music";
                             note: "What is playing, and the volume.";
                             checked <=> root.set-media;
@@ -718,24 +753,29 @@ export component HelperWindow inherits Window {
                             note: "Processor, memory, disks and graphics.";
                             checked <=> root.set-system;
                         }
-                        Switch {
+                        if root.has-ai-switch : Switch {
+                            text: "Share AI usage";
+                            note: "Claude and Codex plan limits and activity.";
+                            checked <=> root.set-ai;
+                        }
+                        if root.has-usb : Switch {
                             text: "Connect over USB";
                             note: "Uses adb to reach the phone through the cable.";
                             checked <=> root.set-usb;
                         }
-                        Switch { text: "Start with Windows"; checked <=> root.set-autostart; }
+                        if root.has-autostart : Switch { text: root.autostart-text; checked <=> root.set-autostart; }
                     }
                     Card {
                         HorizontalLayout {
                             spacing: 14px;
-                            Field { label: "Name of this PC"; LineEdit { text <=> root.set-name; } }
+                            Field { label: "Name of this " + root.computer; LineEdit { text <=> root.set-name; } }
                             Field {
                                 label: "Port";
                                 horizontal-stretch: 0;
                                 LineEdit { text <=> root.set-port; input-type: InputType.number; width: 110px; }
                             }
                         }
-                        Field {
+                        if root.has-usb : Field {
                             label: "adb program";
                             HorizontalLayout {
                                 spacing: 8px;
@@ -743,7 +783,7 @@ export component HelperWindow inherits Window {
                                 Button { text: "Browse…"; clicked => { root.browse-adb(); } }
                             }
                         }
-                        Field {
+                        if root.has-usb : Field {
                             label: "Claude usage file (optional)";
                             HorizontalLayout {
                                 spacing: 8px;
@@ -758,6 +798,10 @@ export component HelperWindow inherits Window {
                         Label { text: root.set-message; horizontal-stretch: 1; wrap: word-wrap; }
                     }
                     Hint { text: root.set-paths; }
+                    if !root.has-usb : HorizontalLayout {
+                        alignment: start;
+                        Button { text: "Open settings file"; clicked => { root.open-settings-file(); } }
+                    }
                 }
 
                 if root.page == 5 : VerticalLayout {
@@ -781,7 +825,7 @@ export component HelperWindow inherits Window {
                                 height: 20px;
                                 text: line;
                                 color: Look.ink;
-                                font-family: "Cascadia Mono";
+                                font-family: root.mono-font;
                                 font-size: 12px;
                                 vertical-alignment: center;
                             }
@@ -790,8 +834,8 @@ export component HelperWindow inherits Window {
                     HorizontalLayout {
                         spacing: 8px;
                         Button { text: "Copy all"; clicked => { root.copy-log(); } }
-                        Button { text: "Clear"; clicked => { root.clear-log(); } }
-                        Button { text: "Open folder"; clicked => { root.open-log-folder(); } }
+                        if root.has-log-tools : Button { text: "Clear"; clicked => { root.clear-log(); } }
+                        if root.has-log-tools : Button { text: "Open folder"; clicked => { root.open-log-folder(); } }
                         Label { text: root.log-status; horizontal-stretch: 1; }
                     }
                 }

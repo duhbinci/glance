@@ -1,4 +1,4 @@
-//! The main window, drawn by Slint (`ui/helper.slint`): fills its pages and reads its forms.
+//! The main window, drawn by Slint (`shared/helper-ui`): fills its pages and reads its forms.
 //!
 //! Its callbacks run on the UI thread, outside the window procedures. They borrow the app state
 //! with [`with_app`] and then run what that queued, like the message window does.
@@ -6,24 +6,19 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use glance_helper_ui::{
+    HelperWindow, PhoneRow, ResultRow, SecretRow, capitalize, countdown_text, qr,
+};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use windows::Win32::Foundation::HWND;
 use zeroize::Zeroizing;
 
-use super::forms::{FormValues, KIND_LABELS, Status, build_kind, countdown_text, grants_text};
-use super::forms::{capitalize, status_label};
+use super::forms::{FormValues, KIND_LABELS, Status, build_kind, grants_text, status_label};
 use super::stored_secrets::{ConsentOutcome, hint_for, request_consent, take_consent};
-use super::{App, Runtime, defer, qr, run_deferred, win, with_app};
+use super::{App, Runtime, defer, run_deferred, win, with_app};
 use crate::config::Config;
 use crate::logbuf;
 use crate::runtime::{DeviceInfo, Ident, RuntimeCommand, SecretOutcome, SecretStatus};
-
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod generated {
-    slint::include_modules!();
-}
-pub use generated::HelperWindow;
-use generated::{PhoneRow, ResultRow, SecretRow};
 
 /// The pages, in side bar order.
 #[derive(Clone, Copy, PartialEq, Eq)]

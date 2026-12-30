@@ -171,6 +171,10 @@ struct AppState {
     touched_ms: f64,
     page_since_ms: f64,
     cycle_page: Page,
+    /// Pages stay put until the next double tap.
+    page_locked: bool,
+    /// When and where the last tap beside every control ended.
+    last_tap: Option<(f64, f32, f32)>,
     /// What the Home feed shows.
     feed: RefCell<Vec<crate::library::FeedRow>>,
 }
@@ -483,6 +487,25 @@ fn go_home(ui: &GlanceApp, state: &mut AppState) {
 /// Page cycling waits this long after a touch.
 const TOUCH_REST_MS: f64 = 20_000.0;
 
+/// Two taps this close in time and place are one double tap.
+const DOUBLE_TAP_MS: f64 = 400.0;
+const DOUBLE_TAP_REACH: f32 = 48.0;
+
+/// A tap beside every control; the second one in a row keeps the pages still, or lets them go.
+fn page_tapped(ui: &GlanceApp, state: &mut AppState, x: f32, y: f32) {
+    let now = mono_ms(state);
+    let double = state.last_tap.take().is_some_and(|(at, last_x, last_y)| {
+        now - at <= DOUBLE_TAP_MS
+            && distance_squared(x, y, last_x, last_y) <= DOUBLE_TAP_REACH * DOUBLE_TAP_REACH
+    });
+    if double {
+        state.page_locked = !state.page_locked;
+        ui.set_page_locked(state.page_locked);
+    } else {
+        state.last_tap = Some((now, x, y));
+    }
+}
+
 /// Once a second: the night clock, then the page cycle.
 fn idle_tick(ui: &GlanceApp, state: &mut AppState) {
     let now = mono_ms(state);
@@ -507,7 +530,12 @@ fn idle_tick(ui: &GlanceApp, state: &mut AppState) {
         ui.set_night_shift_y(y);
     }
 
-    if state.page != state.cycle_page || state.night.is_on() || state.lock_clock || covered {
+    if state.page != state.cycle_page
+        || state.page_locked
+        || state.night.is_on()
+        || state.lock_clock
+        || covered
+    {
         state.cycle_page = state.page;
         state.page_since_ms = now;
         return;
@@ -839,7 +867,8 @@ fn inside_circle(x: f32, y: f32, cx: f32, cy: f32, radius: f32) -> bool {
     radius > 0.0 && distance_squared(x, y, cx, cy) <= radius * radius
 }
 
-fn handle_focus_tap(ui: &GlanceApp, state: &mut AppState, x: f32, y: f32, g: &Geometry) {
+/// Whether the tap hit one of the timer's controls.
+fn handle_focus_tap(ui: &GlanceApp, state: &mut AppState, x: f32, y: f32, g: &Geometry) -> bool {
     let now = now_ms(state);
     let today = focus_today(state);
     let _ = state.focus.update(now, &today);
@@ -868,6 +897,7 @@ fn handle_focus_tap(ui: &GlanceApp, state: &mut AppState, x: f32, y: f32, g: &Ge
         focus_ui::save_timer(state.focus_path.as_deref(), &state.focus);
         refresh_all(ui, state);
     }
+    handled
 }
 
 fn start_weather_fetch(state: &mut AppState, now_seconds: i64) {
@@ -1047,6 +1077,8 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
         touched_ms: 0.0,
         page_since_ms: 0.0,
         cycle_page: Page::Home,
+        page_locked: false,
+        last_tap: None,
         feed: RefCell::default(),
     }));
 
@@ -1213,6 +1245,8 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
         ui.on_touched(move || {
             if let Ok(mut state_ref) = state.try_borrow_mut() {
                 state_ref.touched_ms = mono_ms(&state_ref);
+                // The tap went to a control.
+                state_ref.last_tap = None;
             }
         });
     }
@@ -1821,12 +1855,15 @@ fn handle_up(ui: &GlanceApp, state: &mut AppState, x: f32, y: f32) {
             if decision == Decision::Up {
                 ui.invoke_lift_settle(false);
             }
-            if state.page == Page::Focus
-                && decision != Decision::Horizontal
+            if decision != Decision::Horizontal
                 && dx.abs() <= g.swipe_decide
                 && dy.abs() <= g.swipe_decide
             {
-                handle_focus_tap(ui, state, x, y, &g);
+                if state.page == Page::Focus && handle_focus_tap(ui, state, x, y, &g) {
+                    state.last_tap = None;
+                } else {
+                    page_tapped(ui, state, x, y);
+                }
             } else if decision == Decision::Horizontal {
                 let speed = speed.at_release(mono_ms(state));
                 if let Some(page) =
@@ -1968,6 +2005,24 @@ mod tests {
         state.idle.cycle_pages = false;
         idle_tick(&ui, &mut state);
         assert_eq!(state.page, Page::Ship);
+
+        // A double tap holds the page, and the next one lets it go.
+        state.idle.cycle_pages = true;
+        page_tapped(&ui, &mut state, 300.0, 200.0);
+        assert!(!ui.get_page_locked(), "one tap does nothing");
+        page_tapped(&ui, &mut state, 306.0, 204.0);
+        assert!(ui.get_page_locked());
+        long_ago(&mut state);
+        idle_tick(&ui, &mut state);
+        assert_eq!(state.page, Page::Ship);
+        page_tapped(&ui, &mut state, 100.0, 200.0);
+        page_tapped(&ui, &mut state, 500.0, 200.0);
+        assert!(ui.get_page_locked(), "taps far apart are two taps");
+        page_tapped(&ui, &mut state, 500.0, 200.0);
+        assert!(!ui.get_page_locked());
+        long_ago(&mut state);
+        idle_tick(&ui, &mut state);
+        assert_eq!(state.page, Page::System);
     }
 
     #[test]

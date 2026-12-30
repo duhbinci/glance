@@ -1,4 +1,4 @@
-//! Local Unix control socket used by pair, devices, revoke and status.
+//! Local Unix control socket used by the commands (pair, devices, revoke, status) and the window.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::{Semaphore, watch};
+use tokio::sync::{Notify, Semaphore, watch};
 
 const MAX_REQUEST_BYTES: usize = 4096;
 const IO_LIMIT: Duration = Duration::from_secs(5);
@@ -22,6 +22,10 @@ pub struct RunState {
     pub helper: Arc<HelperHandle>,
     /// Advertise addresses for pairing offers.
     pub advertise: Vec<String>,
+    /// The settings file, checked before a restart.
+    pub config: PathBuf,
+    /// Told to start again with the settings as they are now.
+    pub restart: Notify,
 }
 
 /// Returns the control socket path inside the data folder.
@@ -41,6 +45,8 @@ enum ControlRequest {
         id: Ident,
     },
     Status,
+    Log,
+    Restart,
 }
 
 /// Serves control socket clients until shutdown.
@@ -124,6 +130,7 @@ async fn handle_client(mut stream: UnixStream, state: Arc<RunState>) -> Result<(
                         json!({
                             "id": phone.id,
                             "name": phone.name,
+                            "connected": state.helper.is_connected(&phone.id),
                             "permissions": phone.permissions,
                             "pairedAt": phone.paired_at,
                             "lastSeen": phone.last_seen,
@@ -142,6 +149,18 @@ async fn handle_client(mut stream: UnixStream, state: Arc<RunState>) -> Result<(
             }
             Ok(false) => send_error(&mut stream, "unknown device id").await,
             Err(_) => send_error(&mut stream, "could not revoke device").await,
+        },
+        ControlRequest::Log => {
+            let response = json!({"ok": true, "lines": crate::logs::recent()}).to_string();
+            let _ = write_line(&mut stream, &response).await;
+        }
+        ControlRequest::Restart => match crate::config::load_config(&state.config) {
+            Ok(_) => {
+                let response = json!({"ok": true}).to_string();
+                let _ = write_line(&mut stream, &response).await;
+                state.restart.notify_one();
+            }
+            Err(error) => send_error(&mut stream, &error).await,
         },
         ControlRequest::Status => {
             let status = state.helper.status();

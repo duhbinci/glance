@@ -361,4 +361,21 @@ Deferred findings from the similar-bug scan; fix after GL-17/GL-18 are verified.
 - [x] New window in Slint, light and dark: Phones, Pair a phone, Send a secret, Stored secrets, Settings, Log
 - [x] Every page filled and drawn in a test (`GLANCE_HELPER_PREVIEW` writes the pictures)
 - [x] One icon set for the phone app and the helpers, from `assets/icons`
-- [ ] New helper running on the PC: tray, pairing, secret and Windows Hello tried (user)
+- [x] New helper runs on the PC, and the phone connects to it
+- [ ] Pairing, sending a secret and Windows Hello tried in it (user)
+
+## GL-30: The same window on Linux and the Mac
+
+- [x] Window shared by all three systems (`shared/helper-ui`)
+- [x] `desktop/`: phones, pairing, settings and log through the helper's control socket
+- [x] Helper: `log` and `restart` requests, connection of each phone, `enabled = false` per module
+- [x] Linux: one AppImage for x86_64 and ARM with the helper inside, run as a user service
+- [x] Mac: the menu bar app opens the window; its own pairing window is gone
+- [ ] CI builds all downloads and starts the Linux and Mac apps
+- [ ] Tried on a real Linux desktop and a real Mac (user)
+
+## GL-31: Locking a page
+
+- [x] Double tap beside the controls stops the cycling, the next one lets it go
+- [x] Padlock at the bottom while locked
+- [ ] Tried on the phone (phone)

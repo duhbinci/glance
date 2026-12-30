@@ -1,28 +1,17 @@
 // Menu bar app for the Mac. It runs the bundled `glance-helper` program, which serves the phones,
-// and talks to it through the same local socket as the program's own commands.
+// asks it for its state through the same local socket as the program's own commands, and opens the
+// window (`glance-window`), which is a program of its own.
 
 import AppKit
-import CoreImage.CIFilterBuiltins
 import ServiceManagement
 
-/// One paired phone, as `{"cmd": "devices"}` lists it.
-struct Phone: Decodable {
-    let id: String
-    let name: String
-}
-
-/// Any answer of the helper; each command fills its own fields.
+/// The part of the helper's `status` answer that the menu shows.
 struct Reply: Decodable {
     let ok: Bool
-    var error: String?
-    var uri: String?
-    var status: String?
-    var name: String?
     var connectedPhones: Int?
-    var devices: [Phone]?
 }
 
-/// A connection to the helper's socket: one request, then one or more lines back.
+/// A connection to the helper's socket: one request, then one line back.
 final class Control: @unchecked Sendable {
     private let file: Int32
     private var buffer = Data()
@@ -53,9 +42,6 @@ final class Control: @unchecked Sendable {
     }
 
     deinit { close(file) }
-
-    /// Ends a waiting `next()`; the helper then takes back an open pairing code.
-    func cancel() { shutdown(file, SHUT_RDWR) }
 
     /// Waits for the next answer.
     func next() -> Reply? {
@@ -138,112 +124,38 @@ final class Helper {
     }
 }
 
-/// Shows a pairing code until a phone used it or the window closes.
+/// The helper's window. It runs as its own program, so it is only there while it is open.
 @MainActor
-final class PairWindow: NSObject, NSWindowDelegate {
-    private var window: NSWindow?
-    private var control: Control?
+final class Window {
+    private var process: Process?
 
-    func open() {
-        window?.close()
-        let picture = NSImageView()
-        picture.imageScaling = .scaleNone
-        let text = NSTextField(wrappingLabelWithString: "Making a code…")
-        text.alignment = .center
-        text.isSelectable = true
-        let stack = NSStackView(views: [picture, text])
-        stack.orientation = .vertical
-        stack.spacing = 16
-        stack.edgeInsets = NSEdgeInsets(top: 24, left: 24, bottom: 24, right: 24)
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 380, height: 460),
-            styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        window.title = "Pair a phone"
-        window.isReleasedWhenClosed = false
-        window.contentView = stack
-        window.delegate = self
-        text.widthAnchor.constraint(equalToConstant: 332).isActive = true
-        window.center()
-        self.window = window
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
-
-        // The phone may see figures and control music; it has no other rights.
-        let request: [String: Any] = [
-            "cmd": "pair", "permissions": ["view": true, "media": true, "actions": false],
-        ]
-        nonisolated(unsafe) let message = request
-        DispatchQueue.global(qos: .userInitiated).async {
-            let control = Control(message)
-            let first = control?.next()
-            DispatchQueue.main.async {
-                guard self.window === window, let control, let uri = first?.uri else {
-                    control?.cancel()
-                    text.stringValue = first?.error ?? "The helper is not running. Try again in a moment."
-                    return
-                }
-                self.control = control
-                picture.image = Self.code(uri)
-                text.stringValue = Self.words(uri)
-                window.setContentSize(stack.fittingSize)
-                DispatchQueue.global(qos: .userInitiated).async {
-                    let last = control.next()
-                    DispatchQueue.main.async {
-                        guard self.window === window, self.control === control else { return }
-                        picture.image = nil
-                        text.stringValue = switch last?.status {
-                        case "paired": "\(last?.name ?? "The phone") is paired."
-                        case "expired": "The code ran out. Open this window again for a new one."
-                        default: "Pairing ended."
-                        }
-                    }
-                }
-            }
+    func open(_ page: String? = nil) {
+        if let process, process.isRunning {
+            NSRunningApplication(processIdentifier: process.processIdentifier)?.activate(options: .activateAllWindows)
+            return
+        }
+        guard let program = Bundle.main.url(forAuxiliaryExecutable: "glance-window") else { return }
+        let process = Process()
+        process.executableURL = program
+        process.arguments = page.map { ["--page", $0] } ?? []
+        do {
+            try process.run()
+            self.process = process
+        } catch {
+            NSApp.activate(ignoringOtherApps: true)
+            NSAlert(error: error).runModal()
         }
     }
 
-    func windowWillClose(_ notification: Notification) {
-        control?.cancel()
-        control = nil
-        window = nil
-    }
-
-    private static func code(_ uri: String) -> NSImage? {
-        let filter = CIFilter.qrCodeGenerator()
-        filter.message = Data(uri.utf8)
-        filter.correctionLevel = "L"
-        guard let small = filter.outputImage else { return nil }
-        // Whole points per module keep the edges sharp; four modules stay white around the code.
-        let scale = max(3, (300 / small.extent.width).rounded(.down))
-        let image = small.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-        let edge = image.extent.width + scale * 8
-        let white = CIImage(color: .white).cropped(to: CGRect(x: 0, y: 0, width: edge, height: edge))
-        let placed = image.transformed(
-            by: CGAffineTransform(
-                translationX: scale * 4 - image.extent.minX, y: scale * 4 - image.extent.minY))
-        let picture = NSImage(size: NSSize(width: edge, height: edge))
-        picture.addRepresentation(NSCIImageRep(ciImage: placed.composited(over: white)))
-        return picture
-    }
-
-    /// The address and code in words, for a phone that cannot scan.
-    private static func words(_ uri: String) -> String {
-        let items = URLComponents(string: uri)?.queryItems ?? []
-        let hint = "On the phone, open Settings, then the pairing screen, and scan this code."
-        guard let code = items.first(where: { $0.name == "c" })?.value,
-            let address = items.first(where: { $0.name == "a" })?.value
-        else { return hint }
-        return "\(hint)\n\nOr type the address \(address) and the code \(code)."
-    }
+    func close() { process?.terminate() }
 }
 
 @MainActor
 final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let helper = Helper()
-    private let pairing = PairWindow()
+    private let window = Window()
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let status = NSMenuItem(title: "Starting…", action: nil, keyEquivalent: "")
-    private let phones = NSMenuItem(title: "Paired phones", action: nil, keyEquivalent: "")
     private let login = NSMenuItem(title: "Start at login", action: #selector(toggleLogin), keyEquivalent: "")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -252,14 +164,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.button?.image = image
         let menu = NSMenu()
         menu.delegate = self
-        phones.submenu = NSMenu()
         for entry in [
             status, .separator(),
+            NSMenuItem(title: "Open Glance Helper", action: #selector(show), keyEquivalent: "o"),
             NSMenuItem(title: "Pair a phone…", action: #selector(pair), keyEquivalent: ""),
-            phones, .separator(),
-            NSMenuItem(title: "Edit settings…", action: #selector(settings), keyEquivalent: ""),
+            NSMenuItem(title: "Settings…", action: #selector(settings), keyEquivalent: ","), .separator(),
             NSMenuItem(title: "Restart helper", action: #selector(restart), keyEquivalent: ""),
-            NSMenuItem(title: "Show log", action: #selector(log), keyEquivalent: ""),
             login, .separator(),
             NSMenuItem(title: "Quit Glance Helper", action: #selector(quit), keyEquivalent: "q"),
         ] {
@@ -267,10 +177,23 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(entry)
         }
         item.menu = menu
+        let first = !FileManager.default.fileExists(
+            atPath: Control.folder.appendingPathComponent("config.toml").path)
         helper.start()
+        // The first start shows the window; later ones, at login too, stay in the menu bar.
+        if first { window.open() }
     }
 
-    func applicationWillTerminate(_ notification: Notification) { helper.stop() }
+    /// Opened again from Finder or Spotlight.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        window.open()
+        return false
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        window.close()
+        helper.stop()
+    }
 
     func menuWillOpen(_ menu: NSMenu) {
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
@@ -282,45 +205,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             case let count?: "\(count) phones connected"
             }
         }
-        Control.ask(["cmd": "devices"]) { [weak self] reply in self?.list(reply?.devices ?? []) }
     }
 
-    private func list(_ devices: [Phone]) {
-        let menu = NSMenu()
-        for phone in devices {
-            let entry = NSMenuItem(title: "Remove \(phone.name)…", action: #selector(remove), keyEquivalent: "")
-            entry.target = self
-            entry.representedObject = phone
-            menu.addItem(entry)
-        }
-        if devices.isEmpty { menu.addItem(NSMenuItem(title: "None yet", action: nil, keyEquivalent: "")) }
-        phones.submenu = menu
-    }
+    @objc private func show() { window.open() }
 
-    @objc private func pair() { pairing.open() }
+    @objc private func pair() { window.open("pair") }
 
-    @objc private func remove(_ sender: NSMenuItem) {
-        guard let phone = sender.representedObject as? Phone else { return }
-        let alert = NSAlert()
-        alert.messageText = "Remove \(phone.name)?"
-        alert.informativeText = "It can no longer connect until you pair it again."
-        alert.addButton(withTitle: "Remove")
-        alert.addButton(withTitle: "Cancel")
-        NSApp.activate(ignoringOtherApps: true)
-        if alert.runModal() == .alertFirstButtonReturn {
-            Control.ask(["cmd": "revoke", "id": phone.id]) { _ in }
-        }
-    }
-
-    @objc private func settings() {
-        let file = Control.folder.appendingPathComponent("config.toml")
-        let editor = URL(fileURLWithPath: "/System/Applications/TextEdit.app")
-        NSWorkspace.shared.open([file], withApplicationAt: editor, configuration: .init())
-    }
+    @objc private func settings() { window.open("settings") }
 
     @objc private func restart() { helper.restart() }
-
-    @objc private func log() { NSWorkspace.shared.open(Helper.log) }
 
     @objc private func toggleLogin() {
         do {

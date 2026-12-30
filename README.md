@@ -11,7 +11,7 @@ Android 7.0 or newer. Download from [the latest release](https://github.com/duhb
 - `glance-arm64-v8a.apk` for most phones
 - `glance-armeabi-v7a.apk` for older 32-bit phones
 
-Open the file, allow your browser to install apps when Android asks, and start Glance. The clock, world clock, weather and focus timer work right away. Swipe sideways to change pages and drag up from the bottom to go Home, where the button at the top right opens Settings. Later versions install from **General → Updates** there.
+Open the file, allow your browser to install apps when Android asks, and start Glance. The clock, world clock, weather and focus timer work right away. Swipe sideways to change pages and drag up from the bottom to go Home, where the button at the top right opens Settings. Double-tap an empty part of a page to keep it there: a padlock shows at the bottom and pages stop cycling until the next double tap. Later versions install from **General → Updates** there.
 
 Optional, all in Settings:
 
@@ -51,8 +51,16 @@ For macOS 13 or newer, on Apple silicon and Intel. The phone and the Mac must be
 
 1. Download `glance-helper-macos.dmg` from [the latest release](https://github.com/duhbinci/glance/releases/latest), open it and drag **Glance Helper** to Applications.
 2. Start it. The app is not signed with an Apple certificate, so macOS stops it the first time: open **System Settings → Privacy & Security** and choose **Open Anyway**.
-3. It lives in the menu bar. Choose **Pair a phone…** and scan the code with the phone.
+3. Its window opens the first time; later it lives in the menu bar. Choose **Pair a phone**, show the code and scan it with the phone.
 4. Allow it to control Music or Spotify when macOS asks, for the Music page. Choose **Start at login** if you want.
+
+## Connect a Linux desktop
+
+The phone and the computer must be on the same network.
+
+1. Download `glance-helper-linux-x86_64.AppImage` or, for ARM, `glance-helper-linux-aarch64.AppImage` from [the latest release](https://github.com/duhbinci/glance/releases/latest) and put it where it can stay.
+2. Allow it to run (`chmod +x`, or **Properties** in the file manager) and start it.
+3. Choose **Pair a phone**, show the code and scan it with the phone. The helper goes on when you close the window; **Start when I log in** is under **Settings**.
 
 ## Linux server
 

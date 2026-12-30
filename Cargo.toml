@@ -6,9 +6,11 @@ members = [
     "shared/calendar",
     "shared/protocol",
     "shared/helper",
+    "shared/helper-ui",
     "shared/client",
     "linux",
     "windows",
+    "desktop",
     "android",
 ]
 
@@ -23,6 +25,7 @@ glance-calendar = { path = "shared/calendar" }
 glance-weather = { path = "shared/weather" }
 glance-protocol = { path = "shared/protocol" }
 glance-helper-core = { path = "shared/helper" }
+glance-helper-ui = { path = "shared/helper-ui" }
 glance-client = { path = "shared/client" }
 jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-fat", "tz-system", "tzdb-bundle-always"] }
 png = "0.18.1"

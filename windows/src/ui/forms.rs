@@ -130,24 +130,6 @@ pub fn apply_form(base: &Config, form: &FormValues) -> Result<Config, String> {
     Ok(config)
 }
 
-/// "Expires in 4:59", or "Expired".
-pub fn countdown_text(remaining_ms: u64) -> String {
-    if remaining_ms == 0 {
-        return "Expired".to_string();
-    }
-    let seconds = remaining_ms.div_ceil(1000);
-    format!("Expires in {}:{:02}", seconds / 60, seconds % 60)
-}
-
-/// The text with its first letter in upper case.
-pub fn capitalize(text: &str) -> String {
-    let mut chars = text.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().chain(chars).collect(),
-        None => String::new(),
-    }
-}
-
 /// "Music, shortcuts, secrets", or "view only".
 pub fn grants_text(permissions: &Permissions, provision: bool) -> String {
     let parts: Vec<&str> = [
@@ -308,14 +290,6 @@ mod tests {
         let mut empty_name = values();
         empty_name.name = "  ".to_string();
         assert!(apply_form(&base, &empty_name).is_err());
-    }
-
-    #[test]
-    fn countdown_formats_minutes_and_seconds() {
-        assert_eq!(countdown_text(0), "Expired");
-        assert_eq!(countdown_text(1), "Expires in 0:01");
-        assert_eq!(countdown_text(299_001), "Expires in 5:00");
-        assert_eq!(countdown_text(65_000), "Expires in 1:05");
     }
 
     #[test]

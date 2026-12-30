@@ -177,7 +177,7 @@ A click opens the window. The right-click menu:
 
 ### Window
 
-Drawn by Slint (`windows/ui/helper.slint`, filled by `windows/src/ui/window.rs`), in light or dark
+Drawn by Slint (`shared/helper-ui/ui/helper.slint`, filled by `windows/src/ui/window.rs`), in light or dark
 like Windows. The side bar lists the pages; the card under it says whether the helper is sharing,
 what the USB connection does or the last error, and has **Pause sharing**. Escape or the close
 button hides the window. `GLANCE_HELPER_PREVIEW=<folder> cargo test -p glance-helper-windows`

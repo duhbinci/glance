@@ -2,6 +2,7 @@
 
 mod config;
 mod control;
+mod logs;
 
 use std::fs::{self, OpenOptions};
 use std::net::IpAddr;
@@ -313,7 +314,7 @@ fn init_logging() {
         Some(_) => tracing::level_filters::LevelFilter::INFO,
     };
     let _ = tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
+        .with_writer(|| logs::Tee)
         .with_ansi(false)
         .with_max_level(level)
         .try_init();
@@ -468,17 +469,22 @@ async fn run_helper(config_path: PathBuf) -> Result<u8, String> {
     let state = Arc::new(RunState {
         helper: Arc::clone(&helper),
         advertise,
+        config: config_path,
+        restart: tokio::sync::Notify::new(),
     });
+    let restart = Arc::clone(&state);
     let mut control_task = tokio::spawn(serve_control(listener, state, control_shutdown_rx));
 
     let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
         .map_err(|_| "could not listen for SIGTERM".to_string())?;
     let mut sigint = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
         .map_err(|_| "could not listen for SIGINT".to_string())?;
-    tokio::select! {
-        _ = sigterm.recv() => {}
-        _ = sigint.recv() => {}
-    }
+    let again = tokio::select! {
+        _ = sigterm.recv() => false,
+        _ = sigint.recv() => false,
+        () = restart.restart.notified() => true,
+    };
+    drop(restart);
 
     let _ = control_shutdown_tx.send(true);
     if tokio::time::timeout(Duration::from_secs(2), &mut control_task)
@@ -491,7 +497,23 @@ async fn run_helper(config_path: PathBuf) -> Result<u8, String> {
     let _ = tokio::time::timeout(Duration::from_secs(4), helper.shutdown()).await;
     let _ = fs::remove_file(&socket);
     drop(lock);
+    if again {
+        return Err(start_again());
+    }
     Ok(0)
+}
+
+/// Replaces this process with a fresh one, so whoever started it still watches the same process.
+/// Returns only when that failed.
+fn start_again() -> String {
+    use std::os::unix::process::CommandExt;
+    let error = match std::env::current_exe() {
+        Ok(program) => std::process::Command::new(program)
+            .args(std::env::args_os().skip(1))
+            .exec(),
+        Err(error) => error,
+    };
+    format!("could not start again: {error}")
 }
 
 async fn connect_control(data_dir: &Path) -> Result<UnixStream, String> {
@@ -1116,7 +1138,8 @@ mod integration_tests {
         let mut random = [0u8; 8];
         getrandom_compat(&mut random);
         let suffix: String = random.iter().map(|b| format!("{b:02x}")).collect();
-        let path = std::env::temp_dir().join(format!(
+        // Short, since a socket path has little room and a Mac's own temp folder is long.
+        let path = Path::new("/tmp").join(format!(
             "glance-linux-{prefix}-{}-{suffix}",
             std::process::id()
         ));
@@ -1236,6 +1259,8 @@ mod integration_tests {
         let state = Arc::new(RunState {
             helper: Arc::new(helper),
             advertise: vec![addr.clone()],
+            config: root.join("config.toml"),
+            restart: tokio::sync::Notify::new(),
         });
         let task = tokio::spawn(serve_control(listener, Arc::clone(&state), shutdown_rx));
 
@@ -1284,6 +1309,7 @@ mod integration_tests {
         let list = devices["devices"].as_array().unwrap();
         assert_eq!(list.len(), 1);
         assert_eq!(list[0]["name"], json!("Test phone"));
+        assert_eq!(list[0]["connected"], json!(false));
         let id = list[0]["id"].as_str().unwrap().to_string();
         assert!(list[0].get("credentialHash").is_none());
 
@@ -1291,6 +1317,19 @@ mod integration_tests {
         assert_eq!(revoked["ok"], json!(true));
         let (_r, missing) = send_control(&socket, &json!({"cmd": "revoke", "id": id})).await;
         assert_eq!(missing["ok"], json!(false));
+
+        let (_r, log) = send_control(&socket, &json!({"cmd": "log"})).await;
+        assert!(log["lines"].is_array());
+
+        // Broken settings keep the helper running; good ones let it start again.
+        let (_r, refused) = send_control(&socket, &json!({"cmd": "restart"})).await;
+        assert_eq!(refused["ok"], json!(false));
+        fs::write(root.join("config.toml"), "name = \"Test helper\"\n").unwrap();
+        let (_r, accepted) = send_control(&socket, &json!({"cmd": "restart"})).await;
+        assert_eq!(accepted["ok"], json!(true));
+        tokio::time::timeout(StdDuration::from_secs(2), state.restart.notified())
+            .await
+            .unwrap();
 
         // Oversized request is refused.
         let mut oversized = UnixStream::connect(&socket).await.unwrap();
@@ -1452,11 +1491,14 @@ mod integration_tests {
         .await
         .expect("system update timed out");
         let (value, ttl_ms) = update;
-        assert_eq!(value["host"], json!("helper.example"));
-        assert_eq!(value["uptimeSec"], json!(123.45));
-        assert_eq!(value["memory"]["totalBytes"], json!(1000 * 1024));
-        assert_eq!(value["temperatureC"], json!(45.0));
-        assert_eq!(value["network"]["interface"], json!("eth0"));
+        // A Mac reads its own figures, not the prepared files.
+        if cfg!(not(target_os = "macos")) {
+            assert_eq!(value["host"], json!("helper.example"));
+            assert_eq!(value["uptimeSec"], json!(123.45));
+            assert_eq!(value["memory"]["totalBytes"], json!(1000 * 1024));
+            assert_eq!(value["temperatureC"], json!(45.0));
+            assert_eq!(value["network"]["interface"], json!("eth0"));
+        }
         assert_eq!(ttl_ms, 10_000);
 
         // devices and revoke through the CLI.
@@ -1498,6 +1540,28 @@ mod integration_tests {
         assert!(closed.is_none());
         let refused = connect(&paired).await.err().unwrap();
         assert_eq!(refused, ClientError::Refused(RefusedReason::BadCredential));
+
+        // A restart picks up the new settings in the same process.
+        let text = fs::read_to_string(&config_path).unwrap();
+        fs::write(&config_path, text.replace("Test helper", "Renamed helper")).unwrap();
+        let socket = socket_path(&data_dir);
+        let (_r, answer) = send_control(&socket, &json!({"cmd": "restart"})).await;
+        assert_eq!(answer["ok"], json!(true));
+        let start = StdInstant::now();
+        loop {
+            assert!(
+                start.elapsed() < StdDuration::from_secs(10),
+                "helper did not come back"
+            );
+            tokio::time::sleep(StdDuration::from_millis(100)).await;
+            if wait_for_status(&config_path) {
+                let (_r, status) = send_control(&socket, &json!({"cmd": "status"})).await;
+                if status["name"] == json!("Renamed helper") {
+                    break;
+                }
+            }
+        }
+        assert!(run_child.try_wait().unwrap().is_none());
 
         // SIGTERM stops the helper cleanly within 5 s.
         let pid = run_child.id();

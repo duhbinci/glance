@@ -272,6 +272,24 @@ WantedBy=multi-user.target
 - The Docker socket is not needed by the helper itself, only by the socket proxy; without Docker,
   point `modules.docker.url` at a proxy or leave the section out.
 
+## Window for Linux desktops and the Mac
+
+`desktop/` (`glance-window`) is the helper's window on both systems, the one Windows has
+(`shared/helper-ui`), with the pages Phones, Pair a phone, Settings and Log. It is a program of its
+own: it asks the running helper through the control socket (`status`, `devices`, `pair`, `revoke`,
+`log`, `restart`) and edits `config.toml` without touching what it does not show. `restart` checks
+the file first and then replaces the helper's process; a file the helper refuses is put back.
+
+- **Linux.** `linux/appimage.sh` packs the window and the helper into one AppImage. On its first
+  start it writes `~/.config/glance-helper/config.toml` and the user service
+  `~/.config/systemd/user/glance-helper.service`, and starts it. The data folder is
+  `~/.local/share/glance-helper`. Where there is no systemd it runs the helper itself.
+- **Mac.** The menu bar app runs the helper and opens the window.
+- `enabled = false` in `[modules.system]`, `[modules.media]`, `[modules.claude_usage]` or
+  `[modules.codex_usage]` switches the module off and keeps its settings; the switches use it.
+
+`GLANCE_HELPER_PREVIEW=<folder> cargo test -p glance-helper-desktop` writes a picture of every page.
+
 ## Mac
 
 The same program runs on a Mac, inside `Glance Helper.app` (`mac/`). Differences:
@@ -284,4 +302,4 @@ The same program runs on a Mac, inside `Glance Helper.app` (`mac/`). Differences
   Covers and loudness are not sent. macOS asks once per player for permission to control it.
 - Every other section above works as on Linux.
 
-`mac/package.sh` makes the `.dmg`; `linux/package.sh` makes the Linux archives.
+`mac/package.sh` makes the `.dmg`; `linux/package.sh` makes the archives for Linux servers.

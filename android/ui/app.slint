@@ -81,6 +81,8 @@ export component GlanceApp inherits Window {
     callback night-woken();
     // A button on a page was pressed; page cycling waits a little.
     callback touched();
+    // Set by a double tap: pages do not cycle.
+    in property <bool> page-locked;
     callback go-home();
     in property <string> home-next-title: "No upcoming meetings";
     in property <string> home-next-line: "";
@@ -752,8 +754,8 @@ export component GlanceApp inherits Window {
             pinned: root.usage-pinned;
             phase: root.insights-phase;
             refresh-requested => { root.refresh-page(3); }
-            pin(id) => { root.usage-pin(id); }
-            auto => { root.usage-auto(); }
+            pin(id) => { root.touched(); root.usage-pin(id); }
+            auto => { root.touched(); root.usage-auto(); }
             // As on Calendar: back to root coordinates.
             pointer-down(x, y) => { root.pointer-down(card-3.screen-x(x), card-3.screen-y(y)); }
             pointer-move(x, y) => { root.pointer-move(card-3.screen-x(x), card-3.screen-y(y)); }
@@ -1032,6 +1034,39 @@ export component GlanceApp inherits Window {
         // Seen on a bright picture too.
         drop-shadow-blur: 4px * root.ui-s;
         drop-shadow-color: #00000059;
+    }
+
+    // The padlock of a page held by a double tap, beside the bar.
+    Rectangle {
+        property <length> size: 17px * root.ui-s;
+        x: root.page-index == 0 ? (root.width - self.size) / 2
+            : (root.width + root.width * (root.upright ? 0.36 : 0.24)) / 2 + 8px * root.ui-s;
+        y: root.height - self.size - 2px * root.ui-s;
+        width: self.size;
+        height: self.size;
+        visible: self.opacity > 0;
+        opacity: root.page-locked ? 1 : 0;
+        transform-scale: root.page-locked ? 1 : 0.6;
+        animate opacity, transform-scale { duration: 200ms; easing: Tokens.ease-out; }
+        accessible-role: image;
+        accessible-label: "Page locked";
+        Path {
+            width: 100%;
+            height: 100%;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: "M 8 11 V 7 A 4 4 0 0 1 16 7 V 11";
+            stroke: #ffffff;
+            stroke-width: 2.4px * root.ui-s * 0.7;
+        }
+        Path {
+            width: 100%;
+            height: 100%;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: "M 6 10.5 H 18 A 1.5 1.5 0 0 1 19.5 12 V 20 A 1.5 1.5 0 0 1 18 21.5 H 6 A 1.5 1.5 0 0 1 4.5 20 V 12 A 1.5 1.5 0 0 1 6 10.5 Z";
+            fill: #ffffff;
+        }
     }
 
     config := ConfigScreen {
