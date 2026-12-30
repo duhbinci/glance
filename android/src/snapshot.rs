@@ -213,7 +213,7 @@ pub fn render_to_png(path: &Path, options: &Options) -> Result<(), SnapshotError
 /// `worst` fills every page with the longest, shortest and largest data that can arrive
 /// (`worst-server` the server screen), `one` with single items,
 /// `sessions` and `ship` fill those pages with sample GitHub data, `keys` opens
-/// Settings > API keys, `lift` holds the page halfway to Home, `lock` is the clock over a locked phone, `sources` the computers in Settings and on Shortcuts,
+/// Settings > API keys, `locked` shows the padlock, `lift` holds the page halfway to Home, `lock` is the clock over a locked phone, `sources` the computers in Settings and on Shortcuts,
 /// `overcast` gives Home an overcast sky, `provision` opens the "Save a secret?" confirmation with sample values.
 fn preview_hook(ui: &GlanceApp, at: Option<glance_core::Timestamp>) -> bool {
     let Ok(states) = std::env::var("GLANCE_PREVIEW_STATE") else {
@@ -227,6 +227,7 @@ fn preview_states(ui: &GlanceApp, states: &str, now: glance_core::Timestamp) {
     for state in states.split(',') {
         match state.trim() {
             "worst" => crate::worst::apply(ui, now),
+            "locked" => ui.set_page_locked(true),
             "worst-server" => crate::worst::apply_server(ui),
             "one" => crate::worst::apply_one(ui, now),
             _ => {}
