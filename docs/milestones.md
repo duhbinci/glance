@@ -18,7 +18,7 @@ A milestone is never pushed half done. An item that needs a real phone is ticked
 | 2 | L1, A7 | Server page |
 | 3 | W1 or M1, A8 | Music, System and Shortcuts |
 | 4 | A9, L2, A10 | All calendars, Claude, Sessions and Ship |
-| 5 | A11, A12 | Custom pages, updates, PhoneBox retired |
+| 5 | A11, A12 | Updates, PhoneBox retired |
 | 6 | I1 to I3 | iPhone |
 | 7 | R1 | Public release |
 | 8 | T1 | SpringBoard tweak |
@@ -136,11 +136,7 @@ Decides whether Slint stays.
 
 ### A11: custom pages
 
-- [ ] Page format, widgets, and a placeholder for missing values.
-- [ ] Editor on the phone, import and export.
-- [ ] Values from a helper's `custom` module.
-
-**Done when:** a simple Server page is rebuilt on the phone without touching code.
+Dropped on 30 December 2026: the page and its editor were built, then removed from the app.
 
 ### A12: updates and switch over
 
@@ -224,7 +220,6 @@ Needs a Mac or a macOS build on GitHub.
 
 - [ ] Keychain, location, camera, system calendars and sign-in.
 - [ ] All built-in pages, settings and pairing in SwiftUI, also in portrait.
-- [ ] Custom page widgets.
 
 **Done when:** pairing, Home, Music and Calendar work for a week.
 

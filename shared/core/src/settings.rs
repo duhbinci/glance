@@ -436,7 +436,7 @@ impl IdleSettings {
 }
 
 /// Dashboard page ids, in swipe order.
-pub const PAGE_IDS: [&str; 11] = [
+pub const PAGE_IDS: [&str; 10] = [
     "home",
     "music",
     "calendar",
@@ -447,7 +447,6 @@ pub const PAGE_IDS: [&str; 11] = [
     "library",
     "shortcuts",
     "focus",
-    "custom",
 ];
 
 /// Dashboard page preferences.

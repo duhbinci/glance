@@ -125,7 +125,7 @@ Open Settings from Home, then **General → Updates → Check now**. **General �
    - the downloaded file parses as an APK for `dev.duhbinci.glance`;
    - its signing certificate matches the currently installed app's certificate;
    - Android allows this app to install unknown apps (the first time Android opens its settings page for this permission).
-4. Android's `PackageInstaller` session then asks the user to confirm the update. This installs in place without uninstalling, so settings, accounts, custom pages, paired helpers and databases stay in place.
+4. Android's `PackageInstaller` session then asks the user to confirm the update. This installs in place without uninstalling, so settings, accounts, paired helpers and databases stay in place.
 5. The first updates use full APKs. Delta patches are not used until measured worthwhile (see plan section 15).
 
 `REQUEST_INSTALL_PACKAGES` and `INTERNET` are declared in the manifest. No downloaded code is run by Glance itself; Android installs the signed APK.
@@ -151,7 +151,7 @@ Unit tests cover schema migration, manifest validation, version comparison, dige
 scripts/test_android_update.sh old/glance-arm32.apk new/glance-arm32.apk 0.2.0
 ```
 
-It installs the older APK, launches it once, installs the new APK with `-r` (never uninstalling), confirms the version and package data directory survive, and for debuggable builds compares the files under the app's `files` directory with `run-as`. Before relying on a release, also open Settings after the update and confirm saved places, accounts, custom pages and paired helpers are still present, then place a test meeting/track to confirm app data remains intact. Record the old and new versions tested on the real POCO C31 in the milestone notes; a release build cannot use `run-as`, so the release check also needs a manual look at the Settings page and pairing screen.
+It installs the older APK, launches it once, installs the new APK with `-r` (never uninstalling), confirms the version and package data directory survive, and for debuggable builds compares the files under the app's `files` directory with `run-as`. Before relying on a release, also open Settings after the update and confirm saved places, accounts and paired helpers are still present, then place a test meeting/track to confirm app data remains intact. Record the old and new versions tested on the real POCO C31 in the milestone notes; a release build cannot use `run-as`, so the release check also needs a manual look at the Settings page and pairing screen.
 
 ## Switching over from PhoneBox
 

@@ -380,3 +380,8 @@ Deferred findings from the similar-bug scan; fix after GL-17/GL-18 are verified.
 - [x] Double tap beside the controls stops the cycling, the next one lets it go
 - [x] Padlock at the bottom while locked
 - [x] Tried on the phone (phone)
+
+## GL-32: Custom page removed
+
+- [x] Page, editor and its code removed; Library takes its number
+- [x] Seen on the phone (phone)

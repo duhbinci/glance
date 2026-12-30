@@ -21,8 +21,6 @@ export { RidgeShape }
 import { SystemPage } from "system.slint";
 import { ShortcutItem, ShortcutsPage } from "shortcuts.slint";
 import { ConfigScreen, SourceRow } from "config.slint";
-import { CustomShape, CustomText, EditorPageRow, EditorWidgetRow } from "custom_types.slint";
-import { CustomPageScreen } from "custom.slint";
 import { AccountRowData, CalendarAccountsPage, CalendarRowData } from "calendar-accounts.slint";
 import { AgendaRow } from "calendar_types.slint";
 import { CalendarPage } from "calendar.slint";
@@ -195,9 +193,9 @@ export component GlanceApp inherits Window {
     private property <float> page-clock: 1.0;
     private property <duration> page-clock-time: 0ms;
     // Visible slot of each dashboard page (-1000 while hidden).
-    in property <[int]> page-slots: [0, 2, 3, 4, 5, 1, 6, 8, 9, 10, 7];
+    in property <[int]> page-slots: [0, 2, 3, 4, 5, 1, 6, 8, 9, 7];
     // Pages shown. They sit on a ring: past the last one comes the first.
-    in property <int> page-count: 11;
+    in property <int> page-count: 10;
     // Background art switch for each page, in the same order.
     in property <[bool]> page-art: [true, true, true, true, true, true, true, true, true, true, true];
     in-out property <bool> page-dragging: false;
@@ -301,36 +299,6 @@ export component GlanceApp inherits Window {
     in property <bool> settings-reset-confirm: false;
     in property <string> settings-storage-status: "";
 
-    // Custom pages screen and editor state. Editable fields are in-out so the
-    // editor's text inputs stay two-way bound and follow the selection.
-    in property <bool> custom-editing: false;
-    in property <bool> custom-has-pages: false;
-    in property <int> custom-page-count: 0;
-    in property <int> custom-page-index: 0;
-    in property <int> custom-widget-count: 0;
-    in property <bool> custom-has-widget: false;
-    in-out property <string> custom-page-name: "";
-    in property <string> custom-page-counter: "";
-    in property <string> custom-widget-kind: "text";
-    in property <string> custom-widget-type-label: "Type: text";
-    in-out property <string> custom-widget-label: "";
-    in-out property <string> custom-widget-text: "";
-    in-out property <string> custom-widget-value: "";
-    in-out property <string> custom-widget-unit: "";
-    in-out property <string> custom-widget-timezone: "";
-    in-out property <string> custom-widget-min: "";
-    in-out property <string> custom-widget-max: "";
-    in-out property <string> custom-widget-warn: "";
-    in-out property <string> custom-widget-x: "0";
-    in-out property <string> custom-widget-y: "0";
-    in-out property <string> custom-widget-w: "4";
-    in-out property <string> custom-widget-h: "3";
-    in-out property <string> custom-import-text: "";
-    in property <string> custom-status: "";
-    in property <[CustomShape]> custom-shapes: [];
-    in property <[CustomText]> custom-texts: [];
-    in property <[EditorPageRow]> custom-page-rows: [];
-    in property <[EditorWidgetRow]> custom-widget-rows: [];
 
     in-out property <bool> calendar-accounts-open: false;
     in property <[AccountRowData]> accounts: [];
@@ -538,9 +506,6 @@ export component GlanceApp inherits Window {
     callback pointer-move(length, length);
     callback pointer-up(length, length);
     callback pointer-cancel();
-    callback custom-action(string, int, string);
-    callback custom-field(string, string);
-    callback custom-editing-changed(bool);
     callback viewport-changed();
     callback open-app-drawer();
     callback launch-app(string, string);
@@ -601,7 +566,7 @@ export component GlanceApp inherits Window {
         y: 0;
         width: 100%;
         height: 100%;
-        visible: !(root.page-index == 9 && root.custom-editing) && !root.config-open;
+        visible: !root.config-open;
         pointer-event(event) => {
             if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
                 root.pointer-down(self.mouse-x, self.mouse-y);
@@ -904,12 +869,12 @@ export component GlanceApp inherits Window {
     }
 
     PageCard {
-        offset: root.card-offset(10);
-        lift: root.card-lift(10);
-        lift-x: root.card-lift-x(10);
-        fly: root.card-fly(10);
+        offset: root.card-offset(9);
+        lift: root.card-lift(9);
+        lift-x: root.card-lift-x(9);
+        fly: root.card-fly(9);
         LibraryPage {
-            show-art: root.page-art[10];
+            show-art: root.page-art[9];
             x: 0;
             y: 0;
             width: 100%;
@@ -925,7 +890,7 @@ export component GlanceApp inherits Window {
             later: root.library-later;
             recent: root.library-recent;
             calendar-empty: root.library-calendar-empty;
-            refresh-requested => { root.refresh-page(10); }
+            refresh-requested => { root.refresh-page(9); }
         }
     }
 
@@ -969,8 +934,8 @@ export component GlanceApp inherits Window {
         }
     }
 
-    // Back to Home from any other page, in a corner the page leaves free. Custom pages have their
-    // own button. It waits until the page has settled.
+    // Back to Home from any other page, in a corner the page leaves free.
+    // It waits until the page has settled.
     private property <float> ui-s: Tokens.ui-scale(root.width, root.height);
     private property <length> home-size: Tokens.touch-size(root.ui-s);
     private property <length> home-step: root.home-size + 8px * root.ui-s;
@@ -979,18 +944,18 @@ export component GlanceApp inherits Window {
     private property <bool> upright: root.width < root.height;
     private property <length> home-right: root.width - root.safe-r - root.home-edge - root.home-size;
     private property <length> home-bottom: root.height - root.safe-b - root.home-edge - root.home-size;
-    private property <bool> home-shown: root.page-index != 0 && root.page-index != 9 && !root.page-dragging && !root.lifting
+    private property <bool> home-shown: root.page-index != 0 && !root.page-dragging && !root.lifting
         && abs(root.slot-offset(root.page-slots[root.page-index])) < 0.02;
     home-button := Rectangle {
         // Left of the refresh button.
-        x: root.page-index == 5 || root.page-index == 3 || root.page-index == 10 ? root.home-right - root.home-step
+        x: root.page-index == 5 || root.page-index == 3 || root.page-index == 9 ? root.home-right - root.home-step
             : root.upright ? root.safe-l + root.home-edge
             : root.page-index == 4 || root.page-index == 6 ? root.home-right - root.home-step
             // Left of Accounts and refresh, and of All apps.
             : root.page-index == 1 ? root.box-w * 0.82 - root.safe-r - root.home-step * 2
             : root.page-index == 7 ? root.box-w * 0.80 - root.safe-r - root.home-step
             : root.home-right;
-        y: root.page-index == 5 || root.page-index == 3 || root.page-index == 10 ? root.safe-t + root.home-edge
+        y: root.page-index == 5 || root.page-index == 3 || root.page-index == 9 ? root.safe-t + root.home-edge
             : root.upright || root.page-index == 2 ? root.home-bottom
             : root.safe-t + root.home-edge;
         width: root.home-size;
@@ -1028,7 +993,7 @@ export component GlanceApp inherits Window {
         height: 4.5px * root.ui-s;
         border-radius: self.height / 2;
         visible: self.opacity > 0;
-        opacity: root.page-index != 0 && !(root.page-index == 9 && root.custom-editing) ? 1 : 0;
+        opacity: root.page-index != 0 ? 1 : 0;
         animate opacity { duration: 240ms; easing: Tokens.ease-out; }
         background: #ffffffd9;
         // Seen on a bright picture too.
@@ -1331,62 +1296,6 @@ export component GlanceApp inherits Window {
         has-entries: root.logs-has-entries;
         clear-requested => { root.logs-clear(); }
         close-requested => { root.logs-open = false; }
-    }
-
-    // Without a place among the dots it still opens, straight in the middle.
-    PageCard {
-        offset: root.page-index == 9 && root.page-slots[9] < 0 ? 0 : root.card-offset(9);
-        lift: root.card-lift(9);
-        lift-x: root.card-lift-x(9);
-        fly: root.card-fly(9);
-        CustomPageScreen {
-            x: 0;
-            y: 0;
-            width: 100%;
-            height: 100%;
-            inset-left: root.safe-l;
-            inset-top: root.safe-t;
-            inset-right: root.safe-r;
-            inset-bottom: root.safe-b;
-            phase: root.home-phase;
-            shapes: root.custom-shapes;
-            texts: root.custom-texts;
-            editing: root.custom-editing;
-            has-pages: root.custom-has-pages;
-            page-count: root.custom-page-count;
-            page-index: root.custom-page-index;
-            widget-count: root.custom-widget-count;
-            has-widget: root.custom-has-widget;
-            page-name <=> root.custom-page-name;
-            page-counter: root.custom-page-counter;
-            widget-kind: root.custom-widget-kind;
-            widget-type-label: root.custom-widget-type-label;
-            widget-label <=> root.custom-widget-label;
-            widget-text <=> root.custom-widget-text;
-            widget-value <=> root.custom-widget-value;
-            widget-unit <=> root.custom-widget-unit;
-            widget-timezone <=> root.custom-widget-timezone;
-            widget-min <=> root.custom-widget-min;
-            widget-max <=> root.custom-widget-max;
-            widget-warn <=> root.custom-widget-warn;
-            widget-x <=> root.custom-widget-x;
-            widget-y <=> root.custom-widget-y;
-            widget-w <=> root.custom-widget-w;
-            widget-h <=> root.custom-widget-h;
-            import-text <=> root.custom-import-text;
-            status: root.custom-status;
-            page-rows: root.custom-page-rows;
-            widget-rows: root.custom-widget-rows;
-            action(action-name, action-index, action-value) => {
-                root.custom-action(action-name, action-index, action-value);
-            }
-            field(field-name, field-value) => {
-                root.custom-field(field-name, field-value);
-            }
-            editing-changed(editing) => {
-                root.custom-editing-changed(editing);
-            }
-        }
     }
 
     KeysPage {

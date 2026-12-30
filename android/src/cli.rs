@@ -32,8 +32,6 @@ pub enum Page {
     Settings,
     /// Calendar page with current/next meeting and multi-day agenda.
     Calendar,
-    /// Custom pages screen and on-phone editor.
-    Custom,
 }
 
 /// Extra safe-area insets for checking notch layouts on the desktop.
@@ -133,7 +131,7 @@ impl fmt::Display for CliError {
             Self::InvalidPage { value } => {
                 write!(
                     formatter,
-                    "invalid --page value (expected home, library, world, focus, claude, ship, music, system, shortcuts, settings or custom): {value}"
+                    "invalid --page value (expected home, library, world, focus, claude, ship, music, system, shortcuts or settings): {value}"
                 )
             }
             Self::InvalidTime { value } => {
@@ -185,7 +183,6 @@ where
                     "shortcuts" => Page::Shortcuts,
                     "settings" => Page::Settings,
                     "calendar" => Page::Calendar,
-                    "custom" => Page::Custom,
                     _ => return Err(CliError::InvalidPage { value }),
                 };
             }
@@ -490,7 +487,6 @@ mod tests {
             ("settings", Page::Settings),
             ("calendar", Page::Calendar),
             ("library", Page::Library),
-            ("custom", Page::Custom),
         ] {
             assert_eq!(parse(&["--page", name]).unwrap().page, page, "{name}");
         }
@@ -540,7 +536,7 @@ mod tests {
         );
         assert_eq!(
             parse(&["--page", "notes"]).unwrap_err().to_string(),
-            "invalid --page value (expected home, library, world, focus, claude, ship, music, system, shortcuts, settings or custom): notes"
+            "invalid --page value (expected home, library, world, focus, claude, ship, music, system, shortcuts or settings): notes"
         );
         assert_eq!(
             parse(&["--at", "soon"]).unwrap_err().to_string(),

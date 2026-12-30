@@ -57,8 +57,7 @@ fn page_name(id: &str) -> &'static str {
         "music" => "Music",
         "system" => "System",
         "shortcuts" => "Shortcuts",
-        "calendar" => "Calendar",
-        _ => "Custom pages",
+        _ => "Calendar",
     }
 }
 
@@ -661,7 +660,7 @@ mod tests {
         );
 
         let pages = ui.get_config_pages();
-        assert_eq!(pages.row_count(), 11);
+        assert_eq!(pages.row_count(), 10);
         assert_eq!(pages.row_data(1).unwrap().name.as_str(), "Music");
         assert_eq!(pages.row_data(7).unwrap().name.as_str(), "Library");
         assert_eq!(ui.get_config_stay_on_name().as_str(), "Off");
@@ -684,12 +683,12 @@ mod tests {
         ui.invoke_config_toggle_page("world".into());
         assert!(handle.settings().pages.is_hidden("world"));
         // A hidden page keeps its place in the list.
-        assert_eq!(ui.get_config_pages_shown(), 10);
+        assert_eq!(ui.get_config_pages_shown(), 9);
         let world = ui.get_config_pages().row_data(3).unwrap();
         assert_eq!(world.id.as_str(), "world");
         assert!(!world.shown);
         ui.invoke_config_toggle_page("world".into());
-        assert_eq!(ui.get_config_pages_shown(), 11);
+        assert_eq!(ui.get_config_pages_shown(), 10);
         ui.invoke_config_toggle_page("home".into());
         assert!(!handle.settings().pages.is_hidden("home"));
         ui.invoke_config_toggle_page_art("ship".into());

@@ -35,7 +35,6 @@ Not in this plan: use outside the home network, Play Store or App Store listing,
 | Pairing | One-time QR code, then a separate credential per phone | Each phone can be revoked alone |
 | Calendar | Accounts on the phone, plus iCloud, CalDAV and ICS links | Covers several accounts per provider with the least OAuth work (section 8) |
 | Claude usage | Collected by helpers, several accounts; **no Claude login in the app** | Anthropic does not allow that login (section 3) |
-| Custom pages | Pages are data, drawn by native widgets, edited in the app | No rebuild, and no downloaded code to run |
 | Repository | New, one folder per platform and a `shared/` Rust backend | Starts with a clean history. The old PhoneBox setup stays in its own private repository, and its collectors are ported from there |
 | Licence | MIT (planned) | Simple, matches the PhoneBox code we reuse, and works with Slint's royalty-free licence |
 
@@ -100,7 +99,7 @@ One folder per platform, plus `shared/` for everything that is not tied to one:
 ```
 shared/              Rust only, no interface
   protocol/          messages and pairing between app and helper
-  core/              app backend: storage, sync, page models, custom pages
+  core/              app backend: storage, sync, page models
   calendar/          accounts, sign-in and the calendar providers
   weather/           Open-Meteo, places, sun, moon and sky
   helper/            helper backend: server, pairing, modules, actions
@@ -293,33 +292,11 @@ Details that need care:
 - **Two entry points, one activity.** Opened as the home app (Home button, boot) Glance shows the dashboard pages. Opened from its app icon it shows only the configuration screen, including world clock places. Back or Done on that screen leaves the app, unless Glance is the default home app or the screen was opened from the Home Settings pill, in which case it shows the dashboard. The Settings screen is no longer a swipe page. The configuration screen can ask Android to make Glance the default home app, only when the user taps it.
 - To test on the POCO: whether MIUI keeps Glance as default, whether gesture navigation works with another launcher, and whether its battery saver stops the app.
 
-## 12. Pages and the page editor
+## 12. Pages
 
-**Built-in pages** are compiled in: Slint on Android, SwiftUI on iOS. The 11 pages above are of this kind.
+**Built-in pages** are compiled in: Slint on Android, SwiftUI on iOS. The pages above are of this kind.
 
-**Custom pages** are data, so one page works on both systems. Each system has its own set of widgets to draw it:
-
-```toml
-name = "Rack"
-grid = { columns = 12, rows = 6 }
-
-[[widget]]
-type = "gauge"
-at = [0, 0, 4, 3]
-label = "CPU"
-value = "legion/system.cpu"
-unit = "%"
-warn_above = 85
-```
-
-- First widgets: value, gauge, progress bar, sparkline, list, clock, weather, next event, media controls, action button, app button, image, text.
-- The editor runs on the phone: add a page, pick a widget, pick a value from what the paired helpers offer, then drag and resize on the grid.
-- A helper can send any JSON value from a `custom` module, so a new data source needs no app update.
-- Pages can be exported, imported and edited as text on a computer.
-- The editor enforces the minimum text size and the safe area, so custom pages follow the screen rules too.
-- A page with an unknown widget or missing value shows a placeholder in that cell and still opens.
-
-Loading raw `.slint` files on the phone is technically possible with `slint-interpreter`, but it is not planned. Slint's royalty-free licence excludes apps that expose its APIs, and data pages cover the need. That licence also requires an *About Slint* notice in the app.
+**Custom pages** and their editor were removed on 30 December 2026; every page is built in.
 
 **Art.** The scenes are SVG built by `shared.js` and the page scripts. The drawing functions move to Rust and still produce SVG, which is rendered once per theme and size and then kept as an image. That preserves the look, keeps idle drawing near zero, and lets us compare old and new output directly.
 
@@ -429,7 +406,7 @@ Before switching to public:
 - [ ] Read through old workflow logs and releases, which become public too.
 - [ ] Licence file, the MIT notice for the media code taken from PhoneBox, and *About Slint* in the app.
 - [ ] The README, release notes and install guide state that iOS needs a jailbroken device.
-- [ ] Public documents: install, pair, modules, custom pages, building, contributing, reporting a security problem.
+- [ ] Public documents: install, pair, modules, building, contributing, reporting a security problem.
 - [ ] Workflows from outside pull requests run without access to signing keys.
 
 ## 18. Decisions

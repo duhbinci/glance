@@ -148,7 +148,6 @@ struct AppState {
     weather_last_attempt: i64,
     focus: FocusTimer,
     focus_path: Option<PathBuf>,
-    custom: crate::custom_ui::CustomState,
     calendar: crate::calendar_page::CalendarRuntime,
     theme_phase: Option<&'static str>,
     server: Rc<crate::server_ui::ServerRuntime>,
@@ -301,7 +300,6 @@ fn page_index(page: Page) -> i32 {
         Page::System => 6,
         Page::Shortcuts => 7,
         Page::Focus => 8,
-        Page::Custom => crate::CUSTOM_PAGE_INDEX,
         Page::Library => crate::LIBRARY_PAGE_INDEX,
     }
 }
@@ -321,7 +319,6 @@ fn page_from_index(index: usize) -> Page {
         6 => Page::System,
         7 => Page::Shortcuts,
         8 => Page::Focus,
-        9 => Page::Custom,
         _ => Page::Library,
     }
 }
@@ -340,7 +337,6 @@ const SWIPE_ORDER: [Page; PAGE_COUNT] = [
     Page::Library,
     Page::Shortcuts,
     Page::Focus,
-    Page::Custom,
 ];
 
 /// The id of a page in the settings.
@@ -355,7 +351,6 @@ fn page_id(page: Page) -> &'static str {
         Page::System => "system",
         Page::Shortcuts => "shortcuts",
         Page::Focus => "focus",
-        Page::Custom => "custom",
         Page::Library => "library",
     }
 }
@@ -509,9 +504,7 @@ fn page_tapped(ui: &GlanceApp, state: &mut AppState, x: f32, y: f32) {
 /// Once a second: the night clock, then the page cycle.
 fn idle_tick(ui: &GlanceApp, state: &mut AppState) {
     let now = mono_ms(state);
-    let covered = crate::launch_ui::overlay_open(ui)
-        || ui.get_custom_editing()
-        || !matches!(state.gesture, Gesture::None);
+    let covered = crate::launch_ui::overlay_open(ui) || !matches!(state.gesture, Gesture::None);
     if covered {
         state.touched_ms = now;
     }
@@ -805,7 +798,6 @@ fn refresh_all(ui: &GlanceApp, state: &AppState) {
         &helper,
         &mut state.usage.borrow_mut(),
     );
-    state.custom.refresh(ui);
     state.calendar.apply_to_ui(ui, now_instant(state), &phase);
     refresh_feed(ui, state);
     ui.set_page_index(page_index(state.page));
@@ -1034,7 +1026,6 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
     let mut focus = focus_ui::load_timer(focus_path.as_deref(), &today);
     let initial_focus = focus.update(instant.as_millisecond(), &today);
     let network_enabled = options.at.is_none() && !cfg!(test);
-    let custom = crate::custom_ui::CustomState::load(options);
     let calendar = crate::calendar_page::CalendarRuntime::new(instant);
 
     let state = Rc::new(RefCell::new(AppState {
@@ -1062,7 +1053,6 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
         usage: Rc::default(),
         focus,
         focus_path,
-        custom,
         calendar,
         server: server_runtime.clone(),
         hidden_pages: [false; PAGE_COUNT],
@@ -1355,55 +1345,10 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
     {
         let state = state.clone();
         let weak = weak.clone();
-        ui.on_custom_action(move |action, index, value| {
-            if let Some(ui) = weak.upgrade()
-                && let Ok(mut state_ref) = state.try_borrow_mut()
-            {
-                if action.as_str() == "go-home" {
-                    go_home(&ui, &mut state_ref);
-                } else {
-                    state_ref
-                        .custom
-                        .handle_action(action.as_str(), index, value.as_str());
-                }
-                refresh_all(&ui, &state_ref);
-            }
-        });
-    }
-    {
-        let state = state.clone();
-        let weak = weak.clone();
-        ui.on_custom_field(move |field, value| {
-            if let Some(ui) = weak.upgrade()
-                && let Ok(mut state_ref) = state.try_borrow_mut()
-            {
-                state_ref
-                    .custom
-                    .handle_field(field.as_str(), value.as_str());
-                refresh_all(&ui, &state_ref);
-            }
-        });
-    }
-    {
-        let state = state.clone();
-        let weak = weak.clone();
-        ui.on_custom_editing_changed(move |editing| {
-            if let Some(ui) = weak.upgrade()
-                && let Ok(mut state_ref) = state.try_borrow_mut()
-            {
-                state_ref.custom.set_editing(editing);
-                refresh_all(&ui, &state_ref);
-            }
-        });
-    }
-    {
-        let state = state.clone();
-        let weak = weak.clone();
         ui.on_viewport_changed(move || {
             if let Some(ui) = weak.upgrade()
                 && let Ok(state_ref) = state.try_borrow()
             {
-                state_ref.custom.refresh(&ui);
                 refresh_all(&ui, &state_ref);
             }
         });
@@ -1911,7 +1856,7 @@ mod tests {
         assert_eq!(page_index(Page::Shortcuts), 7);
         assert_eq!(page_index(Page::Focus), 8);
         assert_eq!(page_index(Page::Settings), 0);
-        assert_eq!(page_index(Page::Custom), crate::CUSTOM_PAGE_INDEX);
+        assert_eq!(page_index(Page::Library), crate::LIBRARY_PAGE_INDEX);
     }
 
     #[test]
@@ -1934,8 +1879,8 @@ mod tests {
         assert_eq!(next_visible(Page::Home, &shown), Some(Page::Music));
         assert_eq!(next_visible(Page::System, &shown), Some(Page::Library));
         assert_eq!(previous_visible(Page::Calendar, &shown), Some(Page::Music));
-        assert_eq!(next_visible(Page::Custom, &shown), Some(Page::Home));
-        assert_eq!(previous_visible(Page::Home, &shown), Some(Page::Custom));
+        assert_eq!(next_visible(Page::Focus, &shown), Some(Page::Home));
+        assert_eq!(previous_visible(Page::Home, &shown), Some(Page::Focus));
         // The list in Settings has the same order, and every page has its place.
         assert_eq!(SWIPE_ORDER.map(page_id), glance_core::settings::PAGE_IDS);
         let mut seen = SWIPE_ORDER.map(page_index);
@@ -1952,12 +1897,12 @@ mod tests {
         // From Home back to the last page, let go a third of the way.
         ui.set_page_drag(-0.3);
         ui.set_page_dragging(true);
-        ui.invoke_page_settle(10.0, 0.0);
+        ui.invoke_page_settle(9.0, 0.0);
         let position = ui.get_page_position();
-        assert!((position - 10.7).abs() < 0.05, "{position}");
+        assert!((position - 9.7).abs() < 0.05, "{position}");
         std::thread::sleep(Duration::from_millis(900));
         slint::platform::update_timers_and_animations();
-        assert!((ui.get_page_position() - 10.0).abs() < 0.001);
+        assert!((ui.get_page_position() - 9.0).abs() < 0.001);
     }
 
     #[test]
@@ -2036,7 +1981,7 @@ mod tests {
         assert_eq!(target(-150.0, 0.5), None);
         assert_eq!(
             release_target(Page::Home, 30.0, 0.5, 100.0, &hidden),
-            Some(Page::Custom)
+            Some(Page::Focus)
         );
     }
 
@@ -2080,12 +2025,12 @@ mod tests {
     #[test]
     fn drag_page_position_tracks_and_a_single_page_resists() {
         assert!((drag_page_position(2.0, -400.0, 800.0, 11) - 2.5).abs() < 1e-5);
-        assert!((drag_page_position(0.0, 80.0, 800.0, 11) + 0.1).abs() < 1e-5);
+        assert!((drag_page_position(0.0, 80.0, 800.0, 10) + 0.1).abs() < 1e-5);
         assert!((drag_page_position(0.0, 80.0, 800.0, 1) - (-0.055 / 1.055)).abs() < 1e-5);
         assert!((drag_page_position(0.0, -80.0, 800.0, 1) - (0.055 / 1.055)).abs() < 1e-5);
         // Twice as far gives less than twice as much.
         assert!(drag_page_position(0.0, 160.0, 800.0, 1) > -2.0 * 0.055 / 1.055);
-        assert!((drag_page_position(1.0, 0.0, 0.0, 11) - 1.0).abs() < 1e-5);
+        assert!((drag_page_position(1.0, 0.0, 0.0, 10) - 1.0).abs() < 1e-5);
     }
 
     #[test]
@@ -2106,16 +2051,16 @@ mod tests {
         assert_eq!(slots[2], -1000);
         assert_eq!(slots[5], 1);
         assert_eq!(slots[3], 2);
-        assert_eq!(slots[10], 5);
-        assert_eq!(slots[9], 8);
-        assert_eq!(visible_count(&hidden), 9);
+        assert_eq!(slots[9], 5);
+        assert_eq!(slots[8], 7);
+        assert_eq!(visible_count(&hidden), 8);
         assert_eq!(
             swipe_target(Page::Home, -500.0, 100.0, &hidden),
             Some(Page::Music)
         );
         assert_eq!(
             swipe_target(Page::Home, 500.0, 100.0, &hidden),
-            Some(Page::Custom)
+            Some(Page::Focus)
         );
 
         // Only Home is left.
@@ -2126,6 +2071,6 @@ mod tests {
         assert_eq!(page_slots(&all)[0], 0);
         assert_eq!(visible_count(&all), 1);
         assert_eq!(page_from_index(0), Page::Home);
-        assert_eq!(page_from_index(9), Page::Custom);
+        assert_eq!(page_from_index(9), Page::Library);
     }
 }

@@ -431,7 +431,7 @@ mod tests {
 
         // The pages are a ring: back from Home comes the last page, and on from there Home.
         drag(api_window, (200.0, 250.0), (300.0, 250.0));
-        assert_eq!(component.get_page_index(), crate::CUSTOM_PAGE_INDEX);
+        assert_eq!(component.get_page_index(), 8, "Focus is the last page");
         drag(api_window, (600.0, 300.0), (500.0, 300.0));
         assert_eq!(component.get_page_index(), 0);
 
@@ -537,7 +537,7 @@ mod tests {
         let _runtime = crate::runtime::attach(&component, &options).unwrap();
 
         let slots = component.get_page_slots();
-        assert_eq!(slots.row_count(), 11);
+        assert_eq!(slots.row_count(), 10);
         for (index, expected) in [
             (0, 0),
             (1, 2),
@@ -548,13 +548,12 @@ mod tests {
             (6, 5),
             (7, 7),
             (8, -1000),
-            (9, 8),
-            (10, 6),
+            (9, 6),
         ] {
             assert_eq!(slots.row_data(index), Some(expected), "slot {index}");
         }
         let art = component.get_page_art();
-        assert_eq!(art.row_count(), 11);
+        assert_eq!(art.row_count(), 10);
         assert!(!art.row_data(0).unwrap(), "Home art is off");
         assert!(art.row_data(1).unwrap(), "Calendar art is on");
         assert!((component.get_page_position() - 4.0).abs() < 1e-6);

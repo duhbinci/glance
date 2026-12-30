@@ -8,7 +8,6 @@ pub mod calendar_source;
 pub mod cli;
 pub mod coalesce;
 pub mod config_ui;
-pub mod custom_ui;
 pub mod discovery;
 pub mod focus;
 pub mod helper_manager;
@@ -55,12 +54,10 @@ pub mod ui {
 
 pub use ui::GlanceApp;
 
-/// Page index used by the custom-pages screen.
-pub const CUSTOM_PAGE_INDEX: i32 = 9;
 /// Page index of the Library page.
-pub const LIBRARY_PAGE_INDEX: i32 = 10;
+pub const LIBRARY_PAGE_INDEX: i32 = 9;
 /// Number of dashboard pages.
-pub const PAGE_COUNT: usize = 11;
+pub const PAGE_COUNT: usize = 10;
 
 #[cfg(target_os = "android")]
 use slint::ComponentHandle;
