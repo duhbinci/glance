@@ -331,7 +331,7 @@ Deferred findings from the similar-bug scan; fix after GL-17/GL-18 are verified.
 - [x] Mac: menu bar app with pairing code, paired phones, settings, log and start at login (`mac/GlanceHelper.swift`)
 - [x] Mac: `mac/package.sh` makes one `.dmg` for Apple silicon and Intel
 - [x] Release workflow builds, checks and publishes all of them
-- [ ] Workflow run on GitHub: `.dmg` built and the app started there
+- [x] Workflow run on GitHub: `.dmg` built and the app started there
 - [ ] Mac helper tried on a real Mac with a phone
 
 ## GL-27: Choosing the computer, lock clock and Home gesture
@@ -372,7 +372,7 @@ Deferred findings from the similar-bug scan; fix after GL-17/GL-18 are verified.
 - [x] Helper: `log` and `restart` requests, connection of each phone, `enabled = false` per module
 - [x] Linux: one AppImage for x86_64 and ARM with the helper inside, run as a user service
 - [x] Mac: the menu bar app opens the window; its own pairing window is gone
-- [ ] CI builds all downloads and starts the Linux and Mac apps
+- [x] CI builds all downloads and starts the Linux and Mac apps
 - [ ] Tried on a real Linux desktop and a real Mac (user)
 
 ## GL-31: Locking a page
