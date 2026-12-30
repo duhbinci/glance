@@ -26,7 +26,7 @@ pub const MAX_ACTIVE_DOWNLOADS: usize = 5;
 /// Maximum media activity or upcoming rows shown on the Server page.
 pub const MAX_MEDIA_ROWS: usize = 4;
 /// Maximum media items accepted from one helper update.
-const MAX_MEDIA_ITEMS: usize = 10;
+const MAX_MEDIA_ITEMS: usize = 40;
 /// Maximum sessions, pull requests and runs accepted from helper topics.
 const MAX_WORK_ROWS: usize = 8;
 
@@ -278,6 +278,10 @@ pub struct MediaItemRow {
     pub kind: String,
     /// `sonarr` or `radarr`.
     pub source: String,
+    /// True for a series Sonarr treats as anime.
+    pub anime: bool,
+    /// True for the first episode of a season.
+    pub premiere: bool,
 }
 
 /// Prepared row for the Downloads panel on the Server page.
@@ -291,6 +295,12 @@ pub struct DownloadViewRow {
     pub progress: f32,
     /// True for error states.
     pub bad: bool,
+    /// qBittorrent state text.
+    pub state: String,
+    /// Download speed in bytes per second.
+    pub down_bps: u64,
+    /// Remaining seconds, when known.
+    pub eta_sec: Option<u64>,
 }
 
 /// Prepared row for the Activity or Upcoming panels on the Server page.
@@ -342,6 +352,13 @@ pub struct ServerData {
     downloads: Option<TopicEntry<DownloadsData>>,
     activity: Option<TopicEntry<MediaItemsData>>,
     upcoming: Option<TopicEntry<MediaItemsData>>,
+}
+
+impl ServerData {
+    /// Whether this helper has ever sent downloads or media library values.
+    pub(crate) fn has_library(&self) -> bool {
+        self.downloads.is_some() || self.activity.is_some() || self.upcoming.is_some()
+    }
 }
 
 /// Parsed `media.levels` topic: how loud each part of a track was.
@@ -1229,6 +1246,11 @@ pub fn parse_media_items(value: &Value) -> MediaItemsData {
                         source: optional_text(map.get("source"), 16)
                             .unwrap_or_default()
                             .to_ascii_lowercase(),
+                        anime: map.get("anime").and_then(Value::as_bool).unwrap_or(false),
+                        premiere: map
+                            .get("premiere")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false),
                     })
                 })
                 .collect()
@@ -1370,6 +1392,10 @@ pub struct ServerView {
     pub upcoming_placeholder: String,
     /// Upcoming media rows.
     pub upcoming_rows: Vec<MediaViewRow>,
+    /// Every recent import. Kept while the helper is away: the past does not go stale.
+    pub activity_items: Vec<MediaItemRow>,
+    /// Every known release ahead. Kept while the helper is away.
+    pub upcoming_items: Vec<MediaItemRow>,
     /// Footer line with Up/Containers/Load.
     pub footer: String,
     /// True when a helper is paired and selected.
@@ -1407,6 +1433,8 @@ pub fn placeholder_server_view() -> ServerView {
         activity_rows: Vec::new(),
         upcoming_placeholder: "Pair a helper to see upcoming media".to_owned(),
         upcoming_rows: Vec::new(),
+        activity_items: Vec::new(),
+        upcoming_items: Vec::new(),
         footer: "Up –  ·  Containers –  ·  Load –".to_owned(),
         has_helper: false,
         gpu: None,
@@ -1594,10 +1622,16 @@ pub fn server_view(input: ServerViewInput<'_>) -> ServerView {
         activity_rows,
         upcoming_placeholder,
         upcoming_rows,
+        activity_items: items(input.data.activity()),
+        upcoming_items: items(input.data.upcoming()),
         footer,
         has_helper: true,
         gpu: system.and_then(|data| data.gpu.clone()),
     }
+}
+
+fn items(data: Option<&MediaItemsData>) -> Vec<MediaItemRow> {
+    data.map(|data| data.items.clone()).unwrap_or_default()
 }
 
 fn section_placeholder(
@@ -1668,6 +1702,9 @@ fn downloads_section(
             detail: row.detail_text(),
             progress: fraction(row.progress),
             bad: row.bad(),
+            state: row.state.clone(),
+            down_bps: row.down_bps,
+            eta_sec: row.eta_sec,
         })
         .collect();
     let placeholder = if rows.is_empty() {
@@ -2640,11 +2677,13 @@ mod tests {
 
     #[test]
     fn parses_media_items_topic_and_bounds() {
-        let items: Vec<Value> = (0..14)
+        let items: Vec<Value> = (0..MAX_MEDIA_ITEMS + 4)
             .map(|index| {
                 json!({
                     "title": format!("T{index}"),
                     "sub": "S01E01",
+                    "anime": index == 1,
+                    "premiere": index == 1,
                     "at": 1_000 + index as u64,
                     "kind": if index == 0 { "ERR" } else { "TV" },
                     "source": if index == 0 { "Sonarr" } else { "Radarr" }
@@ -2659,6 +2698,8 @@ mod tests {
         assert_eq!(data.items[0].kind, "err");
         assert_eq!(data.items[0].source, "sonarr");
         assert_eq!(data.items[1].kind, "tv");
+        assert!(data.items[1].anime && data.items[1].premiere);
+        assert!(!data.items[2].anime && !data.items[2].premiere);
         assert_eq!(data.items[1].source, "radarr");
         assert_eq!(
             data.items[0].at,

@@ -296,6 +296,34 @@ fn prepare_events(
     merge_events(&filtered)
 }
 
+/// An event with the title to show for it.
+pub type TitledEvent = (CalendarEvent, String);
+
+/// Timed events around now: running or starting within `ahead_hours`, and ended within
+/// `back_hours`. Each comes with its shown title. All-day events are left out.
+pub fn events_around(
+    now: Timestamp,
+    calendars: &[Calendar],
+    events: &[CalendarEvent],
+    ahead_hours: i64,
+    back_hours: i64,
+) -> (Vec<TitledEvent>, Vec<TitledEvent>) {
+    let hour_ms = 3_600_000;
+    let now_ms = now.as_millisecond();
+    prepare_events(events, calendars, true)
+        .into_iter()
+        .filter(|event| {
+            !event.all_day
+                && event.start.as_millisecond() <= now_ms + ahead_hours * hour_ms
+                && event.end.as_millisecond() >= now_ms - back_hours * hour_ms
+        })
+        .map(|event| {
+            let title = shown_title(&event);
+            (event, title)
+        })
+        .partition(|(event, _)| event.end > now)
+}
+
 fn calendar_meta<'a>(calendars: &'a [Calendar], calendar_id: &str) -> (&'a str, u32) {
     calendars
         .iter()

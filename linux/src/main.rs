@@ -1,4 +1,4 @@
-//! Linux helper command-line program.
+//! Linux and Mac helper command-line program. The Mac app runs it in the background.
 
 mod config;
 mod control;
@@ -11,14 +11,18 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
+#[cfg(not(target_os = "macos"))]
+use glance_helper_core::modules::SystemModule;
 use glance_helper_core::modules::{
     AiActivityConfig, AiActivityModule, ClaudeUsageModule, CodexUsageModule, CustomModule,
-    DockerModule, DownloadsModule, GithubModule, MediaLibraryModule, SystemModule,
+    DockerModule, DownloadsModule, GithubModule, MediaLibraryModule,
 };
+#[cfg(target_os = "macos")]
+use glance_helper_core::modules::{MacMediaModule, MacSystemModule};
 use glance_helper_core::{Helper, HelperConfig};
 use glance_protocol::{Ident, PairingOffer, Permissions};
 use qrcode::QrCode;
-use qrcode::types::Color;
+use qrcode::types::{Color, EcLevel};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
@@ -28,7 +32,7 @@ use crate::config::{Config, load_config, sanitize_terminal};
 use crate::control::{RunState, serve_control, socket_path};
 
 const HELP: &str = "\
-glance-helper - Glance Linux helper
+glance-helper - Glance helper for Linux and Mac
 
 Usage:
   glance-helper run [--config <path>]
@@ -192,7 +196,7 @@ fn parse_common_config(
     args: &[String],
     allow_positional: bool,
 ) -> Result<(PathBuf, Option<String>, bool), ParseError> {
-    let mut config = Config::default_path().to_path_buf();
+    let mut config = Config::default_path();
     let mut index = 0;
     let mut positional = None;
     while index < args.len() {
@@ -224,7 +228,7 @@ fn parse_revoke(args: &[String]) -> Result<ParsedCommand, ParseError> {
 }
 
 fn parse_pair(args: &[String]) -> Result<ParsedCommand, ParseError> {
-    let mut config = Config::default_path().to_path_buf();
+    let mut config = Config::default_path();
     let mut permissions = Permissions {
         view: true,
         media: false,
@@ -342,8 +346,17 @@ fn acquire_lock(data_dir: &Path) -> Result<fs::File, String> {
 fn build_modules(config: &Config) -> Result<Vec<Box<dyn glance_helper_core::Module>>, String> {
     let mut modules: Vec<Box<dyn glance_helper_core::Module>> = Vec::new();
     if let Some(system) = config.system.clone() {
-        let module = SystemModule::new(system).map_err(str::to_string)?;
-        modules.push(Box::new(module));
+        #[cfg(target_os = "macos")]
+        let module = MacSystemModule::new(system.disks);
+        #[cfg(not(target_os = "macos"))]
+        let module = SystemModule::new(system);
+        modules.push(Box::new(module.map_err(str::to_string)?));
+    }
+    if config.media {
+        #[cfg(target_os = "macos")]
+        modules.push(Box::new(MacMediaModule::new().map_err(str::to_string)?));
+        #[cfg(not(target_os = "macos"))]
+        tracing::warn!("module media works only on a Mac");
     }
     if let Some(docker) = config.docker.clone() {
         let module = DockerModule::new(docker).map_err(str::to_string)?;
@@ -396,7 +409,23 @@ fn build_modules(config: &Config) -> Result<Vec<Box<dyn glance_helper_core::Modu
     Ok(modules)
 }
 
+/// Writes the starting settings when the Mac's own settings file does not exist yet.
+#[cfg(target_os = "macos")]
+async fn write_first_config(path: &Path) -> Result<(), String> {
+    if path.exists() || path != Config::default_path() {
+        return Ok(());
+    }
+    let computer = glance_helper_core::modules::computer_name().await;
+    let text = config::first_config(computer.as_deref());
+    path.parent()
+        .map_or(Ok(()), fs::create_dir_all)
+        .and_then(|()| fs::write(path, text))
+        .map_err(|_| format!("could not write {}", path.display()))
+}
+
 async fn run_helper(config_path: PathBuf) -> Result<u8, String> {
+    #[cfg(target_os = "macos")]
+    write_first_config(&config_path).await?;
     let config = load_config(&config_path)?;
     init_logging();
     prepare_data_dir(&config.data_dir)?;
@@ -676,32 +705,42 @@ async fn status_command(config_path: &Path) -> Result<u8, String> {
 }
 
 fn print_qr(uri: &str) -> Result<(), String> {
-    let code =
-        QrCode::new(uri.as_bytes()).map_err(|_| "could not encode pairing QR code".to_string())?;
+    print!("{}", qr_text(uri)?);
+    Ok(())
+}
+
+/// The QR code as half-block characters, two rows of modules to a line. The colours are exact
+/// RGB: terminal themes change the 16 named colours, and a grey or inverted code does not scan.
+/// A cell of one colour is a space, because some terminals also recolour text that matches its
+/// background. The lowest error correction keeps the modules few and large.
+fn qr_text(uri: &str) -> Result<String, String> {
+    const RESET: &str = "\x1b[0m";
+    let code = QrCode::with_error_correction_level(uri.as_bytes(), EcLevel::L)
+        .map_err(|_| "could not encode pairing QR code".to_string())?;
     let width = code.width();
     let colors = code.to_colors();
     let quiet = 4usize;
     let size = width + quiet * 2;
     let dark = |x: usize, y: usize| -> bool {
-        if x < quiet || y < quiet || x >= quiet + width || y >= quiet + width {
-            false
-        } else {
-            colors[(y - quiet) * width + (x - quiet)] == Color::Dark
-        }
+        let inside = quiet..quiet + width;
+        inside.contains(&x)
+            && inside.contains(&y)
+            && colors[(y - quiet) * width + (x - quiet)] == Color::Dark
     };
+    let mut text = String::new();
     for y in (0..size).step_by(2) {
-        let mut line = String::new();
         for x in 0..size {
-            let upper = dark(x, y);
-            let lower = if y + 1 < size { dark(x, y + 1) } else { false };
-            line.push_str(if upper { "\x1b[30m" } else { "\x1b[97m" });
-            line.push_str(if lower { "\x1b[40m" } else { "\x1b[107m" });
-            line.push('\u{2580}');
+            text.push_str(match (dark(x, y), dark(x, y + 1)) {
+                (true, true) => "\x1b[48;2;0;0;0m ",
+                (false, false) => "\x1b[48;2;255;255;255m ",
+                (true, false) => "\x1b[38;2;0;0;0;48;2;255;255;255m\u{2580}",
+                (false, true) => "\x1b[38;2;0;0;0;48;2;255;255;255m\u{2584}",
+            });
         }
-        line.push_str("\x1b[0m");
-        println!("{line}");
+        text.push_str(RESET);
+        text.push('\n');
     }
-    Ok(())
+    Ok(text)
 }
 
 fn format_permissions(permissions: &Permissions) -> String {
@@ -809,6 +848,39 @@ fn skip_interface(name: &str, ip: IpAddr) -> bool {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn qr_text_uses_exact_colours_and_draws_every_module() {
+        let uri = "glance://pair?example=0123456789";
+        let text = qr_text(uri).unwrap();
+        let code = QrCode::with_error_correction_level(uri.as_bytes(), EcLevel::L).unwrap();
+        let mut rows: Vec<Vec<bool>> = Vec::new();
+        for line in text.lines() {
+            let (mut upper, mut lower) = (Vec::new(), Vec::new());
+            for cell in line.trim_end_matches("\x1b[0m").split("\x1b[").skip(1) {
+                let (colour, glyph) = cell.split_once('m').unwrap();
+                assert!(colour.contains("8;2;"), "named colour: {colour}");
+                let (top, bottom) = match (colour, glyph) {
+                    ("48;2;0;0;0", " ") => (true, true),
+                    ("48;2;255;255;255", " ") => (false, false),
+                    ("38;2;0;0;0;48;2;255;255;255", "\u{2580}") => (true, false),
+                    ("38;2;0;0;0;48;2;255;255;255", "\u{2584}") => (false, true),
+                    other => panic!("unexpected cell {other:?}"),
+                };
+                upper.push(top);
+                lower.push(bottom);
+            }
+            rows.push(upper);
+            rows.push(lower);
+        }
+        let width = code.width();
+        assert!(rows.iter().all(|row| row.len() == width + 8));
+        for (index, colour) in code.to_colors().into_iter().enumerate() {
+            let (x, y) = (index % width, index / width);
+            assert_eq!(rows[y + 4][x + 4], colour == Color::Dark, "module {x},{y}");
+        }
+        assert!(!rows[3].contains(&true) && !rows[width + 4].contains(&true));
+    }
 
     #[test]
     fn advertise_filters_and_orders_addresses() {
@@ -1020,7 +1092,7 @@ token_file = "{root}/missing-token"
             .iter()
             .map(|module| module.info().id.as_str().to_owned())
             .collect();
-        assert_eq!(ids, vec!["claude_usage"]);
+        assert_eq!(ids, vec!["claude_usage", "ai_activity"]);
         let _ = fs::remove_dir_all(&root);
     }
 }

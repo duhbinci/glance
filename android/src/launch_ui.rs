@@ -144,6 +144,11 @@ pub struct LaunchRuntime {
     _timer: Option<slint::Timer>,
 }
 
+/// True while any screen covers the dashboard.
+pub fn overlay_open(ui: &GlanceApp) -> bool {
+    overlays(ui) != Overlays::default()
+}
+
 fn overlays(ui: &GlanceApp) -> Overlays {
     Overlays {
         permissions: ui.get_permissions_open(),
@@ -234,7 +239,11 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> LaunchRuntime {
                         ui.set_keys_open(false);
                     }
                     BackAction::CloseProvision => ui.invoke_provision_decline(),
-                    BackAction::LeaveConfig => leave(&ui, &from_launcher),
+                    BackAction::LeaveConfig => {
+                        if !ui.invoke_config_back() {
+                            leave(&ui, &from_launcher);
+                        }
+                    }
                 }
             }
         }

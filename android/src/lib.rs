@@ -14,10 +14,12 @@ pub mod focus;
 pub mod helper_manager;
 pub mod keys_ui;
 pub mod launch_ui;
+pub mod library;
 pub mod location_sync;
 pub mod logs;
 pub mod logs_ui;
 pub mod model;
+pub mod night;
 pub mod pages;
 pub mod pairing_store;
 pub mod permissions;
@@ -53,8 +55,12 @@ pub mod ui {
 
 pub use ui::GlanceApp;
 
-/// Page index used by the custom-pages screen; built-in pages keep 0 to 9.
+/// Page index used by the custom-pages screen.
 pub const CUSTOM_PAGE_INDEX: i32 = 9;
+/// Page index of the Library page.
+pub const LIBRARY_PAGE_INDEX: i32 = 10;
+/// Number of dashboard pages.
+pub const PAGE_COUNT: usize = 11;
 
 #[cfg(target_os = "android")]
 use slint::ComponentHandle;

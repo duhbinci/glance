@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#262b66"/><stop offset=".5" stop-color="#6f74dc"/><stop offset=".8" stop-color="#f3a988"/>
+    </linearGradient>
+    <linearGradient id="far" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#b9bdf6"/></linearGradient>
+    <linearGradient id="sun" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe08a"/><stop offset="1" stop-color="#ffb648"/></linearGradient>
+  <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8c94f5"/><stop offset="1" stop-color="#4b51c4"/></linearGradient><clipPath id="screen"><rect x="212" y="256" width="600" height="400" rx="34"/></clipPath></defs>
+  <g transform="translate(100 100) scale(0.8046875)">
+    <rect width="1024" height="1024" rx="230" fill="url(#tile)"/>
+    <path d="M452 690 H572 L590 800 H434Z" fill="#dfe2ff"/>
+    <rect x="352" y="782" width="320" height="50" rx="25" fill="#ffffff"/>
+    <rect x="164" y="208" width="696" height="496" rx="78" fill="#ffffff"/>
+    <g clip-path="url(#screen)"><g transform="translate(212 110) scale(.586)">
+  <rect width="1024" height="1024" fill="url(#sky)"/>
+  <circle cx="650" cy="420" r="250" fill="#ffd98a" opacity=".18"/>
+  <circle cx="650" cy="420" r="172" fill="url(#sun)"/>
+  <path d="M60 820 L395 330 Q420 296 445 330 L800 820Z" fill="url(#far)"/>
+  <path d="M420 313 Q433 313 445 330 L545 468 L487 520 L440 455 L392 530 L322 437 L395 330 Q406 313 420 313Z" fill="#ffffff"/>
+  <path d="M0 1024 V790 L190 640 Q214 622 238 642 L470 836 L690 664 Q716 644 742 664 L1024 880 V1024Z" fill="#23285c"/>
+
+</g></g>
+  </g>
+</svg>

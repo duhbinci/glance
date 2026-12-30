@@ -4,7 +4,8 @@
 //! threads) only pushes onto an mpsc channel and posts `WM_RUNTIME` to the hidden message window;
 //! the UI thread drains the channel.
 //!
-//! **State.** The app state lives in a thread-local `RefCell`. Window procedures borrow it with
+//! **State.** The app state lives in a thread-local `RefCell`. The message window's procedure and
+//! the main window's callbacks borrow it with
 //! `try_borrow_mut`, so a message that arrives while a handler is running (Win32 sends some
 //! messages synchronously) falls back to the default handling instead of panicking. Anything
 //! modal (message boxes, the tray menu, the Open dialog) or anything that re-enters the window
@@ -12,20 +13,13 @@
 
 #![allow(unsafe_code)]
 
-mod controls;
-mod devices;
+mod forms;
 mod icon;
-mod listview;
-mod logs;
-mod main_window;
-mod pair;
 mod qr;
-mod send_secret;
-mod settings;
 mod stored_secrets;
-mod theme;
 mod tray;
 mod win;
+mod window;
 
 use std::cell::RefCell;
 use std::net::SocketAddr;
@@ -40,35 +34,26 @@ use windows::Win32::Devices::Usb::GUID_DEVINTERFACE_USB_DEVICE;
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, LRESULT, POINT, WPARAM,
 };
-use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, FillRect, HDC, PAINTSTRUCT};
 use windows::Win32::System::Console::{
     ATTACH_PARENT_PROCESS, AllocConsole, AttachConsole, GetStdHandle, STD_ERROR_HANDLE,
 };
 use windows::Win32::System::Threading::CreateMutexW;
-use windows::Win32::UI::Controls::{
-    ICC_BAR_CLASSES, ICC_LISTVIEW_CLASSES, ICC_STANDARD_CLASSES, ICC_TAB_CLASSES,
-    INITCOMMONCONTROLSEX, InitCommonControlsEx,
-};
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, DBT_DEVICEARRIVAL, DBT_DEVICEREMOVECOMPLETE,
     DBT_DEVTYP_DEVICEINTERFACE, DEV_BROADCAST_DEVICEINTERFACE_W, DEVICE_NOTIFY_WINDOW_HANDLE,
-    DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowW, GetMessageW, GetSystemMetrics,
-    HDEVNOTIFY, IDC_ARROW, IsDialogMessageW, IsIconic, LoadCursorW, MINMAXINFO, MSG,
-    PostQuitMessage, RegisterClassExW, RegisterDeviceNotificationW, RegisterWindowMessageW,
-    SM_CXICON, SM_CXSMICON, SW_RESTORE, SetForegroundWindow, ShowWindow, TranslateMessage,
-    UnregisterDeviceNotification, WM_APP, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_CTLCOLORBTN,
-    WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DEVICECHANGE, WM_DPICHANGED,
-    WM_ENDSESSION, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_LBUTTONDBLCLK, WM_NOTIFY, WM_PAINT,
-    WM_QUERYENDSESSION, WM_SIZE, WM_TIMER, WNDCLASSEXW,
+    DefWindowProcW, DestroyWindow, FindWindowW, GetSystemMetrics, HDEVNOTIFY, RegisterClassExW,
+    RegisterDeviceNotificationW, RegisterWindowMessageW, SM_CXSMICON, UnregisterDeviceNotification,
+    WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_DEVICECHANGE, WM_ENDSESSION, WM_LBUTTONUP,
+    WM_QUERYENDSESSION, WM_TIMER, WNDCLASSEXW,
 };
 use windows::core::{PCWSTR, w};
 
 use crate::config::{self, Config};
 use crate::runtime::{self, RuntimeCommand, RuntimeEvent, RuntimeHandle};
 use crate::{autostart, logbuf};
+use forms::capitalize;
 use icon::Icon;
-use main_window::{MainWindow, Tab};
-use win::Rect;
+use window::{MainWindow, Page, show_later};
 
 /// Notification-icon callback.
 const WM_TRAY: u32 = WM_APP + 1;
@@ -76,8 +61,6 @@ const WM_TRAY: u32 = WM_APP + 1;
 const WM_SHOW: u32 = WM_APP + 2;
 /// Runtime events are waiting in the channel.
 const WM_RUNTIME: u32 = WM_APP + 3;
-/// Lay the main window out again (a WM_SIZE arrived while the state was busy).
-const WM_RELAYOUT: u32 = WM_APP + 4;
 /// Windows Hello verification finished; the secrets page shows the result.
 const WM_HELLO: u32 = WM_APP + 5;
 
@@ -85,7 +68,6 @@ const MESSAGE_CLASS: &str = "GlanceHelper.MessageWindow";
 const MUTEX_NAME: PCWSTR = w!("Local\\GlanceHelper.SingleInstance");
 const TIMER_DRAIN: usize = 41;
 const SHUTDOWN_LIMIT: Duration = Duration::from_secs(10);
-const IDCANCEL: u16 = 2;
 
 /// The runtime handle, if it is running.
 pub struct Runtime(Option<RuntimeHandle>);
@@ -108,7 +90,6 @@ pub struct App {
     config_path: PathBuf,
     taskbar_created: u32,
     tray_icon: Icon,
-    _window_icons: (Icon, Icon),
     listen: Option<SocketAddr>,
     devices: Vec<runtime::DeviceInfo>,
     adb_devices: Vec<(String, bool)>,
@@ -135,15 +116,6 @@ pub fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
 /// Queues `f` to run after the current handler has released the app state.
 pub fn defer(f: impl FnOnce() + 'static) {
     DEFERRED.with(|queue| queue.borrow_mut().push(Box::new(f)));
-}
-
-/// Asks for another layout pass when the state is busy (not when it does not exist yet or any
-/// more, which would only spin).
-fn relayout_later(hwnd: HWND) {
-    let busy = APP.with(|cell| cell.try_borrow_mut().is_err());
-    if busy {
-        win::post(hwnd, WM_RELAYOUT, 0, 0);
-    }
 }
 
 /// Runs queued work, unless a handler further up the stack still holds the state.
@@ -174,8 +146,6 @@ pub fn run(console: bool) -> ExitCode {
     };
     logbuf::init(console);
     tracing::info!("glance-helper {} starting", env!("CARGO_PKG_VERSION"));
-    init_common_controls();
-    let theme = theme::init();
 
     let (config, config_path, config_error) = match load_config() {
         Ok(loaded) => loaded,
@@ -186,21 +156,11 @@ pub fn run(console: bool) -> ExitCode {
     };
 
     let small = system_metric(SM_CXSMICON, 16);
-    let large = system_metric(SM_CXICON, 32);
-    let window_icons = (Icon::new(large), Icon::new(small));
-    if !register_classes(&window_icons) {
-        win::error_box(None, "Could not register the Glance Helper windows.");
+    if !register_class() {
+        win::error_box(None, "Could not register the Glance Helper window.");
         return ExitCode::FAILURE;
     }
-    let msg_hwnd = win::create(
-        0,
-        MESSAGE_CLASS,
-        "Glance Helper",
-        0,
-        Rect::default(),
-        None,
-        0,
-    );
+    let msg_hwnd = win::create_hidden(MESSAGE_CLASS, "Glance Helper");
     if msg_hwnd.is_invalid() {
         win::error_box(None, "Could not create the Glance Helper window.");
         return ExitCode::FAILURE;
@@ -244,13 +204,19 @@ pub fn run(console: bool) -> ExitCode {
         Err(error) => tracing::warn!("could not set up Start with Windows: {error}"),
     }
 
-    let Some(main) = MainWindow::create(theme, config.data_dir.clone()) else {
-        win::error_box(None, "Could not create the Glance Helper window.");
-        if let Some(handle) = handle {
-            handle.shutdown(SHUTDOWN_LIMIT);
+    let main = match MainWindow::create(msg_hwnd, config.data_dir.clone()) {
+        Ok(main) => main,
+        Err(error) => {
+            win::error_box(
+                None,
+                &format!("Could not create the Glance Helper window: {error}"),
+            );
+            if let Some(handle) = handle {
+                handle.shutdown(SHUTDOWN_LIMIT);
+            }
+            destroy(msg_hwnd);
+            return ExitCode::FAILURE;
         }
-        destroy(msg_hwnd);
-        return ExitCode::FAILURE;
     };
 
     // SAFETY: the name is a static null-terminated string.
@@ -267,7 +233,6 @@ pub fn run(console: bool) -> ExitCode {
         config_path,
         taskbar_created,
         tray_icon,
-        _window_icons: window_icons,
         listen: None,
         devices: Vec::new(),
         adb_devices: Vec::new(),
@@ -280,43 +245,31 @@ pub fn run(console: bool) -> ExitCode {
     APP.with(|cell| *cell.borrow_mut() = Some(app));
     with_app(|app| {
         app.add_tray_icon();
-        app.main.logs.reload();
         app.main
-            .settings
-            .load(&app.config, app.autostart, &app.config_path);
+            .load_settings(&app.config, app.autostart, &app.config_path);
         app.refresh_status();
     });
 
     if let Some(message) = config_error.or(start_error) {
+        show_later(Some(Page::Settings));
         defer(move || {
-            show_main(Some(Tab::Settings));
-            with_app(|app| app.main.settings.set_message(&capitalize(&message)));
-            let owner = with_app(|app| app.main.hwnd);
-            win::error_box(
-                owner,
-                &format!(
-                    "Glance Helper could not start sharing:\n\n{}",
-                    capitalize(&message)
-                ),
-            );
+            with_app(|app| {
+                app.main.set_settings_message(&format!(
+                    "Glance Helper could not start sharing: {message}"
+                ));
+            });
         });
         run_deferred();
     }
 
-    message_loop();
+    if let Err(error) = slint::run_event_loop_until_quit() {
+        tracing::warn!("the window system stopped: {error}");
+    }
 
     APP.with(|cell| cell.borrow_mut().take());
     drop(instance);
     tracing::info!("glance-helper stopped");
     ExitCode::SUCCESS
-}
-
-fn capitalize(text: &str) -> String {
-    let mut chars = text.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().chain(chars).collect(),
-        None => String::new(),
-    }
 }
 
 /// Loads (or creates) the config. A broken file falls back to defaults plus an error to show.
@@ -366,15 +319,6 @@ fn attach_console() {
     }
 }
 
-fn init_common_controls() {
-    let init = INITCOMMONCONTROLSEX {
-        dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32,
-        dwICC: ICC_LISTVIEW_CLASSES | ICC_TAB_CLASSES | ICC_STANDARD_CLASSES | ICC_BAR_CLASSES,
-    };
-    // SAFETY: the struct is initialised with its size.
-    let _ = unsafe { InitCommonControlsEx(&init) };
-}
-
 /// The named mutex that keeps one tray app per session.
 struct SingleInstance(HANDLE);
 
@@ -414,34 +358,18 @@ impl Drop for SingleInstance {
     }
 }
 
-fn register_classes(icons: &(Icon, Icon)) -> bool {
-    let message = win::wide(MESSAGE_CLASS);
-    let main = win::wide(main_window::MAIN_CLASS);
-    // SAFETY: the class names outlive the calls (Win32 copies them); the icons live in the app
-    // state until the windows are gone; the window procedures are `extern "system"` functions.
-    unsafe {
-        let cursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
-        let message_class = WNDCLASSEXW {
-            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(message_proc),
-            hInstance: win::instance(),
-            lpszClassName: PCWSTR(message.as_ptr()),
-            hIcon: icons.0.0,
-            hIconSm: icons.1.0,
-            ..Default::default()
-        };
-        let main_class = WNDCLASSEXW {
-            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(main_proc),
-            hInstance: win::instance(),
-            lpszClassName: PCWSTR(main.as_ptr()),
-            hCursor: cursor,
-            hIcon: icons.0.0,
-            hIconSm: icons.1.0,
-            ..Default::default()
-        };
-        RegisterClassExW(&message_class) != 0 && RegisterClassExW(&main_class) != 0
-    }
+fn register_class() -> bool {
+    let name = win::wide(MESSAGE_CLASS);
+    let class = WNDCLASSEXW {
+        cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+        lpfnWndProc: Some(message_proc),
+        hInstance: win::instance(),
+        lpszClassName: PCWSTR(name.as_ptr()),
+        ..Default::default()
+    };
+    // SAFETY: the class name outlives the call (Win32 copies it); the window procedure is an
+    // `extern "system"` function.
+    unsafe { RegisterClassExW(&class) != 0 }
 }
 
 fn destroy(hwnd: HWND) {
@@ -449,63 +377,11 @@ fn destroy(hwnd: HWND) {
     let _ = unsafe { DestroyWindow(hwnd) };
 }
 
-fn message_loop() {
-    let mut msg = MSG::default();
-    // SAFETY: the standard message loop over a MSG on the stack. IsDialogMessageW gives the main
-    // window Tab / Shift+Tab navigation between controls.
-    unsafe {
-        while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
-            let main = with_app(|app| app.main.hwnd);
-            if let Some(main) = main
-                && win::is_visible(main)
-                && IsDialogMessageW(main, &msg).as_bool()
-            {
-                run_deferred();
-                continue;
-            }
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-    }
-}
-
-/// Shows the main window, optionally on a tab, and brings it to the front.
-fn show_main(tab: Option<Tab>) {
-    let Some(hwnd) = with_app(|app| {
-        app.main.center_once();
-        if let Some(tab) = tab {
-            app.main.select(tab);
-        }
-        app.main.hwnd
-    }) else {
-        return;
-    };
-    // SAFETY: plain calls on our own window.
-    unsafe {
-        if IsIconic(hwnd).as_bool() {
-            let _ = ShowWindow(hwnd, SW_RESTORE);
-        } else {
-            win::show(hwnd, true);
-        }
-        let _ = SetForegroundWindow(hwnd);
-    }
-    with_app(|app| {
-        app.main.layout();
-        if tab == Some(Tab::Send) {
-            app.main.send.focus_value();
-        }
-    });
-}
-
 /// Stops the runtime, removes the icon and ends the message loop.
 fn exit_app() {
-    let Some((handle, msg_hwnd, main_hwnd, usb_notify)) = with_app(|app| {
-        (
-            app.runtime.0.take(),
-            app.msg_hwnd,
-            app.main.hwnd,
-            app.usb_notify.take(),
-        )
+    let Some((handle, msg_hwnd, usb_notify)) = with_app(|app| {
+        app.main.hide();
+        (app.runtime.0.take(), app.msg_hwnd, app.usb_notify.take())
     }) else {
         return;
     };
@@ -515,7 +391,6 @@ fn exit_app() {
             let _ = UnregisterDeviceNotification(notify);
         }
     }
-    win::show(main_hwnd, false);
     if let Some(handle) = handle {
         if handle.shutdown(SHUTDOWN_LIMIT) {
             tracing::info!("runtime stopped");
@@ -525,10 +400,8 @@ fn exit_app() {
     }
     tray::remove(msg_hwnd);
     tracing::info!("tray icon removed");
-    destroy(main_hwnd);
     destroy(msg_hwnd);
-    // SAFETY: plain call; ends GetMessageW's loop.
-    unsafe { PostQuitMessage(0) };
+    let _ = slint::quit_event_loop();
 }
 
 impl App {
@@ -569,7 +442,7 @@ impl App {
     }
 
     fn refresh_status(&mut self) {
-        let text = main_window::status_text(
+        let status = forms::status(
             self.listen,
             self.paused,
             self.config.adb_enabled,
@@ -577,7 +450,7 @@ impl App {
             self.adb_error.as_deref(),
             self.last_error.as_deref(),
         );
-        self.main.set_status(&text);
+        self.main.set_status(&status, self.paused);
         tray::update(self.msg_hwnd, WM_TRAY, self.tray_icon.0, &self.tooltip());
     }
 
@@ -600,7 +473,6 @@ impl App {
         }
         self.autostart = autostart::is_enabled();
         self.main
-            .settings
             .sync_toggles(self.config.adb_enabled, self.autostart);
     }
 
@@ -624,21 +496,19 @@ impl App {
                 qr_payload,
             } => {
                 self.main
-                    .pair
                     .on_pairing(&code, &address, expires_at, &qr_payload);
                 return;
             }
             RuntimeEvent::PairingDone { device } => {
-                self.main.pair.on_done(&device.name);
+                self.main.on_paired(&device.name);
                 return;
             }
             RuntimeEvent::PairingCancelled => {
-                self.main.pair.on_cancelled();
+                self.main.on_pairing_cancelled();
                 return;
             }
             RuntimeEvent::Devices(devices) => {
-                self.main.devices.set_devices(&devices);
-                self.main.send.set_devices(&devices);
+                self.main.set_devices(&devices);
                 self.devices = devices;
             }
             RuntimeEvent::AdbState { devices, error } => {
@@ -646,7 +516,7 @@ impl App {
                 self.adb_error = error;
             }
             RuntimeEvent::SecretResult { results, error } => {
-                self.main.send.on_result(&results, error.as_deref());
+                self.main.on_sent(&results, error.as_deref());
                 return;
             }
             RuntimeEvent::Paused(paused) => {
@@ -657,11 +527,11 @@ impl App {
                 }
             }
             RuntimeEvent::Log(line) => {
-                self.main.logs.append(&line);
+                self.main.append_log(&line);
                 return;
             }
             RuntimeEvent::Error(message) => {
-                self.main.pair.on_error(&capitalize(&message));
+                self.main.on_error(&capitalize(&message));
                 self.last_error = Some(message);
             }
             RuntimeEvent::Stopped => {
@@ -674,26 +544,21 @@ impl App {
     /// The tray menu's choice.
     fn on_menu(&mut self, command: u32) {
         match command {
-            tray::cmd::OPEN => defer(|| show_main(None)),
-            tray::cmd::PAIR => defer(|| show_main(Some(Tab::Pair))),
-            tray::cmd::SEND => defer(|| show_main(Some(Tab::Send))),
-            tray::cmd::SECRETS => defer(|| show_main(Some(Tab::Secrets))),
-            tray::cmd::SETTINGS => defer(|| show_main(Some(Tab::Settings))),
-            tray::cmd::LOGS => defer(|| show_main(Some(Tab::Logs))),
+            tray::cmd::OPEN => show_later(None),
+            tray::cmd::PAIR => show_later(Some(Page::Pair)),
+            tray::cmd::SEND => show_later(Some(Page::Send)),
+            tray::cmd::SECRETS => show_later(Some(Page::Secrets)),
+            tray::cmd::SETTINGS => show_later(Some(Page::Settings)),
+            tray::cmd::LOGS => show_later(Some(Page::Logs)),
             tray::cmd::USB => {
                 let on = !self.config.adb_enabled;
                 self.config.adb_enabled = on;
                 self.send(RuntimeCommand::SetAdbEnabled(on));
                 self.persist_config();
-                self.main.settings.sync_toggles(on, self.autostart);
+                self.main.sync_toggles(on, self.autostart);
                 self.refresh_status();
             }
-            tray::cmd::PAUSE => {
-                let paused = !self.paused;
-                self.config.paused = paused;
-                self.send(RuntimeCommand::SetPaused(paused));
-                self.persist_config();
-            }
+            tray::cmd::PAUSE => self.set_paused(!self.paused),
             tray::cmd::AUTOSTART => {
                 let on = !self.autostart;
                 self.set_autostart(on);
@@ -709,6 +574,12 @@ impl App {
         }
     }
 
+    fn set_paused(&mut self, paused: bool) {
+        self.config.paused = paused;
+        self.send(RuntimeCommand::SetPaused(paused));
+        self.persist_config();
+    }
+
     fn menu_state(&self) -> tray::MenuState {
         tray::MenuState {
             usb: self.config.adb_enabled,
@@ -720,19 +591,19 @@ impl App {
 
     /// Settings → Save: validate, write the file, reload the runtime (or start it).
     fn save_settings(&mut self) {
-        let values = self.main.settings.values();
-        let config = match settings::apply_form(&self.config, &values) {
+        let values = self.main.settings_values();
+        let config = match forms::apply_form(&self.config, &values) {
             Ok(config) => config,
             Err(error) => {
-                self.main.settings.set_message(&capitalize(&error));
+                self.main.set_settings_message(&capitalize(&error));
                 return;
             }
         };
         if let Err(error) = config::save_config(&self.config_path, &config) {
-            self.main.settings.set_message(&capitalize(&error));
+            self.main.set_settings_message(&capitalize(&error));
             return;
         }
-        let want_autostart = self.main.settings.autostart_checked();
+        let want_autostart = self.main.ui.get_set_autostart();
         if want_autostart != self.autostart {
             self.set_autostart(want_autostart);
         }
@@ -743,7 +614,7 @@ impl App {
         } else {
             self.start_runtime(config)
         };
-        self.main.settings.set_message(&message);
+        self.main.set_settings_message(&message);
         self.refresh_status();
     }
 
@@ -769,48 +640,6 @@ impl App {
                 capitalize(error.message())
             ),
         }
-    }
-
-    /// WM_COMMAND on the main window.
-    fn on_main_command(&mut self, id: u16, code: u32) {
-        if id == IDCANCEL {
-            // Escape (through IsDialogMessage) hides the window, like closing it.
-            win::show(self.main.hwnd, false);
-            return;
-        }
-        let mut save = false;
-        let mut status = None;
-        let handled = self.main.devices.on_command(id)
-            || self.main.pair.on_command(id, &self.runtime)
-            || self.main.send.on_command(id, code, &self.runtime)
-            || self.main.secrets.on_command(id, self.main.hwnd)
-            || self.main.settings.on_command(id, &mut save)
-            || self.main.logs.on_command(id, &mut status);
-        if !handled {
-            return;
-        }
-        if save {
-            self.save_settings();
-        }
-        if let Some(status) = status {
-            self.main.set_status(&status);
-        }
-    }
-
-    /// WM_NOTIFY on the main window.
-    fn on_main_notify(&mut self, lparam: isize) -> Option<isize> {
-        let header = listview::notify_header(lparam)?;
-        let code = header.code as i32;
-        if self.main.is_tabs(header.hwndFrom) && code == main_window::TCN_SELCHANGE {
-            self.last_error = None;
-            self.main.tab_clicked();
-            self.refresh_status();
-            return Some(0);
-        }
-        if header.idFrom == usize::from(devices::ID_LIST) {
-            return self.main.devices.on_notify(code, lparam, &self.runtime);
-        }
-        None
     }
 }
 
@@ -887,15 +716,15 @@ fn handle_message_window(hwnd: HWND, msg: u32, wparam: usize, lparam: isize) -> 
                         with_app(|app| app.on_menu(command));
                     });
                 }
-                WM_LBUTTONDBLCLK => defer(|| show_main(None)),
+                WM_LBUTTONUP => show_later(None),
                 // NIN_KEYSELECT: Enter / Space on the focused icon.
-                0x0401 => defer(|| show_main(None)),
+                0x0401 => show_later(None),
                 _ => {}
             }
             Some(0)
         }
         WM_SHOW => {
-            defer(|| show_main(None));
+            show_later(None);
             Some(0)
         }
         WM_RUNTIME => {
@@ -910,6 +739,10 @@ fn handle_message_window(hwnd: HWND, msg: u32, wparam: usize, lparam: isize) -> 
             if with_app(App::drain_events).is_none() {
                 win::set_timer(hwnd, TIMER_DRAIN, 100);
             }
+            Some(0)
+        }
+        WM_HELLO => {
+            with_app(|app| app.main.on_consent());
             Some(0)
         }
         WM_CLOSE => {
@@ -932,109 +765,5 @@ fn handle_message_window(hwnd: HWND, msg: u32, wparam: usize, lparam: isize) -> 
             }
             None
         }
-    }
-}
-
-/// Window procedure of the main window.
-unsafe extern "system" fn main_proc(
-    hwnd: HWND,
-    msg: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-) -> LRESULT {
-    let result = handle_main_window(hwnd, msg, wparam.0, lparam.0);
-    run_deferred();
-    match result {
-        Some(result) => LRESULT(result),
-        // SAFETY: default handling for messages we do not handle.
-        None => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
-    }
-}
-
-fn handle_main_window(hwnd: HWND, msg: u32, wparam: usize, lparam: isize) -> Option<isize> {
-    match msg {
-        WM_CLOSE => {
-            win::show(hwnd, false);
-            Some(0)
-        }
-        WM_SIZE | WM_RELAYOUT => {
-            if with_app(|app| app.main.layout()).is_none() {
-                relayout_later(hwnd);
-            }
-            Some(0)
-        }
-        WM_DPICHANGED => {
-            let dpi = (wparam & 0xffff) as u32;
-            if lparam != 0 {
-                // SAFETY: for WM_DPICHANGED the lparam points to the suggested window RECT,
-                // valid during the message.
-                let suggested = unsafe { *(lparam as *const windows::Win32::Foundation::RECT) };
-                win::place(hwnd, Rect::from_win(suggested));
-            }
-            if with_app(|app| app.main.dpi_changed(dpi)).is_none() {
-                relayout_later(hwnd);
-            }
-            Some(0)
-        }
-        WM_GETMINMAXINFO => {
-            if lparam != 0
-                && let Some((w, h)) = with_app(|app| app.main.min_size())
-            {
-                // SAFETY: for WM_GETMINMAXINFO the lparam points to a writable MINMAXINFO.
-                let info = unsafe { &mut *(lparam as *mut MINMAXINFO) };
-                info.ptMinTrackSize.x = w;
-                info.ptMinTrackSize.y = h;
-            }
-            Some(0)
-        }
-        WM_COMMAND => {
-            let id = (wparam & 0xffff) as u16;
-            let code = ((wparam >> 16) & 0xffff) as u32;
-            with_app(|app| app.on_main_command(id, code));
-            Some(0)
-        }
-        WM_NOTIFY => with_app(|app| app.on_main_notify(lparam)).flatten(),
-        WM_TIMER if wparam == pair::TIMER_COUNTDOWN => {
-            with_app(|app| app.main.pair.tick());
-            Some(0)
-        }
-        WM_HELLO => {
-            with_app(|app| app.main.secrets.on_consent_done());
-            Some(0)
-        }
-        WM_ERASEBKGND => {
-            let theme = theme::current();
-            let rect = win::client_rect(hwnd).to_win();
-            // SAFETY: the DC comes with WM_ERASEBKGND and is valid during it.
-            unsafe {
-                FillRect(
-                    HDC(wparam as *mut core::ffi::c_void),
-                    &rect,
-                    theme.background_brush,
-                )
-            };
-            Some(1)
-        }
-        WM_PAINT => {
-            let mut paint = PAINTSTRUCT::default();
-            // SAFETY: BeginPaint/EndPaint pair on our own window with a PAINTSTRUCT on the stack.
-            unsafe {
-                let hdc = BeginPaint(hwnd, &mut paint);
-                pair::paint(hdc);
-                let _ = EndPaint(hwnd, &paint);
-            }
-            Some(0)
-        }
-        WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
-            let child = HWND(lparam as *mut core::ffi::c_void);
-            // SAFETY: plain query on the control that asked.
-            let id = unsafe { windows::Win32::UI::WindowsAndMessaging::GetDlgCtrlID(child) };
-            let muted = u16::try_from(id).is_ok_and(|id| id >= controls::HINT_ID_BASE);
-            Some(theme::ctl_color_static(wparam, muted).0)
-        }
-        WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
-            theme::ctl_color_field(wparam).map(|result| result.0)
-        }
-        _ => None,
     }
 }

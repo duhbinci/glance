@@ -1,15 +1,13 @@
-//! Stored secrets tab: lists the secrets saved under `<data dir>\secrets` by name, with only a
-//! masked hint of each value. Reveal asks Windows Hello (UserConsentVerifier) first; when Windows
-//! Hello is not set up the value is refused, never shown after a plain confirmation.
+//! Showing a stored secret: the masked hint in the list, and the Windows Hello check
+//! (UserConsentVerifier) that has to pass before a value is shown. Without Windows Hello set up
+//! the value is refused, never shown after a plain confirmation.
 //!
 //! **Threads.** The Windows Hello check runs on a worker thread (the blocking wait would freeze the
 //! window). That thread only calls WinRT, stores the outcome in [`CONSENT`] and posts `WM_HELLO`
-//! to the main window; it never touches a control or the app state. The revealed value is put
-//! only into the read-only field and is never logged.
+//! to the message window; it never touches the window or the app state.
 
 #![allow(unsafe_code)]
 
-use std::path::PathBuf;
 use std::sync::Mutex;
 
 use windows::Security::Credentials::UI::{
@@ -20,17 +18,7 @@ use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninit
 use windows::core::HSTRING;
 
 use super::WM_HELLO;
-use super::controls::{Builder, show_all};
-use super::listview;
-use super::theme::Theme;
-use super::win::{self, Rect};
-
-const ID_LIST: u16 = 420;
-const ID_REVEAL: u16 = 421;
-const ID_VALUE: u16 = 422;
-
-/// Ids from here on are the page's muted hint labels.
-const HINT_BASE: u16 = 1000;
+use super::win;
 
 /// Four bullets plus the last 4 characters, or just bullets for short values.
 pub fn hint_for(value: &str) -> String {
@@ -112,7 +100,7 @@ fn check_with_windows_hello(name: &str) -> ConsentOutcome {
 }
 
 /// Starts the Windows Hello check for `name` on a worker thread; the result arrives as `WM_HELLO`.
-fn request_consent(owner: HWND, name: String) {
+pub fn request_consent(owner: HWND, name: String) {
     let target = owner.0 as isize;
     let worker_name = name.clone();
     let spawned = std::thread::Builder::new()
@@ -125,167 +113,6 @@ fn request_consent(owner: HWND, name: String) {
     if let Err(error) = spawned {
         store_consent(name, ConsentOutcome::Failed(error.to_string()));
         win::post_raw(target, WM_HELLO, 0, 0);
-    }
-}
-
-/// The stored secrets page.
-pub struct SecretsPage {
-    /// Every child control of the page (shown and hidden together).
-    pub controls: Vec<HWND>,
-    list: HWND,
-    reveal: HWND,
-    value: HWND,
-    hint: HWND,
-    status: HWND,
-    names: Vec<String>,
-    pending: Option<String>,
-    visible: bool,
-    area: Rect,
-    dpi: u32,
-    data_dir: PathBuf,
-}
-
-impl SecretsPage {
-    /// Creates the page hidden; `data_dir` is the helper's config data folder.
-    pub fn create(owner: HWND, theme: Theme, data_dir: PathBuf) -> Self {
-        let mut controls = Vec::new();
-        let mut b = Builder::new(owner, theme, &mut controls, HINT_BASE);
-        let list = b.list(ID_LIST, win::LVS_SINGLESEL);
-        let reveal = b.button("Reveal", ID_REVEAL);
-        let value = b.edit(ID_VALUE, win::ES_READONLY);
-        let hint = b.hint(
-            "Values are encrypted for this Windows user. Revealing one asks Windows Hello; \
-             without Windows Hello set up, secrets stay hidden.",
-        );
-        let status = b.label("");
-        listview::add_column(list, 0, "Name", 220);
-        listview::add_column(list, 1, "Last characters", 140);
-        Self {
-            controls,
-            list,
-            reveal,
-            value,
-            hint,
-            status,
-            names: Vec::new(),
-            pending: None,
-            visible: false,
-            area: Rect::default(),
-            dpi: 96,
-            data_dir,
-        }
-    }
-
-    /// Shows or hides the page; when shown, reloads the list and clears the revealed value.
-    pub fn show(&mut self, visible: bool) {
-        self.visible = visible;
-        show_all(&self.controls, visible);
-        if visible {
-            self.refresh_list();
-            win::clear_secret_field(self.value);
-            win::set_text(self.status, "");
-        }
-    }
-
-    /// Rebuilds the rows from the secrets folder: each name and a masked hint of its value.
-    pub fn refresh_list(&mut self) {
-        listview::clear(self.list);
-        self.names = crate::secrets::list_secrets(&self.data_dir);
-        for name in &self.names {
-            let hint = match crate::secrets::load_secret(&self.data_dir, name) {
-                Ok(Some(value)) => hint_for(&value),
-                Ok(None) => "missing".to_string(),
-                Err(_) => "unreadable".to_string(),
-            };
-            listview::add_row(self.list, &[name.clone(), hint]);
-        }
-    }
-
-    /// Places the list on top, the Reveal row under it, then the hint and the status line.
-    pub fn layout(&mut self, area: Rect, dpi: u32) {
-        self.area = area;
-        self.dpi = dpi;
-        let s = |v| win::scale(v, dpi);
-        let list_h = area.h * 65 / 100;
-        win::place(self.list, Rect::new(area.x, area.y, area.w, list_h));
-        let hint_w = s(140).min(area.w / 3);
-        listview::set_column_width(self.list, 0, area.w - hint_w - s(8));
-        listview::set_column_width(self.list, 1, hint_w);
-        let row_y = area.y + list_h + s(12);
-        let button_w = s(110);
-        let button_h = s(28);
-        win::place(self.reveal, Rect::new(area.x, row_y, button_w, button_h));
-        win::place(
-            self.value,
-            Rect::new(
-                area.x + button_w + s(8),
-                row_y,
-                area.w - button_w - s(8),
-                button_h,
-            ),
-        );
-        let hint_y = row_y + button_h + s(10);
-        win::place(self.hint, Rect::new(area.x, hint_y, area.w, s(40)));
-        win::place(
-            self.status,
-            Rect::new(area.x, hint_y + s(44), area.w, s(44)),
-        );
-    }
-
-    /// Handles the Reveal button; other ids return false so the main command chain continues.
-    pub fn on_command(&mut self, id: u16, owner: HWND) -> bool {
-        if id != ID_REVEAL {
-            return false;
-        }
-        if self.pending.is_some() {
-            return true;
-        }
-        let selected = listview::selected(self.list).and_then(|index| self.names.get(index));
-        let Some(name) = selected.cloned() else {
-            win::set_text(self.status, "Select a secret first.");
-            return true;
-        };
-        win::clear_secret_field(self.value);
-        win::set_text(self.status, "Asking Windows Hello\u{2026}");
-        win::enable(self.reveal, false);
-        self.pending = Some(name.clone());
-        request_consent(owner, name);
-        true
-    }
-
-    /// Applies the Windows Hello result on the UI thread (`WM_HELLO`).
-    pub fn on_consent_done(&mut self) {
-        let Some((_name, outcome)) = take_consent() else {
-            return;
-        };
-        self.pending = None;
-        win::enable(self.reveal, true);
-        win::clear_secret_field(self.value);
-        match outcome {
-            ConsentOutcome::Verified(name) => {
-                let text = match crate::secrets::load_secret(&self.data_dir, &name) {
-                    Ok(Some(value)) => {
-                        win::set_text(self.value, value.as_str());
-                        format!("Revealed '{name}'.")
-                    }
-                    Ok(None) => "The secret is gone; refresh the list.".to_string(),
-                    Err(error) => error,
-                };
-                win::set_text(self.status, &text);
-            }
-            ConsentOutcome::Refused => win::set_text(
-                self.status,
-                "Windows Hello did not verify; the secret stays hidden.",
-            ),
-            ConsentOutcome::NotSetup => win::set_text(
-                self.status,
-                "Set up Windows Hello (Settings \u{2192} Accounts \u{2192} Sign-in options) to \
-                 reveal secrets.",
-            ),
-            ConsentOutcome::Failed(error) => {
-                win::set_text(self.status, &format!("Windows Hello failed: {error}"));
-            }
-        }
     }
 }
 

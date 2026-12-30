@@ -20,13 +20,14 @@ tracing-subscriber.workspace = true
 qrcode.workspace = true
 getrandom.workspace = true
 zeroize.workspace = true
+slint = { workspace = true, features = ["raw-window-handle-06"] }
+raw-window-handle = "0.6"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [
     "Security_Credentials_UI",
     "Win32_Foundation",
     "Win32_Devices_Usb",
-    "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Security_Cryptography",
     "Win32_System_Com",
@@ -39,13 +40,16 @@ windows = { version = "0.62", features = [
     "Win32_System_Threading",
     "Win32_UI_Controls",
     "Win32_UI_Controls_Dialogs",
-    "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+[dev-dependencies]
+png.workspace = true
+
 [build-dependencies]
+slint-build.workspace = true
 embed-resource = "3"
 
 [lints]

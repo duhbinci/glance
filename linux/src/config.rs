@@ -1,4 +1,4 @@
-//! TOML configuration for the Linux helper command.
+//! TOML configuration for the Linux and Mac helper command.
 
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
@@ -11,9 +11,7 @@ use glance_helper_core::modules::{
 use glance_protocol::{Ident, PairingCode, PairingOffer};
 use serde::Deserialize;
 
-const DEFAULT_CONFIG_PATH: &str = "/etc/glance-helper/config.toml";
 const DEFAULT_LISTEN: &str = "0.0.0.0:47800";
-const DEFAULT_DATA_DIR: &str = "/data";
 
 /// Parsed configuration for one helper.
 #[derive(Clone, Debug)]
@@ -28,6 +26,8 @@ pub struct Config {
     pub data_dir: PathBuf,
     /// System module config when its section exists.
     pub system: Option<SystemConfig>,
+    /// Whether the media session is shared; only the Mac has one.
+    pub media: bool,
     /// Docker module config when its section exists.
     pub docker: Option<DockerConfig>,
     /// Custom values module config when its section exists.
@@ -46,9 +46,53 @@ pub struct Config {
 
 impl Config {
     /// Default config path used when `--config` is absent.
-    pub fn default_path() -> &'static Path {
-        Path::new(DEFAULT_CONFIG_PATH)
+    pub fn default_path() -> PathBuf {
+        if cfg!(target_os = "macos") {
+            mac_folder().join("config.toml")
+        } else {
+            PathBuf::from("/etc/glance-helper/config.toml")
+        }
     }
+
+    fn default_data_dir() -> PathBuf {
+        if cfg!(target_os = "macos") {
+            mac_folder().join("data")
+        } else {
+            PathBuf::from("/data")
+        }
+    }
+}
+
+/// The helper's own folder on a Mac.
+fn mac_folder() -> PathBuf {
+    let home = std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from);
+    home.join("Library/Application Support/Glance Helper")
+}
+
+/// The settings a Mac starts with: figures, music and AI usage, shared on the local network.
+#[cfg(any(target_os = "macos", test))]
+pub fn first_config(computer: Option<&str>) -> String {
+    let name: String = computer
+        .unwrap_or("Mac")
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(64)
+        .collect();
+    let name = if valid_name(&name) {
+        name.as_str()
+    } else {
+        "Mac"
+    };
+    format!(
+        "# Glance Helper settings. Restart the helper after a change.\n\
+         name = {}\n\
+         listen = [\"0.0.0.0:47800\"]\n\n\
+         [modules.system]\n\n\
+         [modules.media]\n\n\
+         [modules.claude_usage]\n\n\
+         [modules.codex_usage]\n",
+        toml::Value::String(name.to_owned())
+    )
 }
 
 #[derive(Deserialize)]
@@ -71,6 +115,8 @@ struct RawModules {
     #[serde(default)]
     system: Option<RawSystem>,
     #[serde(default)]
+    media: Option<RawMedia>,
+    #[serde(default)]
     docker: Option<RawDocker>,
     #[serde(default)]
     custom: Option<RawCustom>,
@@ -85,6 +131,10 @@ struct RawModules {
     #[serde(default)]
     github: Option<RawGithub>,
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawMedia {}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -204,8 +254,10 @@ pub fn parse_config(text: &str) -> Result<Config, String> {
         }
     }
 
-    let data_dir = raw.data_dir.unwrap_or_else(|| DEFAULT_DATA_DIR.to_string());
-    if data_dir.is_empty() {
+    let data_dir = raw
+        .data_dir
+        .map_or_else(Config::default_data_dir, PathBuf::from);
+    if data_dir.as_os_str().is_empty() {
         return Err("data_dir must not be empty".to_string());
     }
 
@@ -230,8 +282,9 @@ pub fn parse_config(text: &str) -> Result<Config, String> {
         name: raw.name,
         listen,
         advertise: raw.advertise,
-        data_dir: PathBuf::from(data_dir),
+        data_dir,
         system,
+        media: raw.modules.media.is_some(),
         docker,
         custom,
         downloads,
@@ -460,6 +513,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_first_config_of_a_mac_is_valid() {
+        for name in [Some("Kay's \"Mac\" \\ mini"), Some("  "), Some("\n"), None] {
+            let config = parse_config(&first_config(name)).unwrap();
+            assert!(config.media && config.system.is_some());
+            assert!(config.claude_usage.is_some() && config.codex_usage.is_some());
+            assert_eq!(config.listen[0].port(), 47_800);
+        }
+        let named = parse_config(&first_config(Some("Kay's \"Mac\""))).unwrap();
+        assert_eq!(named.name, "Kay's \"Mac\"");
+        assert_eq!(parse_config(&first_config(None)).unwrap().name, "Mac");
+    }
+
+    #[test]
     fn example_file_parses() {
         let text = include_str!("../config.example.toml");
         let config = parse_config(text).unwrap();
@@ -589,7 +655,7 @@ mod tests {
                 "module media_library sonarr_api_key_file must not be empty or contain control characters",
             ),
             (
-                "name = \"Test helper\"\n[modules.media_library]\nradarr_api_key_file = \"\\u{1}\"\n",
+                "name = \"Test helper\"\n[modules.media_library]\nradarr_api_key_file = \"\\u0001\"\n",
                 "module media_library radarr_api_key_file must not be empty or contain control characters",
             ),
             (

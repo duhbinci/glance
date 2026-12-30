@@ -1,5 +1,6 @@
 package dev.duhbinci.glance
 
+import android.app.KeyguardManager
 import android.app.NativeActivity
 import android.app.PendingIntent
 import android.app.role.RoleManager
@@ -12,6 +13,10 @@ import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.content.pm.Signature
 import android.content.res.Configuration
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -37,6 +42,38 @@ import java.util.concurrent.atomic.AtomicInteger
 class GlanceActivity : NativeActivity() {
     private var drawer: AppDrawer? = null
     private var batteryReceiver: BroadcastReceiver? = null
+    private val lightListener = object : SensorEventListener {
+        // The sensor reports only changes, so every reading is kept, 0 lux included.
+        override fun onSensorChanged(event: SensorEvent) {
+            lux = event.values[0]
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+    }
+    private var lockReceiverRegistered = false
+
+    /** Android's own lock screen came up since the screen last went off. */
+    private var lockScreenSeen = false
+
+    /** Rust wants the clock over the lock screen. */
+    private var overLock = false
+    private val lockReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_SCREEN_OFF) {
+                // The app drawer would otherwise show over the lock screen together with this window.
+                closeDrawer()
+                phoneLocked = true
+                lockScreenSeen = false
+            } else if (intent?.action == Intent.ACTION_USER_PRESENT && isSecure()) {
+                phoneLocked = false
+            } else {
+                readLock()
+                // Android brings its buttons back when the screen comes on.
+                SystemUi.hide(window)
+                window.decorView.postDelayed({ SystemUi.hide(window) }, 700)
+            }
+        }
+    }
     private var nextPermissionRequestCode = 0x1000
     private val pendingPermissions = mutableMapOf<Int, Int>()
     private val activeLocationRequests = mutableSetOf<Int>()
@@ -156,6 +193,70 @@ class GlanceActivity : NativeActivity() {
         /** Current host activity for Kotlin platform bridges. */
         @JvmStatic
         fun current(): GlanceActivity? = instance
+
+        /** Window brightness behind the night clock. */
+        private const val NIGHT_BRIGHTNESS = 0.02f
+
+        @Volatile
+        private var lux = -1f
+
+        /** The last light reading in lux, or -1 without one. */
+        @JvmStatic
+        fun lightLux(): Float = lux
+
+        @Volatile
+        private var phoneLocked = false
+
+        /**
+         * True from the moment the screen goes off until the phone is unlocked. A phone without a
+         * lock screen counts as locked until the clock is touched.
+         */
+        @JvmStatic
+        fun isPhoneLocked(): Boolean = phoneLocked
+
+        /**
+         * Lets this window show over the lock screen. Rust turns it on only once the clock covers the
+         * dashboard, and off before the dashboard comes back.
+         */
+        @JvmStatic
+        fun setOverLock(on: Boolean) {
+            instance?.runOnUiThread {
+                val activity = instance ?: return@runOnUiThread
+                activity.overLock = on
+                activity.applyOverLock()
+            }
+        }
+
+        /** Asks for the PIN, pattern or fingerprint, or just unlocks a phone without one. */
+        @JvmStatic
+        fun unlockPhone() {
+            instance?.runOnUiThread {
+                val activity = instance ?: return@runOnUiThread
+                if (!activity.isLockScreenUp()) {
+                    phoneLocked = false
+                    return@runOnUiThread
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    activity.getSystemService(KeyguardManager::class.java)
+                        ?.requestDismissKeyguard(activity, null)
+                } else {
+                    // Android then shows its own lock screen again.
+                    setOverLock(false)
+                }
+            }
+        }
+
+        /** Dims this window for the night clock, or follows the phone's own brightness again. */
+        @JvmStatic
+        fun setNightDim(on: Boolean) {
+            instance?.runOnUiThread {
+                val window = instance?.window ?: return@runOnUiThread
+                window.attributes = window.attributes.apply {
+                    screenBrightness =
+                        if (on) NIGHT_BRIGHTNESS else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                }
+            }
+        }
 
         /** Plays a haptic tick on the UI thread; see [Haptics] for the kinds. */
         @JvmStatic
@@ -441,6 +542,14 @@ class GlanceActivity : NativeActivity() {
             registerReceiver(installReceiver, filter)
         }
         installReceiverRegistered = true
+        readLock()
+        val lockFilter = IntentFilter(Intent.ACTION_SCREEN_OFF).apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        // Only Android itself can send these.
+        registerReceiver(lockReceiver, lockFilter)
+        lockReceiverRegistered = true
         SystemUi.configure(window)
     }
 
@@ -450,19 +559,27 @@ class GlanceActivity : NativeActivity() {
         recordLaunch(intent)
         if (isHomeIntent(intent)) {
             closeDrawer()
+            if (!isLockScreenUp()) phoneLocked = false
         }
     }
 
     override fun onResume() {
         super.onResume()
+        readLock()
         SystemUi.hide(window)
         registerBatteryReceiver()
+        val sensors = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        sensors?.getDefaultSensor(Sensor.TYPE_LIGHT)?.let {
+            sensors.registerListener(lightListener, it, SensorManager.SENSOR_DELAY_NORMAL)
+        }
         drawer?.refresh()
         postEvent(EVENT_RESUMED)
     }
 
     override fun onPause() {
         unregisterBatteryReceiver()
+        (getSystemService(Context.SENSOR_SERVICE) as? SensorManager)?.unregisterListener(lightListener)
+        lux = -1f
         super.onPause()
     }
 
@@ -474,6 +591,10 @@ class GlanceActivity : NativeActivity() {
     override fun onDestroy() {
         closeDrawer()
         unregisterBatteryReceiver()
+        if (lockReceiverRegistered) {
+            unregisterReceiver(lockReceiver)
+            lockReceiverRegistered = false
+        }
         if (installReceiverRegistered) {
             try {
                 unregisterReceiver(installReceiver)
@@ -669,6 +790,7 @@ class GlanceActivity : NativeActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
+            readLock()
             SystemUi.hide(window)
         }
     }
@@ -743,6 +865,38 @@ class GlanceActivity : NativeActivity() {
         val appDrawer = AppDrawer(this) { drawer = null }
         drawer = appDrawer
         appDrawer.show()
+    }
+
+    private fun isLockScreenUp(): Boolean =
+        (getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager)?.isKeyguardLocked == true
+
+    private fun isSecure(): Boolean =
+        (getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager)?.isKeyguardSecure == true
+
+    /**
+     * Only while a lock screen is up: some phones show their "pocket mode" warning over any app that
+     * may show there, also when no lock screen is set.
+     */
+    private fun applyOverLock() {
+        val on = overLock && isLockScreenUp()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(on)
+        } else {
+            @Suppress("DEPRECATION")
+            val flag = WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+            if (on) window.addFlags(flag) else window.clearFlags(flag)
+        }
+    }
+
+    private fun readLock() {
+        if (isLockScreenUp()) {
+            lockScreenSeen = true
+            phoneLocked = true
+        } else if (lockScreenSeen) {
+            lockScreenSeen = false
+            phoneLocked = false
+        }
+        applyOverLock()
     }
 
     private fun closeDrawer() {

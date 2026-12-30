@@ -127,6 +127,7 @@ fn call_two_path_args(
     let dest = path_text(dest)?;
     #[cfg(target_os = "android")]
     {
+        let _ = desktop_error;
         match method {
             "fetchUpdateManifest" => android_fetch_manifest(url, dest),
             "downloadUpdateArtifact" => android_download_artifact(url, dest),

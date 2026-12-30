@@ -176,7 +176,7 @@ The plan is in [docs/phonebox-port-plan.md](docs/phonebox-port-plan.md).
 - **GL-11.4 WP-B3 claude_usage:** [x] Module (tap file) · [x] Move the tap scripts into glance/scripts
 - **GL-11.5 WP-B4 github** (ship and work topics): [x] Module · [x] Tests
 - **GL-11.6 WP-C Linux binary:** [x] Register the modules · [x] `*_file` secrets · [x] Compose example · [x] systemd unit
-- **GL-11.7 Linux check:** [x] Lints clean for Linux, tests included (from Windows, with the NDK C headers) · [ ] Tests and helper run on a Linux machine
+- **GL-11.7 Linux check:** [x] Lints clean for Linux, tests included (from Windows, with the NDK C headers) · [x] Tests pass on Legion (two stale tests and the Dockerfile fixed) · [x] Helper runs there in Docker (`~/glance-helper`) · [x] Port 47800 opened in ufw · [x] Pairing QR code drawn in exact black and white, so terminal themes cannot spoil it · [x] Phone paired
 - **GL-11.8 WP-F Phone:** [x] Parse `ai.claude`, `work` and `ship` · [x] Server page sections for downloads, activity and upcoming
 
 ## GL-12: Retire PhoneBox
@@ -185,7 +185,10 @@ The plan is in [docs/phonebox-port-plan.md](docs/phonebox-port-plan.md).
 - [x] Copy LICENSE-PhoneBox (MIT; `media_windows` is derived from relay-rs) into glance/licenses
 - [x] Check `config/places.json` against `android/src/places.rs`
 - [ ] Move the real `.env` values on the server into secret files
-- [ ] User confirms, then the repo is removed, and the phonebox containers, volumes and service are removed from the server
+- [x] User confirmed (2026-12-30)
+- [x] PhoneBox containers removed from the server
+- [ ] GitHub repo `phonebox-config` deleted (needs the `delete_repo` scope)
+- [ ] PhoneBox volumes removed from the server
 
 ## GL-13: Preview tooling
 
@@ -293,3 +296,69 @@ Deferred findings from the similar-bug scan; fix after GL-17/GL-18 are verified.
 - [x] New page transition on the phone, confirmed by the user
 - [x] Music is the second page, after Home
 - [ ] Feel of the dial and tiles confirmed on the phone (user)
+
+## GL-24: Library page and Home feed
+
+- [x] Helper: `upcoming` covers the week's episodes, later premieres and movies, with `anime` and `premiere`
+- [x] Library page, after System in the order: downloads with progress (recent arrivals when idle), This week, Coming later
+- [x] Home feed card: the next and the latest two of meetings, shows and movies
+- [x] Previews in both orientations (`GLANCE_PREVIEW_STATE=library`)
+- [x] Library and the Home feed read the helper that has the media modules, whichever helper is selected
+- [x] Real calendar and recent arrivals on the phone, paired with Legion
+- [x] qBittorrent 5 answered 404 to the helper: the request line now has the path alone; stalled and queued torrents are listed too
+- [x] Redesign approved: Home with the big clock and one strip along the lake; Library with one big figure (fastest download, else the next episode) over three cards
+- [x] Release names shown as titles ("Frieren", "S02E05"); checked in all four phases, upright, empty and with Nepali digits
+- [x] New Home and Library seen on the phone (phone)
+- [ ] A download in progress seen on the phone (phone)
+- [x] QR scanner: continuous focus, exposure by the middle, unstretched preview, washed-out and inverted codes
+- [ ] QR code scanned from the terminal (phone)
+
+## GL-25: Night clock, page ring and Home button
+
+- [x] Night clock from the light sensor: below 3 lux for 30 s dims to time and date, above 15 lux or a touch brings the page back
+- [x] Pages are a ring; Custom pages can be swiped too
+- [x] Pages cycle every 15 s when left alone; time per page and "Stay on one page" in Settings → WHEN IDLE
+- [x] Dragging up from the bottom goes Home instead of opening All apps (still under Shortcuts)
+- [x] Home button on every page
+- [x] Ring, gesture and button checked on the phone (phone)
+- [ ] Night clock checked in a dark room (phone)
+
+## GL-26: Downloads for every platform
+
+- [x] Windows: one `glance-helper-windows-x64.exe` instead of a zip
+- [x] Linux: `linux/package.sh` packs static `x86_64` and `aarch64` builds
+- [x] Mac: system and media modules (`shared/helper/src/modules/macos.rs`), settings written on the first start
+- [x] Mac: menu bar app with pairing code, paired phones, settings, log and start at login (`mac/GlanceHelper.swift`)
+- [x] Mac: `mac/package.sh` makes one `.dmg` for Apple silicon and Intel
+- [x] Release workflow builds, checks and publishes all of them
+- [ ] Workflow run on GitHub: `.dmg` built and the app started there
+- [ ] Mac helper tried on a real Mac with a phone
+
+## GL-27: Choosing the computer, lock clock and Home gesture
+
+- [x] A computer per use (Music, Shortcuts, AI usage, Library); Automatic is the PC on the USB cable
+- [x] Shortcuts open apps on the PC through the helper's `actions` module and name the PC they use
+- [x] Music shows the USB PC's track again; Home button beside refresh
+- [x] Clock while the phone is locked: weekday above the time, also on phones without a lock screen
+- [x] Home bar at the bottom; the page shrinks and follows the finger on the way to Home
+- [x] Library as a week calendar
+- [x] Calendar events carry the account's name in place of "ICS feed"
+- [x] Music, AI Usages, Library, gesture and lock clock seen on the phone (phone)
+- [ ] Shortcut tiles tried with the new PC helper (phone)
+- [ ] Lock clock on a phone with a PIN (phone)
+- [ ] Android's buttons still show beside the lock clock right after waking, and MIUI's "Don't cover the earphone area" can cover it (phone)
+
+## GL-28: Settings in groups
+
+- [x] Mockup approved by the user
+- [x] Six groups (Display, Pages, Places & weather, Accounts, Computers, General) with submenus
+- [x] Choices shown side by side and picked directly, in place of buttons that step through them
+- [x] Back goes one submenu up; the World clock page opens its places directly
+- [x] Seen on the phone (phone)
+
+## GL-29: Windows helper window and icons
+
+- [x] New window in Slint, light and dark: Phones, Pair a phone, Send a secret, Stored secrets, Settings, Log
+- [x] Every page filled and drawn in a test (`GLANCE_HELPER_PREVIEW` writes the pictures)
+- [x] One icon set for the phone app and the helpers, from `assets/icons`
+- [ ] New helper running on the PC: tray, pairing, secret and Windows Hello tried (user)

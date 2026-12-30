@@ -4,41 +4,52 @@
 export component PageCard inherits Rectangle {
     // Distance from the middle of the screen in pages, 0 when this page is the one shown.
     in property <float> offset;
+    // On the way to Home: how far the finger pulled the page up, in screen heights, and sideways.
+    in property <float> lift;
+    in property <length> lift-x;
+    // From 0 where the finger let go to 1, small and gone.
+    in property <float> fly;
+    // 1 while this page waits behind a lifted one, 0 when it is in front.
+    in property <float> behind;
     // The spring's last thousandths count as arrived, so a resting page is drawn sharp and uncached.
     private property <float> shift: abs(root.offset) < 0.002 ? 0 : root.offset;
     private property <float> away: min(1, abs(root.shift));
-    out property <float> size: 1 - 0.18 * root.away * (2 - root.away);
+    out property <float> size: (1 - 0.18 * root.away * (2 - root.away)) * root.pulled * (1 - 0.8 * root.fly) * (1 - 0.12 * root.behind);
+    private property <float> pulled: 1 - 0.6 * min(1, root.lift);
+    private property <bool> moving: root.shift != 0 || root.lift > 0 || root.fly > 0 || root.behind > 0;
 
     // Places inside the page, as places on the screen.
     public pure function screen-x(x: length) -> length {
         root.x + root.width / 2 + (x - root.width / 2) * root.size
     }
     public pure function screen-y(y: length) -> length {
-        root.height / 2 + (y - root.height / 2) * root.size
+        root.y + root.height / 2 + (y - root.height / 2) * root.size
     }
 
-    x: root.shift * root.width;
-    y: 0;
+    x: root.shift * root.width + root.lift-x * (1 - root.fly);
+    // The lower edge stays under the finger; let go, the page heads for the middle.
+    y: (0.5 - root.lift - root.pulled / 2) * (1 - root.fly) * root.height;
+    opacity: 1 - root.fly * root.fly;
     width: 100%;
     height: 100%;
     visible: root.away < 0.95;
     transform-scale: root.size;
     clip: true;
-    border-radius: min(root.width, root.height) * 0.09 * min(1, root.away * 5);
+    border-radius: min(root.width, root.height) * 0.09 * min(1, max(root.away, root.lift, root.fly, root.behind) * 5);
 
     // While it moves the page is one picture, so text and art are not drawn again for every frame.
     Rectangle {
         width: 100%;
         height: 100%;
         clip: true;
-        cache-rendering-hint: root.shift != 0;
+        cache-rendering-hint: root.moving;
         @children
     }
 
     Rectangle {
         width: 100%;
         height: 100%;
-        visible: root.shift != 0;
-        background: #000000.with-alpha(0.55 * root.away);
+        visible: root.moving;
+        background: #000000.with-alpha(max(0.55 * root.away, 0.5 * root.behind));
     }
 }

@@ -92,6 +92,62 @@ pub fn stop_qr_scanner() {
     }
 }
 
+/// The last light reading in lux; `None` without a sensor or while the app is away.
+pub fn light_lux() -> Option<f32> {
+    #[cfg(target_os = "android")]
+    {
+        imp::light_lux().ok().filter(|lux| *lux >= 0.0)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        None
+    }
+}
+
+/// True from the screen going off until the phone is unlocked or, without a lock screen, touched.
+pub fn phone_locked() -> bool {
+    #[cfg(target_os = "android")]
+    {
+        imp::phone_locked().unwrap_or(false)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        false
+    }
+}
+
+/// Lets the app show over the lock screen. Only ever on while the clock covers the dashboard.
+pub fn set_show_when_locked(on: bool) {
+    #[cfg(target_os = "android")]
+    {
+        let _ = imp::set_show_when_locked(on);
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = on;
+    }
+}
+
+/// Asks Android to unlock the phone, with its own PIN or fingerprint screen.
+pub fn unlock_phone() {
+    #[cfg(target_os = "android")]
+    {
+        let _ = imp::unlock_phone();
+    }
+}
+
+/// Dims the app's window for the night clock, or hands the brightness back to the phone.
+pub fn set_night_dim(on: bool) {
+    #[cfg(target_os = "android")]
+    {
+        let _ = imp::set_night_dim(on);
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = on;
+    }
+}
+
 /// Plays a haptic tick on Android through the activity view; does nothing elsewhere.
 ///
 /// `kind` is `world_dial::HAPTIC_STEP` (0) or `world_dial::HAPTIC_SELECT` (2). The phone's
@@ -276,6 +332,66 @@ mod imp {
                 &[],
             )?;
             result.z()
+        })
+    }
+
+    pub(super) fn light_lux() -> Result<f32, String> {
+        with_env(|env| {
+            let class = activity_class(env)?;
+            env.call_static_method(class, jni::jni_str!("lightLux"), jni::jni_sig!("()F"), &[])?
+                .f()
+        })
+    }
+
+    pub(super) fn phone_locked() -> Result<bool, String> {
+        with_env(|env| {
+            let class = activity_class(env)?;
+            env.call_static_method(
+                class,
+                jni::jni_str!("isPhoneLocked"),
+                jni::jni_sig!("()Z"),
+                &[],
+            )?
+            .z()
+        })
+    }
+
+    pub(super) fn set_show_when_locked(on: bool) -> Result<(), String> {
+        with_env(|env| {
+            let class = activity_class(env)?;
+            env.call_static_method(
+                class,
+                jni::jni_str!("setOverLock"),
+                jni::jni_sig!("(Z)V"),
+                &[JValue::Bool(on)],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub(super) fn unlock_phone() -> Result<(), String> {
+        with_env(|env| {
+            let class = activity_class(env)?;
+            env.call_static_method(
+                class,
+                jni::jni_str!("unlockPhone"),
+                jni::jni_sig!("()V"),
+                &[],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub(super) fn set_night_dim(on: bool) -> Result<(), String> {
+        with_env(|env| {
+            let class = activity_class(env)?;
+            env.call_static_method(
+                class,
+                jni::jni_str!("setNightDim"),
+                jni::jni_sig!("(Z)V"),
+                &[JValue::Bool(on)],
+            )?;
+            Ok(())
         })
     }
 

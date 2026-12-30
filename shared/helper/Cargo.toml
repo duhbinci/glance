@@ -9,8 +9,8 @@ default = []
 # HTTP client for OS-neutral modules (hyper over rustls; no native-tls).
 # rustls and tokio-rustls are already unconditional dependencies below.
 modules-common = ["dep:hyper", "dep:hyper-util", "dep:http-body-util"]
-# Linux modules: system figures, Docker, downloads and the media library.
-modules-linux = ["modules-common", "dep:rustix"]
+# Linux and Mac modules: system figures, Docker, downloads and the media library.
+modules-linux = ["modules-common", "dep:rustix", "tokio/process"]
 # Windows media session, Core Audio volume and system figures (see modules/media_windows.rs, modules/system_windows.rs).
 modules-windows = ["modules-common", "dep:windows", "dep:image", "dep:base64"]
 
@@ -37,7 +37,7 @@ http-body-util = { workspace = true, optional = true }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"], optional = true }
 base64 = { workspace = true, optional = true }
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, optional = true }
 
 [target.'cfg(windows)'.dependencies]

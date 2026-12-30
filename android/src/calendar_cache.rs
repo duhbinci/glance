@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use glance_calendar::{AppSettings, Event, EventStatus as ProviderStatus, ProviderKind};
+use glance_calendar::{
+    AppSettings, Event, EventStatus as ProviderStatus, ProviderKind, calendar_name,
+};
 use glance_core::calendar::{Account, Calendar, CalendarEvent, EventStatus, Provider, SignInState};
 
 use crate::calendar_source::DeviceSnapshot;
@@ -255,7 +257,7 @@ fn merge_snapshot(snapshot: &mut DeviceSnapshot, data: &CacheData) {
                     .and_then(hex_to_u32)
                     .unwrap_or_else(|| default_color(account.provider));
                 if let Some(existing) = calendars.iter_mut().find(|row| row.id == id) {
-                    existing.name = pref.name.clone();
+                    existing.name = calendar_name(account, pref).to_owned();
                     existing.color = color;
                     existing.hidden = pref.hidden;
                     existing.show_in_next_meeting = pref.include_on_home;
@@ -263,7 +265,7 @@ fn merge_snapshot(snapshot: &mut DeviceSnapshot, data: &CacheData) {
                     calendars.push(Calendar {
                         id,
                         account_id: account.id.clone(),
-                        name: pref.name.clone(),
+                        name: calendar_name(account, pref).to_owned(),
                         color,
                         hidden: pref.hidden,
                         show_in_next_meeting: pref.include_on_home,

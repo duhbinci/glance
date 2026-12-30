@@ -86,7 +86,8 @@ pub fn add_ics_account(
     let provider = IcsLinkProvider::new(url)?;
     let mut account = crate::settings::AccountSettings::ics(label)?;
     account.label = validate_label_text(label)?;
-    account.set_calendar_prefs(ICS_CALENDAR_ID, "ICS feed", None, false, true)?;
+    let name = account.label.clone();
+    account.set_calendar_prefs(ICS_CALENDAR_ID, &name, None, false, true)?;
     let id = account.id.clone();
     settings.add_account(account)?;
     if let Err(error) = vault.store(&id, &SecretString::new(provider.url().to_owned())) {

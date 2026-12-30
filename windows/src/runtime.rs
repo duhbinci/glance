@@ -1008,6 +1008,11 @@ fn build_modules(config: &Config) -> Vec<Box<dyn Module>> {
             Err(error) => tracing::warn!("system module not started: {error}"),
         }
     }
+    // Each phone still needs the "Allow actions" permission from its pairing.
+    match crate::actions::ActionsModule::new() {
+        Ok(module) => list.push(Box::new(module)),
+        Err(error) => tracing::warn!("actions module not started: {error}"),
+    }
     // The usage modules publish nothing until their files exist, so they always run.
     let claude = ClaudeUsageConfig {
         tap_file: config.claude_tap_file.clone(),

@@ -62,14 +62,14 @@ cp ../target/release/apk/glance.apk ../dist/glance-arm64-v8a.apk
 
 ## Release verification
 
-The Android workflow (`android-release.yml`) builds both ABIs and the Windows helper on every change and runs these checks before publishing:
+The Android workflow (`android-release.yml`) builds both ABIs and the Windows, Mac and Linux helpers on every change and runs these checks before publishing:
 
 1. `scripts/verify_android_apk.py` verifies package id, version name, exact single native ABI, `minSdkVersion` 24, `targetSdkVersion` 36, non-debuggable manifest, required permissions, APK signature and signing certificate digest.
 2. The tag `vX.Y.Z` must match the workspace package version.
 3. Both ABI APKs must have the same signing certificate digest.
 4. `manifest.json` and `SHA256SUMS` are generated from the verified APK metadata and uploaded with the APKs.
-5. The `windows-helper` job tests the helper, builds it with a static C runtime and packs `glance-helper-windows-x64.zip` with the Claude Code status line scripts. The program is not code-signed.
-6. The release job checks all five files exist and `sha256sum --check SHA256SUMS` passes before publishing `glance-armeabi-v7a.apk`, `glance-arm64-v8a.apk`, `glance-helper-windows-x64.zip`, `manifest.json` and `SHA256SUMS` together. A failed build publishes nothing.
+5. The `windows-helper` job tests the helper, builds it with a static C runtime and uploads it as `glance-helper-windows-x64.exe`. `linux-helper` runs `linux/package.sh` for `x86_64` and `aarch64`. `mac-helper` runs `mac/package.sh`, which makes one `.dmg` for Apple silicon and Intel, and starts the app from it. The Windows and Mac programs are not signed with a paid certificate.
+6. The release job checks every file exists and `sha256sum --check SHA256SUMS` passes before publishing `glance-armeabi-v7a.apk`, `glance-arm64-v8a.apk`, the four helper downloads, the Claude Code status line scripts, `manifest.json` and `SHA256SUMS` together. A failed build publishes nothing.
 
 Run the verifier locally against a built APK (use `--allow-debug` only for debug APKs):
 
@@ -117,7 +117,7 @@ Manifest rules enforced by `shared/core/src/update.rs`:
 
 ## In-app update flow
 
-Open Settings by swiping to the last page (after Shortcuts), then use **Check**. The Settings/About page shows the app version, MIT licence, the Slint `AboutSlint` widget and Slint royalty-free licence notice.
+Open Settings from Home, then **General → Updates → Check now**. **General → About** shows the app version, MIT licence, the Slint `AboutSlint` widget and Slint royalty-free licence notice.
 
 1. **Check** downloads the manifest over HTTPS in Android, then Rust parses and evaluates it. Successful checks update the last-checked timestamp in `update-settings.json`; automatic checks run on start when enabled and older than 24 hours.
 2. **Download** fetches the selected ABI APK to the app cache. Rust checks the exact size and SHA-256 digest from the manifest before the file can be installed. A failed check deletes the file and keeps the download retryable.

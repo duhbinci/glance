@@ -32,8 +32,15 @@ const UPCOMING_TTL: Duration = Duration::from_secs(15 * 60);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_REPLY_BYTES: usize = 4 * 1024 * 1024;
 const MAX_ITEMS: usize = 10;
-/// Calendar window, in days after today.
-const CALENDAR_DAYS: i64 = 7;
+/// Days ahead for which every episode is listed.
+const EPISODE_DAYS: i64 = 7;
+/// Days ahead searched for premieres and movie releases.
+const SONARR_DAYS: i64 = 180;
+const RADARR_DAYS: i64 = 365;
+/// Sonarr sends the whole series with each episode, so its calendar is read a month at a time.
+const SONARR_STEP_DAYS: i64 = 30;
+const MAX_UPCOMING: usize = 40;
+const DAY_MS: i64 = 86_400_000;
 
 /// Configuration for the media library module. Both servers are optional.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -231,7 +238,7 @@ async fn collect(servers: &[ArrServer], kind: TopicKind) -> Value {
     }
     match kind {
         TopicKind::Activity => arrange_activity(&mut items),
-        TopicKind::Upcoming => arrange_upcoming(&mut items),
+        TopicKind::Upcoming => arrange_upcoming(&mut items, now_ms()),
     }
     serde_json::to_value(ItemsValue { items, error }).unwrap_or(Value::Null)
 }
@@ -243,10 +250,42 @@ fn arrange_activity(items: &mut Vec<MediaItem>) {
     items.truncate(MAX_ITEMS);
 }
 
-fn arrange_upcoming(items: &mut Vec<MediaItem>) {
-    items.retain(|item| item.at.is_some());
-    items.sort_by_key(|item| item.at);
-    items.truncate(MAX_ITEMS);
+/// Every episode of the coming week, then only premieres and movies, so that weekly episodes do not
+/// push next season out of the list. Episodes released together become one entry.
+fn arrange_upcoming(items: &mut Vec<MediaItem>, now: i64) {
+    let week_end = now + EPISODE_DAYS * DAY_MS;
+    items.retain(|item| {
+        item.at
+            .is_some_and(|at| at <= week_end || item.premiere || item.kind == "movie")
+    });
+    items.sort_by(|a, b| (a.at, &a.title, &a.sub).cmp(&(b.at, &b.title, &b.sub)));
+    items.dedup();
+    let mut merged: Vec<(MediaItem, usize)> = Vec::with_capacity(items.len());
+    for item in items.drain(..) {
+        match merged.last_mut() {
+            Some((first, more))
+                if first.kind == "tv"
+                    && item.kind == "tv"
+                    && first.title == item.title
+                    && first.at == item.at =>
+            {
+                first.premiere |= item.premiere;
+                *more += 1;
+            }
+            _ => merged.push((item, 0)),
+        }
+    }
+    items.extend(
+        merged
+            .into_iter()
+            .take(MAX_UPCOMING)
+            .map(|(mut item, more)| {
+                if more > 0 {
+                    item.sub = format!("{} +{more} more", item.sub);
+                }
+                item
+            }),
+    );
 }
 
 /// One topic value: the items plus a short error when a server failed.
@@ -264,6 +303,10 @@ struct MediaItem {
     at: Option<i64>,
     kind: &'static str,
     source: &'static str,
+    /// Sonarr's series type is anime.
+    anime: bool,
+    /// First episode of a season.
+    premiere: bool,
 }
 
 impl MediaItem {
@@ -275,6 +318,8 @@ impl MediaItem {
                 at,
                 kind: "err",
                 source: service.source(),
+                anime: false,
+                premiere: false,
             }
         } else {
             Self {
@@ -283,6 +328,8 @@ impl MediaItem {
                 at,
                 kind: service.kind(),
                 source: service.source(),
+                anime: false,
+                premiere: false,
             }
         }
     }
@@ -301,14 +348,21 @@ async fn fetch_history(server: &ArrServer) -> Result<Vec<MediaItem>, MediaLibrar
 }
 
 async fn fetch_calendar(server: &ArrServer) -> Result<Vec<MediaItem>, MediaLibraryError> {
-    let (start, end) = utc_date_range(now_ms());
-    let include = match server.service {
-        Service::Sonarr => "&includeSeries=true",
-        Service::Radarr => "",
+    let now = now_ms();
+    let (days, step, include) = match server.service {
+        Service::Sonarr => (SONARR_DAYS, SONARR_STEP_DAYS, "&includeSeries=true"),
+        Service::Radarr => (RADARR_DAYS, RADARR_DAYS, ""),
     };
-    let path = format!("/api/v3/calendar?start={start}&end={end}{include}");
-    let value = fetch_json(server, &path).await?;
-    parse_calendar(server.service, &value)
+    let mut items = Vec::new();
+    let mut from = 0;
+    while from < days {
+        let (start, end) = utc_date_range(now, from, from + step);
+        let path = format!("/api/v3/calendar?start={start}&end={end}{include}");
+        let value = fetch_json(server, &path).await?;
+        items.append(&mut parse_calendar(server.service, &value, now)?);
+        from += step;
+    }
+    Ok(items)
 }
 
 fn parse_history(service: Service, value: &Value) -> Result<Vec<MediaItem>, MediaLibraryError> {
@@ -365,13 +419,20 @@ fn parse_history(service: Service, value: &Value) -> Result<Vec<MediaItem>, Medi
     Ok(items)
 }
 
-fn parse_calendar(service: Service, value: &Value) -> Result<Vec<MediaItem>, MediaLibraryError> {
+fn parse_calendar(
+    service: Service,
+    value: &Value,
+    now: i64,
+) -> Result<Vec<MediaItem>, MediaLibraryError> {
+    let today = now - now.rem_euclid(DAY_MS);
     let events = value.as_array().ok_or(MediaLibraryError::InvalidJson)?;
     let mut items = Vec::with_capacity(events.len());
     for event in events {
         let Some(object) = event.as_object() else {
             continue;
         };
+        let mut anime = false;
+        let mut premiere = false;
         let (title, sub, at) = match service {
             Service::Sonarr => {
                 let title = object
@@ -382,6 +443,12 @@ fn parse_calendar(service: Service, value: &Value) -> Result<Vec<MediaItem>, Med
                     .to_string();
                 let season = integer(object, "seasonNumber");
                 let episode = integer(object, "episodeNumber");
+                premiere = season > 0 && episode == 1;
+                anime = object
+                    .get("series")
+                    .and_then(|series| series.get("seriesType"))
+                    .and_then(Value::as_str)
+                    == Some("anime");
                 let episode_title = object.get("title").and_then(Value::as_str).unwrap_or("");
                 let code = format!("S{season:02}E{episode:02}");
                 let sub = if episode_title.is_empty() {
@@ -396,27 +463,47 @@ fn parse_calendar(service: Service, value: &Value) -> Result<Vec<MediaItem>, Med
                 (title, sub, at)
             }
             Service::Radarr => {
+                // A disc release of a movie that is already in the library is no news.
+                if object.get("hasFile").and_then(Value::as_bool) == Some(true) {
+                    continue;
+                }
                 let title = object
                     .get("title")
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_string();
-                let sub = object.get("year").map(year_text).unwrap_or_default();
-                let at = ["digitalRelease", "physicalRelease", "inCinemas"]
-                    .iter()
-                    .find_map(|field| {
-                        object
-                            .get(*field)
-                            .and_then(Value::as_str)
-                            .and_then(parse_timestamp_ms)
-                    });
+                let next = [
+                    ("inCinemas", "In cinemas"),
+                    ("digitalRelease", "Digital"),
+                    ("physicalRelease", "Disc"),
+                ]
+                .into_iter()
+                .filter_map(|(field, label)| {
+                    let at = object
+                        .get(field)
+                        .and_then(Value::as_str)
+                        .and_then(parse_timestamp_ms)?;
+                    (at >= today).then_some((at, label))
+                })
+                .min_by_key(|(at, _)| *at);
+                let year = object.get("year").map(year_text).unwrap_or_default();
+                let sub = match next {
+                    Some((_, label)) if year.is_empty() => label.to_string(),
+                    Some((_, label)) => format!("{year} · {label}"),
+                    None => year,
+                };
+                let at = next.map(|(at, _)| at);
                 (title, sub, at)
             }
         };
         let Some(at) = at else {
             continue;
         };
-        items.push(MediaItem::new(service, title, sub, Some(at)));
+        items.push(MediaItem {
+            anime,
+            premiere,
+            ..MediaItem::new(service, title, sub, Some(at))
+        });
     }
     Ok(items)
 }
@@ -441,9 +528,9 @@ fn now_ms() -> i64 {
         })
 }
 
-fn utc_date_range(now_ms: i64) -> (String, String) {
-    let days = now_ms.div_euclid(86_400_000);
-    (date_text(days), date_text(days + CALENDAR_DAYS))
+fn utc_date_range(now_ms: i64, from: i64, to: i64) -> (String, String) {
+    let days = now_ms.div_euclid(DAY_MS);
+    (date_text(days + from), date_text(days + to))
 }
 
 fn date_text(days: i64) -> String {
@@ -741,8 +828,8 @@ mod tests {
                 {"series":{"title":"No Air"},"seasonNumber":2,"episodeNumber":1}
             ]"#,
         );
-        let mut items = parse_calendar(Service::Sonarr, &body).unwrap();
-        arrange_upcoming(&mut items);
+        let mut items = parse_calendar(Service::Sonarr, &body, 1_704_164_645_000).unwrap();
+        arrange_upcoming(&mut items, 1_704_164_645_000);
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].title, "Show");
         assert_eq!(items[0].sub, "S01E02 · Ep");
@@ -750,26 +837,60 @@ mod tests {
     }
 
     #[test]
-    fn radarr_calendar_prefers_digital_then_physical_then_cinemas() {
+    fn radarr_calendar_takes_the_next_release_and_skips_owned_movies() {
         let body = value(
             r#"[
                 {"title":"A","year":2020,"digitalRelease":"2024-02-01T00:00:00Z","physicalRelease":"2024-01-15T00:00:00Z","inCinemas":"2023-12-01T00:00:00Z"},
                 {"title":"B","year":2021,"physicalRelease":null,"inCinemas":"2024-01-10T00:00:00Z"},
-                {"title":"C","year":2022}
+                {"title":"C","year":2022},
+                {"title":"Owned","year":2023,"hasFile":true,"physicalRelease":"2024-01-20T00:00:00Z"}
             ]"#,
         );
-        let mut items = parse_calendar(Service::Radarr, &body).unwrap();
-        arrange_upcoming(&mut items);
+        let now = 1_704_164_645_000;
+        let mut items = parse_calendar(Service::Radarr, &body, now).unwrap();
+        arrange_upcoming(&mut items, now);
         assert_eq!(items.len(), 2);
         assert_eq!(items[0].title, "B");
-        assert_eq!(items[0].sub, "2021");
-        assert_eq!(items[1].title, "A");
-        assert_eq!(items[1].at, Some(1_706_745_600_000));
+        assert_eq!(items[0].sub, "2021 · In cinemas");
         assert_eq!(items[0].kind, "movie");
+        assert_eq!(items[1].title, "A");
+        assert_eq!(items[1].sub, "2020 · Disc");
+        assert_eq!(items[1].at, Some(1_705_276_800_000));
     }
 
     #[test]
-    fn entries_are_limited_to_ten() {
+    fn later_weeks_keep_only_premieres_and_batches_become_one_entry() {
+        let body = value(
+            r#"[
+                {"series":{"title":"Frieren","seriesType":"anime"},"seasonNumber":2,"episodeNumber":5,"title":"","airDateUtc":"2024-01-05T15:00:00Z"},
+                {"series":{"title":"Weekly","seriesType":"standard"},"seasonNumber":3,"episodeNumber":9,"title":"","airDateUtc":"2024-02-05T15:00:00Z"},
+                {"series":{"title":"Batch"},"seasonNumber":2,"episodeNumber":2,"title":"Two","airDateUtc":"2024-03-01T08:00:00Z"},
+                {"series":{"title":"Batch"},"seasonNumber":2,"episodeNumber":1,"title":"One","airDateUtc":"2024-03-01T08:00:00Z"},
+                {"series":{"title":"Special"},"seasonNumber":0,"episodeNumber":1,"title":"","airDateUtc":"2024-03-02T08:00:00Z"}
+            ]"#,
+        );
+        let now = 1_704_164_645_000;
+        let mut items = parse_calendar(Service::Sonarr, &body, now).unwrap();
+        // A month boundary can bring the same entry twice.
+        items.extend(items.clone());
+        arrange_upcoming(&mut items, now);
+        assert_eq!(items.len(), 2);
+        assert!(items[0].anime && !items[0].premiere);
+        assert_eq!(items[1].title, "Batch");
+        assert_eq!(items[1].sub, "S02E01 · One");
+        assert!(items[1].premiere && !items[1].anime);
+
+        let near = 1_709_200_000_000;
+        let mut items = parse_calendar(Service::Sonarr, &body, near).unwrap();
+        items.retain(|item| item.title == "Batch");
+        arrange_upcoming(&mut items, near);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].sub, "S02E01 · One +1 more");
+        assert!(items[0].premiere);
+    }
+
+    #[test]
+    fn entries_are_limited() {
         let mut activity = (0..12)
             .map(|index| MediaItem {
                 title: format!("t{index}"),
@@ -777,6 +898,8 @@ mod tests {
                 at: Some(i64::from(index)),
                 kind: "tv",
                 source: "sonarr",
+                anime: false,
+                premiere: false,
             })
             .collect::<Vec<_>>();
         arrange_activity(&mut activity);
@@ -784,19 +907,21 @@ mod tests {
         assert_eq!(activity[0].title, "t11");
         assert_eq!(activity[9].title, "t2");
 
-        let mut upcoming = (0..12)
+        let mut upcoming = (0..50)
             .map(|index| MediaItem {
                 title: format!("t{index}"),
                 sub: String::new(),
-                at: Some(i64::from(11 - index)),
+                at: Some(i64::from(49 - index)),
                 kind: "movie",
                 source: "radarr",
+                anime: false,
+                premiere: false,
             })
             .collect::<Vec<_>>();
-        arrange_upcoming(&mut upcoming);
-        assert_eq!(upcoming.len(), 10);
-        assert_eq!(upcoming[0].title, "t11");
-        assert_eq!(upcoming[9].title, "t2");
+        arrange_upcoming(&mut upcoming, 0);
+        assert_eq!(upcoming.len(), MAX_UPCOMING);
+        assert_eq!(upcoming[0].title, "t49");
+        assert_eq!(upcoming[39].title, "t10");
     }
 
     #[test]
@@ -814,7 +939,7 @@ mod tests {
             MediaLibraryError::InvalidJson
         );
         assert_eq!(
-            parse_calendar(Service::Radarr, &json!({"not": "array"})).unwrap_err(),
+            parse_calendar(Service::Radarr, &json!({"not": "array"}), 0).unwrap_err(),
             MediaLibraryError::InvalidJson
         );
     }
@@ -857,7 +982,7 @@ mod tests {
     #[test]
     fn calendar_range_is_today_to_seven_days() {
         assert_eq!(
-            utc_date_range(1_704_164_645_000),
+            utc_date_range(1_704_164_645_000, 0, 7),
             ("2024-01-02".to_string(), "2024-01-09".to_string())
         );
     }
@@ -950,7 +1075,7 @@ mod tests {
         assert_eq!(date_text(0), "1970-01-01");
         assert_eq!(date_text(-1), "1969-12-31");
         assert_eq!(
-            utc_date_range(0),
+            utc_date_range(0, 0, 7),
             ("1970-01-01".to_string(), "1970-01-08".to_string())
         );
     }
@@ -963,7 +1088,7 @@ mod tests {
         assert_eq!(items[0].sub, "2020");
         let calendar =
             json!([1, "x", {"title": "T", "year": 2020, "digitalRelease": "2024-02-01T00:00:00Z"}]);
-        let items = parse_calendar(Service::Radarr, &calendar).unwrap();
+        let items = parse_calendar(Service::Radarr, &calendar, 0).unwrap();
         assert_eq!(items.len(), 1);
     }
 

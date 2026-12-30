@@ -8,6 +8,8 @@ on:
       - "android/**"
       - "shared/**"
       - "windows/**"
+      - "linux/**"
+      - "mac/**"
       - "scripts/claude-usage-tap.*"
       - "Cargo.toml"
       - "Cargo.lock"
@@ -17,6 +19,8 @@ on:
       - "android/**"
       - "shared/**"
       - "windows/**"
+      - "linux/**"
+      - "mac/**"
       - "scripts/claude-usage-tap.*"
       - "Cargo.toml"
       - "Cargo.lock"
@@ -264,20 +268,106 @@ jobs:
           if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exe)) -match "VCRUNTIME140") {
             throw "glance-helper.exe still needs the Visual C++ runtime"
           }
-          New-Item -ItemType Directory "Glance Helper" | Out-Null
-          Copy-Item $exe, scripts/claude-usage-tap.ps1, scripts/claude-usage-tap.sh, LICENSE "Glance Helper"
-          Compress-Archive "Glance Helper" glance-helper-windows-x64.zip
+          Copy-Item $exe glance-helper-windows-x64.exe
 
       - name: Upload helper
         uses: actions/upload-artifact@v4
         with:
           name: glance-helper-windows
-          path: glance-helper-windows-x64.zip
+          path: glance-helper-windows-x64.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  linux-helper:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: matrix.arch == 'amd64'
+
+      - uses: Swatinem/rust-cache@v2
+        if: matrix.arch == 'amd64'
+        with:
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Test
+        if: matrix.arch == 'amd64'
+        run: cargo test --locked -p glance-helper -p glance-helper-core
+
+      - name: Package
+        run: linux/package.sh ${{ matrix.arch }}
+
+      - name: Upload helper
+        uses: actions/upload-artifact@v4
+        with:
+          name: glance-helper-linux-${{ matrix.arch }}
+          path: dist/glance-helper-linux-*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  mac-helper:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Test
+        run: cargo test --locked -p glance-helper -p glance-helper-core
+
+      - name: Package
+        run: mac/package.sh
+
+      - name: Start the app from the disk image
+        run: |
+          set -euo pipefail
+          hdiutil attach -nobrowse -readonly -mountpoint /tmp/glance dist/glance-helper-macos.dmg
+          app="/tmp/glance/Glance Helper.app/Contents/MacOS"
+          lipo "$app/glance-helper" -verify_arch arm64 x86_64
+          lipo "$app/GlanceHelper" -verify_arch arm64 x86_64
+          "$app/GlanceHelper" &
+          pid=$!
+          for _ in $(seq 20); do
+            sleep 1
+            if "$app/glance-helper" status > /tmp/status.txt 2>&1; then break; fi
+          done
+          cat /tmp/status.txt "$HOME/Library/Logs/Glance Helper.log"
+          grep -q system /tmp/status.txt
+          grep -q media /tmp/status.txt
+          kill -0 "$pid"
+          kill "$pid"
+
+      - name: Upload helper
+        uses: actions/upload-artifact@v4
+        with:
+          name: glance-helper-macos
+          path: dist/glance-helper-macos.dmg
           if-no-files-found: error
           retention-days: 7
 
   package:
-    needs: [build, windows-helper]
+    needs: [build, windows-helper, linux-helper, mac-helper]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -293,8 +383,12 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: glance-helper-windows
+          pattern: glance-helper-*
+          merge-multiple: true
           path: ${{ runner.temp }}
+
+      - name: Add the Claude Code status line scripts
+        run: cp scripts/claude-usage-tap.ps1 scripts/claude-usage-tap.sh "$RUNNER_TEMP"
 
       - name: Check signers and generate update manifest
         run: |
@@ -349,8 +443,15 @@ jobs:
           for abi in ("arm64-v8a", "armeabi-v7a"):
               info = json.loads((runner / f"apk-{abi}.json").read_text())
               lines.append(f"{info['sha256']}  glance-{abi}.apk")
-          helper = "glance-helper-windows-x64.zip"
-          lines.append(f"{hashlib.sha256((runner / helper).read_bytes()).hexdigest()}  {helper}")
+          for name in (
+              "glance-helper-windows-x64.exe",
+              "glance-helper-macos.dmg",
+              "glance-helper-linux-x86_64.tar.gz",
+              "glance-helper-linux-aarch64.tar.gz",
+              "claude-usage-tap.ps1",
+              "claude-usage-tap.sh",
+          ):
+              lines.append(f"{hashlib.sha256((runner / name).read_bytes()).hexdigest()}  {name}")
           (runner / "SHA256SUMS").write_text("\n".join(lines) + "\n")
           PY
 
@@ -361,7 +462,8 @@ jobs:
           path: |
             ${{ runner.temp }}/glance-armeabi-v7a.apk
             ${{ runner.temp }}/glance-arm64-v8a.apk
-            ${{ runner.temp }}/glance-helper-windows-x64.zip
+            ${{ runner.temp }}/glance-helper-*
+            ${{ runner.temp }}/claude-usage-tap.*
             ${{ runner.temp }}/manifest.json
             ${{ runner.temp }}/SHA256SUMS
           if-no-files-found: error
@@ -384,7 +486,9 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          for expected in glance-armeabi-v7a.apk glance-arm64-v8a.apk glance-helper-windows-x64.zip manifest.json SHA256SUMS; do
+          for expected in glance-armeabi-v7a.apk glance-arm64-v8a.apk glance-helper-windows-x64.exe glance-helper-macos.dmg \
+              glance-helper-linux-x86_64.tar.gz glance-helper-linux-aarch64.tar.gz \
+              claude-usage-tap.ps1 claude-usage-tap.sh manifest.json SHA256SUMS; do
             test -s "$expected"
             ls -lh "$expected"
           done
@@ -396,7 +500,8 @@ jobs:
           files: |
             dist/glance-armeabi-v7a.apk
             dist/glance-arm64-v8a.apk
-            dist/glance-helper-windows-x64.zip
+            dist/glance-helper-*
+            dist/claude-usage-tap.*
             dist/manifest.json
             dist/SHA256SUMS
           fail_on_unmatched_files: true

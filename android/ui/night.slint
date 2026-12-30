@@ -1,0 +1,85 @@
+// The dark-room clock: dim time and date on black, over everything else.
+
+import { Tokens } from "tokens.slint";
+
+export component NightClock inherits Rectangle {
+    in property <string> hh;
+    in property <string> mm;
+    in property <string> weekday;
+    in property <string> date;
+    in property <string> np-date;
+    // Offset against burn-in, in hundredths of the shorter side.
+    in property <float> shift-x;
+    in property <float> shift-y;
+    // Readable in a lit room, for the lock screen.
+    in property <bool> bright;
+    callback woken();
+
+    private property <length> short: min(root.width, root.height);
+    private property <length> clock: min(root.height * 0.42, root.width * 0.27);
+    private property <length> top: (root.height - root.clock * 1.75) / 2;
+    private property <color> ink: root.bright ? #e6dcd4 : #4a3a33;
+
+    background: #000000;
+
+    // Takes the touch, so waking the screen does nothing else.
+    TouchArea {
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) { root.woken(); }
+        }
+    }
+    Rectangle {
+        x: root.shift-x * 0.01 * root.short;
+        y: root.shift-y * 0.01 * root.short;
+        width: 100%;
+        height: 100%;
+        Text {
+            y: root.top;
+            width: 100%;
+            height: root.clock * 0.24;
+            text: root.weekday;
+            font-family: Tokens.font-sans;
+            font-size: root.clock * 0.18;
+            font-weight: 500;
+            color: root.ink;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        Text {
+            y: root.top + root.clock * 0.22;
+            width: 100%;
+            height: root.clock * 1.1;
+            text: root.hh + ":" + root.mm;
+            font-family: Tokens.font-clock(root.hh);
+            font-size: root.clock;
+            color: root.ink;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            wrap: no-wrap;
+        }
+        Text {
+            y: root.top + root.clock * 1.34;
+            width: 100%;
+            height: root.clock * 0.2;
+            text: root.date;
+            font-family: Tokens.font-sans;
+            font-size: root.clock * 0.14;
+            font-weight: 500;
+            color: root.ink;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        Text {
+            y: root.top + root.clock * 1.55;
+            width: 100%;
+            height: root.clock * 0.2;
+            text: root.np-date;
+            font-family: Tokens.font-deva;
+            font-size: root.clock * 0.13;
+            font-weight: 500;
+            color: root.ink;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}

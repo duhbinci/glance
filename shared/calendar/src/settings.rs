@@ -377,6 +377,16 @@ impl AppSettings {
     }
 }
 
+/// The name to show for a calendar. A feed link has one calendar without a name of its own, so it
+/// goes by the name of its account; older versions stored "ICS feed" for it.
+pub fn calendar_name<'a>(account: &'a AccountSettings, pref: &'a CalendarPref) -> &'a str {
+    if account.provider == ProviderKind::Ics {
+        &account.label
+    } else {
+        &pref.name
+    }
+}
+
 /// Moves legacy plaintext ICS feed URLs from settings into the encrypted vault.
 /// Returns how many accounts were migrated; the caller saves the settings afterwards.
 pub fn migrate_ics_urls(
@@ -580,7 +590,7 @@ impl SettingsView {
                         .map(|pref| CalendarRow {
                             account_id: account.id.clone(),
                             id: pref.calendar_id.clone(),
-                            name: pref.name.clone(),
+                            name: calendar_name(account, pref).to_owned(),
                             color: pref.color.clone().unwrap_or_default(),
                             hidden: pref.hidden,
                             include_on_home: pref.include_on_home,

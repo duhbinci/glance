@@ -8,6 +8,8 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(windows)]
+mod actions;
+#[cfg(windows)]
 mod adb;
 #[cfg(windows)]
 mod autostart;

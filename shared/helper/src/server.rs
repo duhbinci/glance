@@ -2104,12 +2104,17 @@ mod tests {
             },
         )
         .await;
-        match recv(&mut ws).await {
-            ServerMessage::Result { id, error } => {
-                assert_eq!(id, 7);
-                assert_eq!(error, None);
+        // An update may be sent again before the result.
+        loop {
+            match recv(&mut ws).await {
+                ServerMessage::Update { .. } => {}
+                ServerMessage::Result { id, error } => {
+                    assert_eq!(id, 7);
+                    assert_eq!(error, None);
+                    break;
+                }
+                other => panic!("expected result, got {other:?}"),
             }
-            other => panic!("expected result, got {other:?}"),
         }
 
         // Subscribing to nothing stops the updates.

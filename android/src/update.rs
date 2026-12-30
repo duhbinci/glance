@@ -103,7 +103,7 @@ impl Default for UpdateUi {
         Self {
             phase: UpdatePhase::Idle,
             status: "Not checked yet".to_owned(),
-            detail: "Tap Check to look for a newer version.".to_owned(),
+            detail: "Tap Check now to look for a newer version.".to_owned(),
             can_download: false,
             can_install: false,
             busy: false,

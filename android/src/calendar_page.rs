@@ -162,6 +162,43 @@ impl CalendarRuntime {
         (model, permission)
     }
 
+    /// Meetings for the Home feed: running or in the next two days, and ended in the last one.
+    pub fn feed_items(
+        &self,
+        now: Timestamp,
+    ) -> (Vec<crate::library::FeedItem>, Vec<crate::library::FeedItem>) {
+        let Ok(inner) = self.inner.try_borrow() else {
+            return (Vec::new(), Vec::new());
+        };
+        let mut merged = inner.snapshot.clone();
+        calendar_cache::merge_into(&mut merged);
+        let (next, past) =
+            glance_core::calendar::events_around(now, &merged.calendars, &merged.events, 48, 24);
+        let next = next
+            .into_iter()
+            .map(|(event, title)| crate::library::FeedItem {
+                at: event.start,
+                detail: calendar_name(&merged.calendars, &event.calendar_id),
+                title,
+                whole_day: false,
+                live: event.start <= now,
+                media: false,
+            })
+            .collect();
+        let past = past
+            .into_iter()
+            .map(|(event, title)| crate::library::FeedItem {
+                at: event.end,
+                detail: calendar_name(&merged.calendars, &event.calendar_id),
+                title,
+                whole_day: false,
+                live: false,
+                media: false,
+            })
+            .collect();
+        (next, past)
+    }
+
     /// Applies the Calendar page model and Home next-meeting summary to Slint.
     /// `phase` picks the art: the Theme setting, or the time of day on Auto.
     pub fn apply_to_ui(&self, ui: &GlanceApp, now: Timestamp, phase: &str) {
@@ -234,6 +271,13 @@ impl CalendarRuntime {
             }
         }
     }
+}
+
+fn calendar_name(calendars: &[glance_core::calendar::Calendar], id: &str) -> String {
+    calendars
+        .iter()
+        .find(|calendar| calendar.id == id)
+        .map_or_else(|| "Calendar".to_owned(), |calendar| calendar.name.clone())
 }
 
 #[cfg(test)]

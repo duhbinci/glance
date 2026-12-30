@@ -313,7 +313,7 @@ fn selected_calendar_rows(state: &AccountState) -> Vec<CalendarRow> {
         .map(|pref| CalendarRow {
             account_id: account.id.clone(),
             id: pref.calendar_id.clone(),
-            name: pref.name.clone(),
+            name: glance_calendar::calendar_name(account, pref).to_owned(),
             color: pref.color.clone().unwrap_or_default(),
             hidden: pref.hidden,
             include_on_home: pref.include_on_home,
@@ -1673,7 +1673,8 @@ mod tests {
         });
         let rows = calendar_rows(&calendars);
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].name.as_str(), "Family feed");
+        // A feed goes by the name of its account.
+        assert_eq!(rows[0].name.as_str(), "Family");
         assert!(rows[0].include_on_home);
     }
 

@@ -24,7 +24,7 @@ pub use recurrence::{RecurrenceError, RecurrenceRule, Until, expand_dates, parse
 pub use secret::SecretString;
 pub use settings::{
     AccountRow, AccountSettings, AccountStatus, AppSettings, CalendarRow, CredentialVault,
-    MemoryVault, ProviderConfig, SettingsView, migrate_ics_urls,
+    MemoryVault, ProviderConfig, SettingsView, calendar_name, migrate_ics_urls,
 };
 pub use sync::{
     AccountSyncResult, ICS_CALENDAR_ID, SyncReport, add_caldav_account, add_caldav_account_checked,

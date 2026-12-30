@@ -194,10 +194,11 @@ Needs a Mac or a macOS build on GitHub.
 
 ### M1: menu bar helper
 
-- [ ] `shared/ffi`: the Rust backend for Swift.
-- [ ] SwiftUI menu with *Pair a phone*, *Paired phones* and *Actions*.
-- [ ] Media control, system figures and actions.
-- [ ] Start at login.
+- [x] The Rust helper runs as its own program inside the app; the Swift menu talks to it over the local socket, so no FFI is needed.
+- [x] Menu with *Pair a phone* and *Paired phones*.
+- [ ] *Actions* in the menu.
+- [x] Media control (Music and Spotify) and system figures.
+- [x] Start at login.
 
 **Done when:** the phone controls music on the Mac.
 

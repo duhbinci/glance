@@ -12,6 +12,8 @@ export component GlassCard inherits Rectangle {
     in property <bool> pressed: false;
     // Solid white "focused" fill, used for the selected settings row and primary buttons.
     in property <bool> solid: false;
+    // Darker glass for small text on a bright picture.
+    in property <bool> deep: false;
     // Frosted glass: a pre-blurred copy of the page art, drawn at page coordinates and
     // clipped to the card. The card must be a direct child of the page for x/y to line up.
     in property <image> backdrop;
@@ -19,6 +21,7 @@ export component GlassCard inherits Rectangle {
     in property <length> page-h: 0px;
     private property <bool> frosted: !root.solid && root.page-w > 0px;
     private property <color> tint: root.phase == "night" ? #141822a6
+        : root.deep ? #111a33a6
         : root.frosted ? #1a24384d : #ffffff38;
 
     border-radius: root.radius;
@@ -68,6 +71,54 @@ export component HeroScrim inherits Rectangle {
     in property <float> strength: 0.55;
     background: @linear-gradient(90deg, #0a0f1a8c 0%, #0a0f1a40 45%, #0a0f1a00 75%);
     opacity: root.strength / 0.55;
+}
+
+/// Darkens the left side and the bottom of a page: behind its big figure and its cards.
+export component PageScrim inherits Rectangle {
+    // An upright page has text across its whole width, so there the top darkens instead.
+    in property <bool> upright: false;
+    background: root.upright ? @linear-gradient(180deg, #0a122ba6 0%, #0a122b80 32%, #0a122b00 60%)
+        : @linear-gradient(90deg, #0a122b99 0%, #0a122b00 62%);
+    Rectangle {
+        background: @linear-gradient(0deg, #0a122bb3 0%, #0a122b00 45%);
+    }
+}
+
+/// Round see-through button with a line icon, for the top corner of a page.
+export component RoundButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <length> size: 44px;
+    callback clicked();
+
+    width: root.size;
+    height: root.size;
+    border-radius: root.size / 2;
+    background: touch.pressed ? #00000073 : #00000047;
+    border-width: 1px;
+    border-color: #ffffff40;
+    animate background { duration: Tokens.quick; easing: Tokens.ease-out; }
+    Path {
+        width: root.size * 0.46;
+        height: root.size * 0.46;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.icon;
+        stroke: #ffffff;
+        stroke-width: root.size * 0.046;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+    touch := TouchArea {
+        accessible-role: button;
+        accessible-label: root.label;
+        clicked => { root.clicked(); }
+    }
+}
+
+export global Icons {
+    out property <string> refresh: "M20 12a8 8 0 1 1-2.5-5.8M20 3v5h-5";
+    out property <string> settings: "M4 7h10M18 7h2M4 17h2M10 17h10M14 7a2 2 0 1 0 4 0a2 2 0 1 0-4 0M6 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0";
 }
 
 export component Marquee inherits Rectangle {
@@ -181,6 +232,11 @@ export component WeatherIcon inherits Rectangle {
 
     if (root.mood == "haze") : WeatherPath {
         commands-text: "M8 13a4 4 0 0 1 8 0M12 5v2M5.5 7.5l1.4 1.4M18.5 7.5l-1.4 1.4M3 16h18M6 20h12";
+        icon-size: root.icon-size;
+        icon-color: root.icon-color;
+    }
+    if (root.mood == "clear-night") : WeatherPath {
+        commands-text: "M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z";
         icon-size: root.icon-size;
         icon-color: root.icon-color;
     }

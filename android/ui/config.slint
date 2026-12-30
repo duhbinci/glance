@@ -1,12 +1,20 @@
-// Glance configuration screen: opened from the app icon (and Home's Settings pill).
-// One scrolling list of sections: world clock places, Home location and weather, calendars,
-// clock and theme, computer connection, permissions, updates and About.
-// Sizes scale with the window through Tokens.ui-scale so it fits phones and tablets alike.
+// Glance's Settings, opened from the app icon and from Home. Six groups on the left; the chosen one
+// on the right, with submenus that slide in over it. Upright, the groups come first and a group
+// covers them. Sizes scale with the window through Tokens.ui-scale.
 
 import { Tokens } from "tokens.slint";
 import { Switch } from "switch.slint";
 import { AboutSlint } from "std-widgets.slint";
 import { SettingsPageRow, SettingsPlace } from "settings-types.slint";
+
+/// What a paired computer serves, and which one does.
+export struct SourceRow {
+    name: string,
+    computer: string,
+    // Counts the paired computers; -1 is automatic.
+    chosen: int,
+    automatic: bool
+}
 
 component ConfigButton inherits Rectangle {
     in property <string> label;
@@ -75,36 +83,6 @@ component ConfigButton inherits Rectangle {
     }
 }
 
-component ConfigSection inherits Rectangle {
-    in property <string> title;
-    in property <float> s: 1.0;
-    // Glass card, same material as the page cards.
-    background: #ffffff1f;
-    border-radius: 22px * root.s;
-    border-width: 1px;
-    border-color: #ffffff2e;
-    drop-shadow-color: #00000040;
-    drop-shadow-blur: 24px * root.s;
-    drop-shadow-offset-y: 10px * root.s;
-
-    VerticalLayout {
-        padding: 20px * root.s;
-        spacing: 12px * root.s;
-
-        Text {
-            text: root.title;
-            font-family: Tokens.font-sans;
-            font-size: 12.5px * root.s;
-            font-weight: 600;
-            letter-spacing: 0.6px;
-            color: #ffffff8c;
-            wrap: no-wrap;
-            overflow: elide;
-        }
-        @children
-    }
-}
-
 component BodyText inherits Text {
     in property <float> s: 1.0;
     in property <bool> strong: false;
@@ -112,61 +90,284 @@ component BodyText inherits Text {
     font-family: Tokens.font-sans;
     font-size: (root.strong ? 16px : 14px) * root.s;
     font-weight: root.strong ? 600 : 500;
-    color: root.muted ? #aab4c0 : #eef2f8;
+    color: root.muted ? #c5cde0 : #eef2f8;
     wrap: word-wrap;
     overflow: elide;
 }
 
-component ConfigRow inherits HorizontalLayout {
+// A glass card of rows, with a small heading above it when it has a title.
+component Card inherits VerticalLayout {
+    in property <string> title;
     in property <float> s: 1.0;
-    spacing: 8px * root.s;
-    alignment: stretch;
+    spacing: 6px * root.s;
+    if root.title != "" : HorizontalLayout {
+        padding-left: 14px * root.s;
+        BodyText { s: root.s; muted: true; text: root.title; font-size: 12.5px * root.s; font-weight: 600; }
+    }
+    Rectangle {
+        background: #ffffff1f;
+        border-radius: 18px * root.s;
+        border-width: 1px;
+        border-color: #ffffff29;
+        clip: true;
+        VerticalLayout { @children }
+    }
 }
 
-// A setting with a name on the left and a switch on the right. The whole row is the touch target.
-component SwitchRow inherits Rectangle {
-    in property <string> label;
-    in property <bool> on;
-    in property <float> s: 1.0;
-    callback toggled();
+component RowLine inherits Rectangle {
+    x: 0;
+    y: 0;
+    width: 100%;
+    height: 1px;
+    background: #ffffff1f;
+}
 
-    min-height: Tokens.touch-size(root.s);
-    TouchArea { clicked => { root.toggled(); } }
+// One row of a card: a name, and at the end a value, an arrow into a submenu, a tick or a switch.
+component Row inherits Rectangle {
+    in property <float> s: 1.0;
+    in property <string> name;
+    in property <string> note;
+    in property <string> value;
+    in property <string> value-font: Tokens.font-sans;
+    in property <color> ink: #eef2f8;
+    in property <bool> first;
+    in property <bool> arrow;
+    in property <bool> ticked;
+    in property <bool> toggles;
+    in property <bool> on;
+    in property <bool> active: true;
+    // Drawn as text only: nothing happens on a tap.
+    in property <bool> plain;
+    callback clicked();
+
+    min-height: 48px * root.s;
+    background: touch.pressed && !root.plain && root.active ? #ffffff1f : transparent;
+    animate background { duration: Tokens.press; easing: Tokens.ease-out; }
+    accessible-role: button;
+    accessible-enabled: root.active && !root.plain;
+    accessible-label: root.value == "" ? root.name : root.name + ", " + root.value;
+    accessible-checkable: root.toggles;
+    accessible-checked: root.on;
+    accessible-action-default => { if (root.active && !root.plain) { root.clicked(); } }
+
+    if !root.first : RowLine { }
+    touch := TouchArea {
+        enabled: root.active && !root.plain;
+        clicked => { root.clicked(); }
+    }
     HorizontalLayout {
-        spacing: 8px * root.s;
-        BodyText {
-            s: root.s;
-            text: root.label;
-            vertical-alignment: center;
+        padding-left: 14px * root.s;
+        padding-right: (root.toggles ? 7px : 14px) * root.s;
+        padding-top: 7px * root.s;
+        padding-bottom: 7px * root.s;
+        spacing: 10px * root.s;
+        VerticalLayout {
+            alignment: center;
             horizontal-stretch: 1;
+            BodyText {
+                s: root.s;
+                text: root.name;
+                font-size: 14.5px * root.s;
+                font-weight: 600;
+                color: root.active ? root.ink : #c5cde0;
+            }
+            if root.note != "" : BodyText {
+                s: root.s;
+                muted: true;
+                text: root.note;
+                font-size: 12px * root.s;
+            }
         }
-        Switch {
+        if root.value != "" : BodyText {
             s: root.s;
-            label: root.label;
+            muted: true;
+            text: root.value;
+            font-family: root.value-font;
+            font-size: 13.5px * root.s;
+            vertical-alignment: center;
+            horizontal-stretch: 0;
+            wrap: no-wrap;
+        }
+        if root.toggles : Switch {
+            s: root.s;
+            label: root.name;
             on: root.on;
-            toggled => { root.toggled(); }
+            max-height: 34px * root.s;
+            min-height: 34px * root.s;
+            toggled => { root.clicked(); }
+        }
+        if root.arrow || root.ticked : VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+            Path {
+                width: (root.ticked ? 17px : 9px) * root.s;
+                height: (root.ticked ? 13px : 15px) * root.s;
+                viewbox-width: root.ticked ? 17 : 9;
+                viewbox-height: root.ticked ? 13 : 15;
+                stroke: root.ticked ? #ffffff : #c5cde0;
+                stroke-width: 2.1px * root.s;
+                stroke-line-cap: round;
+                stroke-line-join: round;
+                commands: root.ticked ? "M 1.5 7 L 6 11.5 L 15.5 1.5" : "M 1.5 1.5 L 7.5 7.5 L 1.5 13.5";
+            }
         }
     }
 }
 
-// Heading of one page list, such as "Showing".
-component ListHeading inherits BodyText {
-    font-size: 12px * root.s;
-    font-weight: 600;
-    muted: true;
-    wrap: no-wrap;
-    vertical-alignment: center;
+// A setting with all its choices side by side.
+component Choices inherits Rectangle {
+    in property <float> s: 1.0;
+    in property <string> name;
+    in property <string> note;
+    in property <[string]> choices;
+    in property <int> chosen;
+    in property <bool> first;
+    in property <bool> active: true;
+    callback pick(int);
+
+    if !root.first : RowLine { }
+    VerticalLayout {
+        padding: 10px * root.s;
+        padding-left: 14px * root.s;
+        padding-right: 14px * root.s;
+        spacing: 7px * root.s;
+        HorizontalLayout {
+            BodyText { s: root.s; text: root.name; font-size: 14.5px * root.s; font-weight: 600; horizontal-stretch: 1; }
+            BodyText { s: root.s; muted: true; text: root.note; font-size: 12px * root.s; vertical-alignment: center; horizontal-stretch: 0; }
+        }
+        Rectangle {
+            height: 44px * root.s;
+            border-radius: 13px * root.s;
+            background: #00000042;
+            HorizontalLayout {
+                padding: 3px * root.s;
+                for choice[i] in root.choices : Rectangle {
+                    horizontal-stretch: 1;
+                    // Equal shares, whatever the text.
+                    preferred-width: 0;
+                    border-radius: 10px * root.s;
+                    background: root.chosen == i ? #ffffffee : area.pressed ? #ffffff24 : transparent;
+                    animate background { duration: Tokens.press; easing: Tokens.ease-out; }
+                    accessible-role: radio-button;
+                    accessible-label: root.name + " " + choice;
+                    accessible-checked: root.chosen == i;
+                    accessible-action-default => { root.pick(i); }
+                    Text {
+                        text: choice;
+                        font-family: Tokens.font-sans;
+                        font-size: 13.5px * root.s;
+                        font-weight: 600;
+                        color: root.chosen == i ? #0d1220 : #eef2f8;
+                    }
+                    area := TouchArea {
+                        enabled: root.active;
+                        clicked => { root.pick(i); }
+                    }
+                }
+            }
+        }
+    }
 }
 
-// Column heading above the page switches, as wide as a switch.
-component SwitchHeading inherits Text {
+component IconButton inherits Rectangle {
     in property <float> s: 1.0;
-    width: 58px * root.s;
-    font-family: Tokens.font-sans;
-    font-size: 12px * root.s;
-    font-weight: 600;
-    color: #aab4c0;
-    horizontal-alignment: center;
+    in property <string> label;
+    in property <string> commands;
+    in property <color> ink: #ffffff;
+    in property <length> size: 17px * root.s;
+    callback clicked();
+    width: 44px * root.s;
+    height: 44px * root.s;
+    border-radius: self.height / 2;
+    background: area.pressed ? #ffffff2e : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    Path {
+        width: root.size;
+        height: root.size;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.ink;
+        stroke-width: 2.1px * root.s;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        commands: root.commands;
+    }
+    area := TouchArea { clicked => { root.clicked(); } }
+}
+
+component GroupButton inherits Rectangle {
+    in property <float> s: 1.0;
+    in property <string> name;
+    in property <string> now;
+    in property <string> now-font: Tokens.font-sans;
+    in property <color> tint;
+    in property <string> commands;
+    in property <bool> selected;
+    callback clicked();
+
+    height: 44px * root.s;
+    border-radius: 14px * root.s;
+    background: root.selected ? #ffffff33 : area.pressed ? #ffffff1f : transparent;
+    animate background { duration: Tokens.press; easing: Tokens.ease-out; }
+    accessible-role: tab;
+    accessible-label: root.name;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.clicked(); }
+
+    Rectangle {
+        x: 12px * root.s;
+        width: 28px * root.s;
+        height: 28px * root.s;
+        border-radius: 8px * root.s;
+        background: root.tint;
+        Path {
+            width: 17px * root.s;
+            height: 17px * root.s;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            stroke: #ffffff;
+            stroke-width: 1.45px * root.s;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+            commands: root.commands;
+        }
+    }
+    VerticalLayout {
+        x: 51px * root.s;
+        width: parent.width - self.x - 8px * root.s;
+        alignment: center;
+        BodyText { s: root.s; text: root.name; font-size: 14.5px * root.s; font-weight: 600; wrap: no-wrap; }
+        BodyText { s: root.s; muted: true; text: root.now; font-size: 11.5px * root.s; wrap: no-wrap; }
+    }
+    area := TouchArea { clicked => { root.clicked(); } }
+}
+
+// The page of one group or submenu. It slides in from the side it lies on.
+component Pane inherits Flickable {
+    in property <float> s: 1.0;
+    in property <length> column;
+    in property <length> bottom;
+    // 1 from the right (deeper), -1 from the left (back), 0 rises (another group).
+    in property <int> from;
+    private property <float> away: 1;
+    animate away { duration: 280ms; easing: Tokens.ease-out; }
+    init => { root.away = 0; }
+
+    width: 100%;
+    height: 100%;
+    content-width: self.width;
+    content-height: content.preferred-height + root.bottom + 20px * root.s;
+    content := VerticalLayout {
+        x: root.from * root.away * 56px * root.s;
+        y: root.from == 0 ? root.away * 14px * root.s : 0px;
+        width: root.column;
+        spacing: 12px * root.s;
+        alignment: start;
+        opacity: 1 - root.away;
+        @children
+    }
 }
 
 export component ConfigScreen inherits Rectangle {
@@ -188,13 +389,33 @@ export component ConfigScreen inherits Rectangle {
     in property <string> search-status: "";
     in property <bool> twelve-hour: true;
     in property <bool> nepali-digits: true;
-    in property <string> theme: "Auto";
-    in property <string> refresh-interval: "5 min";
+    // Which choice is set, counted from 0.
+    in property <int> theme: 0;
+    in property <int> refresh-every: 1;
+    in property <bool> night-clock: true;
+    in property <bool> lock-clock: true;
+    callback toggle-lock-clock();
+    in property <bool> cycle-pages: true;
+    in property <int> cycle-every: 1;
+    // Page id, empty for none, and its name.
+    in property <string> stay-on;
+    in property <string> stay-on-name: "Off";
+    in property <[SourceRow]> sources: [];
+    in property <[string]> computers: [];
+    // Which use, and the computer or -1 for automatic.
+    callback pick-source(int, int);
+    in property <bool> github-saved;
+    in property <bool> opencode-saved;
+    in property <string> calendar-summary;
+    callback toggle-night();
+    callback toggle-cycle();
+    callback pick-cycle(int);
+    callback pick-stay(string);
     in property <bool> busy: false;
     in property <[SettingsPlace]> places: [];
     in property <[SettingsPlace]> results: [];
     in property <[SettingsPageRow]> pages: [];
-    in property <[SettingsPageRow]> hidden-pages: [];
+    in property <int> pages-shown: 0;
     in-out property <string> search-query: "";
 
     in property <string> app-version: "0.1.0";
@@ -214,14 +435,13 @@ export component ConfigScreen inherits Rectangle {
     callback set-default-home();
     callback toggle-clock();
     callback toggle-nepali();
-    callback cycle-theme();
-    callback cycle-refresh();
+    callback pick-theme(int);
+    callback pick-refresh(int);
     callback use-current();
     callback use-fixed();
     callback refresh-weather();
     callback place-home(int);
     callback place-up(int);
-    callback place-down(int);
     callback place-delete(int);
     callback search(string);
     callback add-result(int);
@@ -241,19 +461,66 @@ export component ConfigScreen inherits Rectangle {
 
     background: @linear-gradient(180deg, #19213a 0%, #0d111b 100%);
 
+    // Which group is open, and the submenu inside it ("" for the group itself).
+    in-out property <int> group: 0;
+    in-out property <string> sub;
+    in-out property <int> source: 0;
+    // Upright only: a group covers the list of groups.
+    in-out property <bool> inside;
+    private property <int> from;
+
+    pure function parent(sub: string) -> string {
+        sub == "add" ? "clocks" : sub == "source" ? "uses" : ""
+    }
+    function choose(index: int) {
+        root.from = root.wide ? 0 : 1;
+        root.group = index;
+        root.sub = "";
+        root.inside = true;
+    }
+    function enter(sub: string) {
+        root.from = 1;
+        root.sub = sub;
+    }
+    /// One step back; false when there is nothing to go back to.
+    public function back() -> bool {
+        if (root.sub != "") {
+            root.from = -1;
+            root.sub = root.parent(root.sub);
+            return true;
+        }
+        if (!root.wide && root.inside) {
+            root.inside = false;
+            return true;
+        }
+        false
+    }
+    /// Opens on the world clocks.
+    public function open-clocks() {
+        root.from = 0;
+        root.group = 2;
+        root.sub = "clocks";
+        root.inside = true;
+    }
+    changed visible => {
+        if (!self.visible) {
+            root.from = 0;
+            root.group = 0;
+            root.sub = "";
+            root.inside = false;
+        }
+    }
+
     private property <float> s: Tokens.ui-scale(root.width, root.height);
-    private property <length> gutter: root.s * 16px;
-    private property <length> avail-w: root.width - root.inset-left - root.inset-right - 2 * root.gutter;
     private property <bool> wide: root.width > root.height;
-    private property <length> side-w: root.wide ? root.avail-w * 0.34 : 0px;
-    private property <length> content-w: root.wide ? root.avail-w - root.side-w - 24px * root.s
-        : min(root.avail-w, 980px * root.s);
-    private property <length> content-x: root.wide ? root.inset-left + root.gutter + root.side-w + 24px * root.s
-        : root.inset-left + root.gutter + (root.avail-w - root.content-w) / 2;
-    private property <length> header-h: root.wide ? 0px : 56px * root.s;
-    private property <length> head-y: root.inset-top;
-    private property <length> list-y: root.head-y + root.header-h + (root.wide ? 12px * root.s : 0px);
-    private property <length> gap: 12px * root.s;
+    private property <length> left: root.inset-left + (root.inset-left > 0px ? 0px : 16px * root.s);
+    private property <length> right: max(root.inset-right, 16px * root.s);
+    private property <length> room: root.width - root.left - root.right;
+    private property <length> side-w: root.wide ? min(300px * root.s, root.room * 0.32) : root.room;
+    private property <length> pane-x: root.wide ? root.left + root.side-w + 16px * root.s : root.left;
+    private property <length> pane-w: root.width - root.right - root.pane-x;
+    private property <length> bar-h: 54px * root.s;
+    private property <bool> pane-open: root.wide || root.inside;
 
     // Blurred art behind the glass, like tvOS Settings.
     Image {
@@ -270,660 +537,528 @@ export component ConfigScreen inherits Rectangle {
     // Swallow touches so the page swipe underneath never sees them.
     TouchArea { }
 
-    // Landscape title column: icon, big title, Done.
-    private property <length> side-x: root.inset-left + root.gutter;
-    private property <length> icon-size: min(root.side-w * 0.42, root.height * 0.30);
-    if root.wide : Rectangle {
-        x: root.side-x + (root.side-w - root.icon-size) / 2;
-        y: root.height * 0.16;
-        width: root.icon-size;
-        height: root.icon-size;
-        border-radius: root.icon-size * 0.24;
-        background: @linear-gradient(160deg, #8e9aab 0%, #5c6675 100%);
-        drop-shadow-color: #00000059;
-        drop-shadow-blur: root.icon-size * 0.25;
-        drop-shadow-offset-y: root.icon-size * 0.08;
-        Path {
-            x: parent.width * 0.18;
-            y: parent.height * 0.18;
-            width: parent.width * 0.64;
-            height: parent.height * 0.64;
-            viewbox-width: 24;
-            viewbox-height: 24;
-            fill: transparent;
-            stroke: #ffffff;
-            stroke-width: parent.width * 0.64 * (1.6 / 24.0);
-            stroke-line-cap: round;
-            commands: "M9.71 4.54 L10.54 4.34 L10.80 1.87 L13.20 1.87 L13.46 4.34 L14.29 4.54 L15.65 5.11 L16.38 5.55 L18.31 3.99 L20.01 5.69 L18.45 7.62 L18.89 8.35 L19.46 9.71 L19.66 10.54 L22.13 10.80 L22.13 13.20 L19.66 13.46 L19.46 14.29 L18.89 15.65 L18.45 16.38 L20.01 18.31 L18.31 20.01 L16.38 18.45 L15.65 18.89 L14.29 19.46 L13.46 19.66 L13.20 22.13 L10.80 22.13 L10.54 19.66 L9.71 19.46 L8.35 18.89 L7.62 18.45 L5.69 20.01 L3.99 18.31 L5.55 16.38 L5.11 15.65 L4.54 14.29 L4.34 13.46 L1.87 13.20 L1.87 10.80 L4.34 10.54 L4.54 9.71 L5.11 8.35 L5.55 7.62 L3.99 5.69 L5.69 3.99 L7.62 5.55 L8.35 5.11Z M12 8.8a3.2 3.2 0 1 0 0 6.4a3.2 3.2 0 1 0 0 -6.4z";
-            stroke-line-join: round;
+    if root.wide || !root.inside : Flickable {
+        x: root.left;
+        y: root.inset-top;
+        width: root.side-w;
+        height: root.height - self.y;
+        content-width: self.width;
+        content-height: groups.preferred-height;
+        groups := VerticalLayout {
+            width: parent.width;
+            padding-top: 14px * root.s;
+            padding-bottom: 10px * root.s + root.inset-bottom;
+            spacing: 4px * root.s;
+            alignment: start;
+            Text {
+                height: 40px * root.s;
+                text: "  Settings";
+                font-family: Tokens.font-sans;
+                font-size: 24px * root.s;
+                font-weight: 700;
+                color: #ffffff;
+                vertical-alignment: center;
+            }
+            GroupButton {
+                s: root.s;
+                name: "Display";
+                now: root.theme-names[root.theme] + (root.nepali-digits ? ", Nepali digits" : "");
+                tint: #c96f28;
+                commands: "M12 4 V2 M12 22 V20 M4 12 H2 M22 12 H20 M6 6 L5 5 M19 19 L18 18 M6 18 L5 19 M19 5 L18 6 M12 8 A4 4 0 1 0 12 16 A4 4 0 1 0 12 8";
+                selected: root.wide && root.group == 0;
+                clicked => { root.choose(0); }
+            }
+            GroupButton {
+                s: root.s;
+                name: "Pages";
+                now: root.stay-on != "" ? "Staying on " + root.stay-on-name
+                    : root.pages-shown + " shown" + (root.cycle-pages ? ", cycling" : "");
+                tint: #6570e6;
+                commands: "M4 5 H14 V19 H4 Z M18 7 V17 M21 9 V15";
+                selected: root.wide && root.group == 1;
+                clicked => { root.choose(1); }
+            }
+            GroupButton {
+                s: root.s;
+                name: "Places & weather";
+                now: (root.home-name == "" ? "" : root.home-name + ", ") + root.places.length + (root.places.length == 1 ? " clock" : " clocks");
+                tint: #2a8c7f;
+                commands: "M12 21 C7 15 5 12 5 9 A7 7 0 0 1 19 9 C19 12 17 15 12 21 M12 7 A2 2 0 1 0 12 11 A2 2 0 1 0 12 7";
+                selected: root.wide && root.group == 2;
+                clicked => { root.choose(2); }
+            }
+            GroupButton {
+                s: root.s;
+                name: "Accounts";
+                now: "Calendars, GitHub, OpenCode";
+                tint: #b94c76;
+                commands: "M12 4 A4 4 0 1 0 12 12 A4 4 0 1 0 12 4 M4 21 C5 13 19 13 20 21";
+                selected: root.wide && root.group == 3;
+                clicked => { root.choose(3); }
+            }
+            GroupButton {
+                s: root.s;
+                name: "Computers";
+                now: root.computers.length == 0 ? "None paired" : root.computers.length + " paired";
+                tint: #3a7dc8;
+                commands: "M3 5 H21 V16 H3 Z M8 20 H16 M12 16 V20";
+                selected: root.wide && root.group == 4;
+                clicked => { root.choose(4); }
+            }
+            GroupButton {
+                s: root.s;
+                name: "General";
+                now: "Refresh, updates, about";
+                tint: #566079;
+                commands: "M4 7 H11 M17 7 H20 M14 4 V10 M4 17 H7 M13 17 H20 M10 14 V20";
+                selected: root.wide && root.group == 5;
+                clicked => { root.choose(5); }
+            }
         }
     }
-    if root.wide : Text {
-        x: root.side-x;
-        y: root.height * 0.16 + root.icon-size + 20px * root.s;
-        width: root.side-w;
-        height: 52px * root.s;
-        text: "Settings";
+
+    private property <[string]> theme-names: ["Auto", "Day", "Dawn", "Dusk", "Night"];
+    private property <[string]> group-names: ["Display", "Pages", "Places & weather", "Accounts", "Computers", "General"];
+    private property <bool> deep: root.sub != "" || (!root.wide && root.inside);
+
+    if root.deep : IconButton {
+        x: root.pane-x - 8px * root.s;
+        y: root.inset-top + (root.bar-h - self.height) / 2;
+        s: root.s;
+        size: 21px * root.s;
+        label: "Back";
+        commands: "M15 5 L8 12 L15 19";
+        clicked => { root.back(); }
+    }
+    if root.pane-open : Text {
+        x: root.pane-x + (root.deep ? 44px * root.s : 0px);
+        y: root.inset-top;
+        width: root.pane-x + root.pane-w - 96px * root.s - self.x;
+        height: root.bar-h;
+        text: root.sub == "" ? root.group-names[root.group]
+            : root.sub == "choose" ? "Choose pages"
+            : root.sub == "stay" ? "Stay on one page"
+            : root.sub == "home" ? "Home location"
+            : root.sub == "clocks" ? "World clocks"
+            : root.sub == "add" ? "Add a place"
+            : root.sub == "uses" ? "What each page uses"
+            : root.sub == "source" ? root.sources[root.source].name
+            : root.sub == "updates" ? "Updates"
+            : "About";
         font-family: Tokens.font-sans;
-        font-size: 40px * root.s;
+        font-size: 18px * root.s;
         font-weight: 700;
         color: #ffffff;
-        horizontal-alignment: center;
         vertical-alignment: center;
-    }
-    if root.wide : ConfigButton {
-        x: root.side-x + (root.side-w - self.width) / 2;
-        y: root.height * 0.16 + root.icon-size + 84px * root.s;
-        width: 120px * root.s;
-        height: Tokens.touch-size(root.s);
-        s: root.s;
-        label: "Done";
-        primary: true;
-        clicked => { root.close-requested(); }
-    }
-
-    // Header (portrait).
-    if !root.wide : Text {
-        x: root.content-x;
-        y: root.head-y;
-        height: root.header-h;
-        width: root.content-w - 96px * root.s;
-        text: "Settings";
-        font-family: Tokens.font-sans;
-        font-size: 30px * root.s;
-        font-weight: 700;
-        color: #eef2f8;
-        vertical-alignment: center;
-        wrap: no-wrap;
         overflow: elide;
     }
-    if !root.wide : ConfigButton {
-        x: root.content-x + root.content-w - self.width;
-        y: root.head-y + (root.header-h - self.height) / 2;
-        width: 88px * root.s;
+    ConfigButton {
+        x: root.width - root.right - self.width;
+        y: root.inset-top + (root.bar-h - self.height) / 2;
+        width: 76px * root.s;
         height: Tokens.touch-size(root.s);
         s: root.s;
         label: "Done";
         primary: true;
         clicked => { root.close-requested(); }
     }
-    if !root.wide : Rectangle {
-        x: root.content-x;
-        y: root.list-y - 1px;
-        width: root.content-w;
-        height: 1px;
-        background: #ffffff1f;
-    }
 
-    // In landscape the list covers only the right column, so the title column's Done button
-    // still gets its taps.
-    private property <length> flick-x: root.wide ? root.content-x - root.gutter : 0px;
-    Flickable {
-        x: root.flick-x;
-        y: root.list-y;
-        width: root.width - root.flick-x;
-        height: root.height - root.list-y;
-        content-width: self.width;
-        content-height: column.preferred-height + root.gap + root.inset-bottom + 8px * root.s;
-        interactive: true;
+    if root.pane-open : Rectangle {
+        x: root.pane-x;
+        y: root.inset-top + root.bar-h;
+        width: root.pane-w;
+        height: root.height - self.y;
+        clip: true;
 
-        column := VerticalLayout {
-            x: root.content-x - root.flick-x;
-            y: root.gap;
-            width: root.content-w;
-            spacing: root.gap;
-            alignment: start;
-
-            // Launcher hint.
-            if !root.is-default-home : ConfigSection {
+        if root.group == 0 : Pane {
+            s: root.s; column: root.pane-w; bottom: root.inset-bottom; from: root.from;
+            Card {
                 s: root.s;
-                title: "HOME APP";
-                ConfigRow {
+                Choices {
                     s: root.s;
-                    BodyText {
-                        s: root.s;
-                        text: "Glance's screens appear when it is your home app.";
-                        vertical-alignment: center;
-                        horizontal-stretch: 1;
-                    }
-                    ConfigButton {
-                        s: root.s;
-                        label: "Set as home app";
-                        primary: true;
-                        clicked => { root.set-default-home(); }
+                    first: true;
+                    name: "Theme";
+                    note: root.theme == 0 ? "Follows the time of day" : "";
+                    choices: root.theme-names;
+                    chosen: root.theme;
+                    pick(i) => { root.pick-theme(i); }
+                }
+            }
+            Card {
+                s: root.s;
+                Row { s: root.s; first: true; name: "24-hour clock"; toggles: true; on: !root.twelve-hour; clicked => { root.toggle-clock(); } }
+                Row { s: root.s; name: "Nepali digits"; toggles: true; on: root.nepali-digits; clicked => { root.toggle-nepali(); } }
+            }
+            Card {
+                s: root.s;
+                title: "Clock only";
+                Row { s: root.s; first: true; name: "In a dark room"; note: "Dims to a large clock when the light is low"; toggles: true; on: root.night-clock; clicked => { root.toggle-night(); } }
+                Row { s: root.s; name: "While the phone is locked"; toggles: true; on: root.lock-clock; clicked => { root.toggle-lock-clock(); } }
+            }
+        }
+
+        if root.group == 1 && root.sub == "" : Pane {
+            s: root.s; column: root.pane-w; bottom: root.inset-bottom; from: root.from;
+            Card {
+                s: root.s;
+                Row { s: root.s; first: true; name: "Choose pages"; value: root.pages-shown + " of " + root.pages.length + " shown"; arrow: true; clicked => { root.enter("choose"); } }
+            }
+            Card {
+                s: root.s;
+                title: "When nobody touches it";
+                Row { s: root.s; first: true; name: "Cycle through the pages"; toggles: true; on: root.cycle-pages; clicked => { root.toggle-cycle(); } }
+                if root.cycle-pages : Choices {
+                    s: root.s;
+                    name: "Time on each page";
+                    choices: ["10 s", "15 s", "30 s", "1 min", "2 min", "5 min"];
+                    chosen: root.cycle-every;
+                    pick(i) => { root.pick-cycle(i); }
+                }
+                Row { s: root.s; name: "Stay on one page"; value: root.stay-on-name; arrow: true; clicked => { root.enter("stay"); } }
+            }
+        }
+        if root.group == 1 && root.sub == "choose" : Pane {
+            s: root.s; column: root.pane-w; bottom: root.inset-bottom; from: root.from;
+            Card {
+                s: root.s;
+                for page[i] in root.pages : Rectangle {
+                    height: 48px * root.s;
+                    if i > 0 : RowLine { }
+                    HorizontalLayout {
+                        padding-left: 14px * root.s;
+                        padding-right: 7px * root.s;
+                        spacing: 6px * root.s;
+                        BodyText {
+                            s: root.s;
+                            muted: !page.shown;
+                            text: page.name;
+                            font-size: 14.5px * root.s;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            wrap: no-wrap;
+                        }
+                        if page.shown : Rectangle {
+                            width: 76px * root.s;
+                            accessible-role: switch;
+                            accessible-label: page.name + " picture";
+                            accessible-checkable: true;
+                            accessible-checked: page.art;
+                            accessible-action-default => { root.toggle-page-art(page.id); }
+                            Rectangle {
+                                width: 72px * root.s;
+                                height: 28px * root.s;
+                                border-radius: self.height / 2;
+                                background: page.art ? #ffffff3d : #0000003d;
+                                Text {
+                                    text: "Picture";
+                                    font-family: Tokens.font-sans;
+                                    font-size: 12.5px * root.s;
+                                    font-weight: 600;
+                                    color: page.art ? #ffffff : #c5cde0;
+                                }
+                            }
+                            TouchArea { clicked => { root.toggle-page-art(page.id); } }
+                        }
+                        // Home is always shown, so its switch is locked on.
+                        Switch {
+                            s: root.s;
+                            label: "Show " + page.name;
+                            on: page.shown;
+                            active: page.can-hide;
+                            toggled => { root.toggle-page(page.id); }
+                        }
                     }
                 }
             }
-
-            // World clock places.
-            ConfigSection {
+        }
+        if root.group == 1 && root.sub == "stay" : Pane {
+            s: root.s; column: root.pane-w; bottom: root.inset-bottom; from: root.from;
+            Card {
                 s: root.s;
-                title: root.results.length > 0 ? "SEARCH RESULTS" : "WORLD CLOCK PLACES";
-
-                if root.results.length == 0 && root.places.length == 0 : BodyText {
-                    s: root.s;
-                    muted: true;
-                    text: "No saved places. Search below to add one.";
-                }
-                if root.results.length == 0 : VerticalLayout {
-                    spacing: 4px * root.s;
-                    for place[idx] in root.places : Rectangle {
-                        min-height: Tokens.touch-size(root.s);
-                        background: place.is-home ? #ffffff0e : transparent;
-                        border-radius: 6px * root.s;
-                        HorizontalLayout {
-                            spacing: 4px * root.s;
-                            padding-left: 6px * root.s;
-                            BodyText {
-                                s: root.s;
-                                text: place.name;
-                                font-weight: 600;
-                                vertical-alignment: center;
-                                wrap: no-wrap;
-                                color: place.is-home ? #ffca85 : #eef2f8;
-                                horizontal-stretch: 1;
-                            }
-                            ConfigButton {
-                                s: root.s;
-                                width: 52px * root.s;
-                                label: place.is-home ? "Home" : "Set";
-                                primary: place.is-home;
-                                pad: 6px;
-                                clicked => { root.place-home(idx); }
-                            }
-                            ConfigButton {
-                                s: root.s;
-                                icon: "up";
-                                pad: 6px;
-                                clicked => { root.place-up(idx); }
-                            }
-                            ConfigButton {
-                                s: root.s;
-                                icon: "down";
-                                pad: 6px;
-                                clicked => { root.place-down(idx); }
-                            }
-                            ConfigButton {
-                                s: root.s;
-                                label: "×";
-                                pad: 6px;
-                                clicked => { root.place-delete(idx); }
-                            }
-                        }
-                    }
-                }
-                if root.results.length > 0 : VerticalLayout {
-                    spacing: 4px * root.s;
-                    for place[idx] in root.results : Rectangle {
-                        min-height: Tokens.touch-size(root.s);
-                        HorizontalLayout {
-                            spacing: 8px * root.s;
-                            padding-left: 8px * root.s;
-                            VerticalLayout {
-                                horizontal-stretch: 1;
-                                alignment: center;
-                                BodyText {
-                                    s: root.s;
-                                    text: place.name;
-                                    strong: true;
-                                    wrap: no-wrap;
-                                }
-                                BodyText {
-                                    s: root.s;
-                                    text: place.detail;
-                                    muted: true;
-                                    wrap: no-wrap;
-                                    font-size: 12px * root.s;
-                                }
-                            }
-                            ConfigButton {
-                                s: root.s;
-                                width: 64px * root.s;
-                                label: "Add";
-                                primary: true;
-                                clicked => {
-                                    search-input.clear-focus();
-                                    search-input.text = "";
-                                    root.add-result(idx);
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Search row.
-                HorizontalLayout {
-                    spacing: 8px * root.s;
-                    Rectangle {
-                        horizontal-stretch: 1;
-                        min-height: Tokens.touch-size(root.s);
-                        border-radius: 8px * root.s;
-                        background: #0e151d;
-                        border-width: 1px;
-                        border-color: #ffffff1f;
-                        clip: true;
-
-                        if root.search-query == "" : Text {
-                            x: 12px * root.s;
-                            width: parent.width - 24px * root.s;
-                            height: parent.height;
-                            text: "Search a city to add";
-                            font-family: Tokens.font-sans;
-                            font-size: 14px * root.s;
-                            color: #7d8794;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                        search-input := TextInput {
-                            x: 12px * root.s;
-                            width: parent.width - 24px * root.s;
-                            height: parent.height;
-                            text <=> root.search-query;
-                            font-family: Tokens.font-sans;
-                            font-size: 14px * root.s;
-                            color: #eef2f8;
-                            vertical-alignment: center;
-                            single-line: true;
-                            accepted => {
-                                search-input.clear-focus();
-                                root.search(root.search-query);
-                            }
-                        }
-                    }
-                    ConfigButton {
+                Row { s: root.s; first: true; name: "Off"; ticked: root.stay-on == ""; clicked => { root.pick-stay(""); root.back(); } }
+                for page in root.pages : VerticalLayout {
+                    if page.shown : Row {
                         s: root.s;
-                        label: "Search";
-                        primary: true;
-                        active: !root.busy;
-                        clicked => {
+                        name: page.name;
+                        ticked: root.stay-on == page.id;
+                        clicked => { root.pick-stay(page.id); root.back(); }
+                    }
+                }
+            }
+        }
+
+        if root.group == 2 && root.sub == "" : Pane {
+            s: root.s; column: root.pane-w; bottom: root.inset-bottom; from: root.from;
+            Card {
+                s: root.s;
+                Row { s: root.s; first: true; name: "Home location"; value: root.location-mode == "fixed" ? root.home-name : "This phone"; arrow: true; clicked => { root.enter("home"); } }
+                Row { s: root.s; name: "World clocks"; value: root.places.length; arrow: true; clicked => { root.enter("clocks"); } }
+            }
+            Card {
+                s: root.s;
+                // The temperature uses Devanagari digits, which only Mukta has.
+                Row { s: root.s; first: true; plain: true; name: "Weather"; value: root.weather-status; value-font: Tokens.font-deva; }
+                Row { s: root.s; name: "Refresh weather"; active: !root.busy; clicked => { root.refresh-weather(); } }
+            }
+            if root.location-message != "" : BodyText { s: root.s; muted: true; text: root.location-message; }
+        }
+        if root.group == 2 && root.sub == "home" : Pane {
+            s: root.s; column: root.pane-w; bottom: root.inset-bottom; from: root.from;
+            Card {
+                s: root.s;
+                Choices {
+                    s: root.s;
+                    first: true;
+                    name: "Use";
+                    note: root.busy ? "Locating…" : "";
+                    choices: ["This phone", "A fixed place"];
+                    chosen: root.location-mode == "fixed" ? 1 : 0;
+                    active: !root.busy;
+                    pick(i) => { if (i == 0) { root.use-current(); } else { root.use-fixed(); } }
+                }
+            }
+            if root.location-mode != "fixed" : Card {
+                s: root.s;
+                Row { s: root.s; first: true; plain: true; name: root.home-name; note: root.home-detail; }
+                Row { s: root.s; plain: true; name: "Location permission"; value: root.location-status; }
+            }
+            if root.location-mode == "fixed" : Card {
+                s: root.s;
+                title: "Fixed place";
+                for place[i] in root.places : Row {
+                    s: root.s;
+                    first: i == 0;
+                    name: place.name;
+                    note: place.detail;
+                    ticked: place.is-home;
+                    clicked => { root.place-home(i); }
+                }
+                Row { s: root.s; first: root.places.length == 0; name: "Add a place"; arrow: true; clicked => { root.enter("add"); } }
+            }
+            if root.location-message != "" : BodyText { s: root.s; muted: true; text: root.location-message; }
+        }
+        if root.group == 2 && root.sub == "clocks" : Pane {
+            s: root.s; column: root.pane-w; bottom: root.inset-bottom; from: root.from;
+            Card {
+                s: root.s;
+                for place[i] in root.places : Rectangle {
+                    height: 48px * root.s;
+                    if i > 0 : RowLine { }
+                    HorizontalLayout {
+                        padding-left: 14px * root.s;
+                        padding-right: 6px * root.s;
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            BodyText { s: root.s; text: place.name; font-size: 14.5px * root.s; font-weight: 600; wrap: no-wrap; }
+                            BodyText { s: root.s; muted: true; text: place.detail; font-size: 12px * root.s; wrap: no-wrap; }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            if i > 0 : IconButton { s: root.s; label: "Move " + place.name + " up"; commands: "M12 20 V5 M5 12 L12 5 L19 12"; clicked => { root.place-up(i); } }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            IconButton { s: root.s; label: "Remove " + place.name; commands: "M6 6 L18 18 M18 6 L6 18"; ink: #ffb9b3; clicked => { root.place-delete(i); } }
+                        }
+                    }
+                }
+                Row { s: root.s; first: root.places.length == 0; name: "Add a place"; arrow: true; clicked => { root.enter("add"); } }
+            }
+        }
+        if root.group == 2 && root.sub == "add" : Pane {
+            s: root.s; column: root.pane-w; bottom: root.inset-bottom; from: root.from;
+            HorizontalLayout {
+                spacing: 8px * root.s;
+                Rectangle {
+                    horizontal-stretch: 1;
+                    min-height: Tokens.touch-size(root.s);
+                    border-radius: self.height / 2;
+                    background: #0000004d;
+                    border-width: 1px;
+                    border-color: search-input.has-focus ? #ffffff99 : #ffffff29;
+                    clip: true;
+                    if root.search-query == "" : Text {
+                        x: 16px * root.s;
+                        height: parent.height;
+                        text: "Search for a city";
+                        font-family: Tokens.font-sans;
+                        font-size: 14px * root.s;
+                        color: #c5cde0;
+                        vertical-alignment: center;
+                    }
+                    search-input := TextInput {
+                        x: 16px * root.s;
+                        width: parent.width - 32px * root.s;
+                        height: parent.height;
+                        text <=> root.search-query;
+                        font-family: Tokens.font-sans;
+                        font-size: 14px * root.s;
+                        color: #eef2f8;
+                        vertical-alignment: center;
+                        single-line: true;
+                        accepted => {
                             search-input.clear-focus();
                             root.search(root.search-query);
                         }
                     }
-                    if search-input.has-focus : ConfigButton {
-                        s: root.s;
-                        label: "Hide keyboard";
-                        clicked => { search-input.clear-focus(); }
-                    }
                 }
-                if root.search-status != "" : BodyText {
+                ConfigButton {
                     s: root.s;
-                    muted: true;
-                    text: root.search-status;
-                    font-size: 12px * root.s;
-                }
-            }
-
-            // Home location and weather.
-            ConfigSection {
-                s: root.s;
-                title: "HOME LOCATION & WEATHER";
-                BodyText { s: root.s; strong: true; text: root.home-name; wrap: no-wrap; }
-                if root.home-detail != "" : BodyText {
-                    s: root.s;
-                    muted: true;
-                    text: root.home-detail;
-                    font-size: 12px * root.s;
-                }
-                BodyText {
-                    s: root.s;
-                    muted: true;
-                    font-size: 12px * root.s;
-                    text: root.location-message != ""
-                        ? root.location-message
-                        : "Location permission: " + root.location-status + " · " + root.location-mode;
-                }
-                ConfigRow {
-                    s: root.s;
-                    ConfigButton {
-                        s: root.s;
-                        label: root.busy ? "Locating…" : "Use current location";
-                        primary: true;
-                        active: !root.busy;
-                        clicked => { root.use-current(); }
-                    }
-                    ConfigButton {
-                        s: root.s;
-                        label: "Fixed place";
-                        active: root.location-mode != "fixed";
-                        clicked => { root.use-fixed(); }
-                    }
-                }
-                ConfigRow {
-                    s: root.s;
-                    BodyText {
-                        s: root.s;
-                        text: root.weather-status;
-                        // The temperature uses Devanagari digits; Inter has no Devanagari glyphs,
-                        // while Mukta carries both scripts.
-                        font-family: Tokens.font-deva;
-                        vertical-alignment: center;
-                        horizontal-stretch: 1;
-                    }
-                    ConfigButton {
-                        s: root.s;
-                        label: "Refresh";
-                        active: !root.busy;
-                        clicked => { root.refresh-weather(); }
+                    label: "Search";
+                    primary: true;
+                    active: !root.busy;
+                    clicked => {
+                        search-input.clear-focus();
+                        root.search(root.search-query);
                     }
                 }
             }
-
-            // Calendars.
-            ConfigSection {
+            if root.search-status != "" : BodyText { s: root.s; muted: true; text: root.search-status; }
+            if root.results.length > 0 : Card {
                 s: root.s;
-                title: "CALENDARS";
-                BodyText {
+                for place[i] in root.results : Row {
                     s: root.s;
-                    muted: true;
-                    text: "Phone calendars, Google, CalDAV or iCloud, or an ICS link.";
-                }
-                ConfigRow {
-                    s: root.s;
-                    Rectangle { horizontal-stretch: 1; }
-                    ConfigButton {
-                        s: root.s;
-                        label: "Calendar accounts";
-                        primary: true;
-                        clicked => { root.open-calendars(); }
+                    first: i == 0;
+                    name: place.name;
+                    note: place.detail;
+                    value: "Add";
+                    clicked => {
+                        search-input.clear-focus();
+                        root.search-query = "";
+                        root.add-result(i);
+                        root.back();
                     }
                 }
             }
+        }
 
-            // AI usage and GitHub keys.
-            ConfigSection {
+        if root.group == 3 : Pane {
+            s: root.s; column: root.pane-w; bottom: root.inset-bottom; from: root.from;
+            Card {
                 s: root.s;
-                title: "AI USAGES & GITHUB";
-                BodyText {
+                Row { s: root.s; first: true; name: "Calendars"; note: "Google, iCloud, CalDAV, a calendar link, or this phone's own"; value: root.calendar-summary; arrow: true; clicked => { root.open-calendars(); } }
+                Row { s: root.s; name: "GitHub"; note: "For the Ship page"; value: root.github-saved ? "Connected" : "Not set"; arrow: true; clicked => { root.open-keys(); } }
+                Row { s: root.s; name: "OpenCode Go"; note: "For AI usage"; value: root.opencode-saved ? "Connected" : "Not set"; arrow: true; clicked => { root.open-keys(); } }
+            }
+        }
+
+        if root.group == 4 && root.sub == "" : Pane {
+            s: root.s; column: root.pane-w; bottom: root.inset-bottom; from: root.from;
+            if root.computers.length > 0 : Card {
+                s: root.s;
+                for computer[i] in root.computers : Row { s: root.s; first: i == 0; plain: true; name: computer; }
+            }
+            Card {
+                s: root.s;
+                if root.computers.length > 0 : Row { s: root.s; first: true; name: "What each page uses"; arrow: true; clicked => { root.enter("uses"); } }
+                if root.computers.length > 0 : Row { s: root.s; name: "Status"; arrow: true; clicked => { root.open-server(); } }
+                Row { s: root.s; first: root.computers.length == 0; name: "Pair a computer"; note: root.computers.length == 0 ? "Shows its music, system load and AI usage here" : ""; arrow: true; clicked => { root.open-pairing(); } }
+            }
+        }
+        if root.group == 4 && root.sub == "uses" : Pane {
+            s: root.s; column: root.pane-w; bottom: root.inset-bottom; from: root.from;
+            Card {
+                s: root.s;
+                for use[i] in root.sources : Row {
                     s: root.s;
-                    muted: true;
-                    text: "OpenCode Go API key for AI Usages, and a GitHub token for Ship.";
-                }
-                ConfigRow {
-                    s: root.s;
-                    Rectangle { horizontal-stretch: 1; }
-                    ConfigButton {
-                        s: root.s;
-                        label: "API keys";
-                        primary: true;
-                        clicked => { root.open-keys(); }
-                    }
+                    first: i == 0;
+                    name: use.name;
+                    value: use.computer;
+                    arrow: true;
+                    clicked => { root.source = i; root.enter("source"); }
                 }
             }
-
-            // Clock and theme.
-            ConfigSection {
+            BodyText { s: root.s; muted: true; text: "Automatic uses the PC on the USB cable. For Library it uses the computer that has it."; }
+        }
+        if root.group == 4 && root.sub == "source" : Pane {
+            s: root.s; column: root.pane-w; bottom: root.inset-bottom; from: root.from;
+            Card {
                 s: root.s;
-                title: "CLOCK & THEME";
-                SwitchRow {
+                if root.sources[root.source].automatic : Row {
                     s: root.s;
-                    label: "24-hour clock";
-                    on: !root.twelve-hour;
-                    toggled => { root.toggle-clock(); }
+                    first: true;
+                    name: "Automatic";
+                    ticked: root.sources[root.source].chosen < 0;
+                    clicked => { root.pick-source(root.source, -1); root.back(); }
                 }
-                SwitchRow {
+                for computer[i] in root.computers : Row {
                     s: root.s;
-                    label: "Nepali digits";
-                    on: root.nepali-digits;
-                    toggled => { root.toggle-nepali(); }
-                }
-                ConfigRow {
-                    s: root.s;
-                    BodyText { s: root.s; text: "Theme"; vertical-alignment: center; horizontal-stretch: 1; }
-                    ConfigButton {
-                        s: root.s;
-                        width: 112px * root.s;
-                        label: root.theme;
-                        clicked => { root.cycle-theme(); }
-                    }
+                    first: i == 0 && !root.sources[root.source].automatic;
+                    name: computer;
+                    ticked: root.sources[root.source].chosen == i;
+                    clicked => { root.pick-source(root.source, i); root.back(); }
                 }
             }
+        }
 
-            // Auto refresh interval for network-backed pages.
-            ConfigSection {
+        if root.group == 5 && root.sub == "" : Pane {
+            s: root.s; column: root.pane-w; bottom: root.inset-bottom; from: root.from;
+            Card {
                 s: root.s;
-                title: "REFRESH";
-                ConfigRow {
+                Choices {
                     s: root.s;
-                    BodyText { s: root.s; text: "Auto refresh"; vertical-alignment: center; horizontal-stretch: 1; }
-                    ConfigButton {
-                        s: root.s;
-                        width: 112px * root.s;
-                        label: root.refresh-interval;
-                        clicked => { root.cycle-refresh(); }
-                    }
+                    first: true;
+                    name: "Refresh every";
+                    note: "minutes";
+                    choices: ["1", "5", "10", "15", "30", "60"];
+                    chosen: root.refresh-every;
+                    pick(i) => { root.pick-refresh(i); }
                 }
             }
-
-            // Which dashboard pages appear, and whether each keeps its art.
-            ConfigSection {
+            Card {
                 s: root.s;
-                title: "PAGES";
-                // Pages on the dashboard. Turning Show off moves a page to the list below.
-                VerticalLayout {
-                    HorizontalLayout {
-                        spacing: 8px * root.s;
-                        ListHeading { s: root.s; text: "Showing"; horizontal-stretch: 1; }
-                        SwitchHeading { s: root.s; text: "Art"; }
-                        SwitchHeading { s: root.s; text: "Show"; }
-                    }
-                    for page[idx] in root.pages : Rectangle {
-                        min-height: Tokens.touch-size(root.s) + 4px * root.s;
-                        if idx > 0 : Rectangle {
-                            y: 0;
-                            height: 1px;
-                            background: #ffffff14;
-                        }
-                        HorizontalLayout {
-                            spacing: 8px * root.s;
-                            BodyText {
-                                s: root.s;
-                                text: page.name;
-                                font-weight: 600;
-                                vertical-alignment: center;
-                                wrap: no-wrap;
-                                horizontal-stretch: 1;
-                            }
-                            Switch {
-                                s: root.s;
-                                label: page.name + " art";
-                                on: page.art;
-                                toggled => { root.toggle-page-art(page.id); }
-                            }
-                            // Home is always shown, so its switch is locked on.
-                            Switch {
-                                s: root.s;
-                                label: "Show " + page.name;
-                                on: true;
-                                active: page.can-hide;
-                                toggled => { root.toggle-page(page.id); }
-                            }
-                        }
-                    }
-                }
-
-                // Pages skipped when swiping, on a darker panel. Art only matters once shown.
-                if root.hidden-pages.length > 0 : Rectangle {
-                    background: #00000033;
-                    border-radius: 14px * root.s;
-                    VerticalLayout {
-                        padding-left: 12px * root.s;
-                        padding-top: 10px * root.s;
-                        padding-bottom: 4px * root.s;
-                        ListHeading { s: root.s; text: "Hidden"; }
-                        for page[idx] in root.hidden-pages : Rectangle {
-                            min-height: Tokens.touch-size(root.s) + 4px * root.s;
-                            if idx > 0 : Rectangle {
-                                y: 0;
-                                height: 1px;
-                                background: #ffffff14;
-                            }
-                            HorizontalLayout {
-                                spacing: 8px * root.s;
-                                BodyText {
-                                    s: root.s;
-                                    muted: true;
-                                    text: page.name;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
-                                    wrap: no-wrap;
-                                    horizontal-stretch: 1;
-                                }
-                                Switch {
-                                    s: root.s;
-                                    label: "Show " + page.name;
-                                    on: false;
-                                    toggled => { root.toggle-page(page.id); }
-                                }
-                            }
-                        }
-                    }
+                Row { s: root.s; first: true; name: "Updates"; value: root.can-install ? "Ready to install" : root.can-download ? "New version" : ""; arrow: true; clicked => { root.enter("updates"); } }
+                Row { s: root.s; name: "Permissions"; value: root.permission-summary; arrow: true; clicked => { root.open-permissions(); } }
+                Row {
+                    s: root.s;
+                    plain: root.is-default-home;
+                    name: "Home app";
+                    note: root.is-default-home ? "" : "Make the phone open on Glance";
+                    value: root.is-default-home ? "Glance" : "Set";
+                    arrow: !root.is-default-home;
+                    clicked => { root.set-default-home(); }
                 }
             }
-
-            // Computer connection.
-            ConfigSection {
+            Card {
                 s: root.s;
-                title: "COMPUTER CONNECTION";
-                BodyText {
-                    s: root.s;
-                    muted: true;
-                    text: "Pair a helper on your computer to see server figures and Docker status.";
-                }
-                ConfigRow {
-                    s: root.s;
-                    ConfigButton {
-                        s: root.s;
-                        label: "Server status";
-                        clicked => { root.open-server(); }
-                    }
-                    ConfigButton {
-                        s: root.s;
-                        label: "Pair helper";
-                        primary: true;
-                        clicked => { root.open-pairing(); }
-                    }
-                }
+                Row { s: root.s; first: true; name: "Error log"; arrow: true; clicked => { root.open-logs(); } }
+                Row { s: root.s; name: "About"; value: root.app-version; arrow: true; clicked => { root.enter("about"); } }
             }
-
-            // Permissions.
-            ConfigSection {
+        }
+        if root.group == 5 && root.sub == "updates" : Pane {
+            s: root.s; column: root.pane-w; bottom: root.inset-bottom; from: root.from;
+            Card {
                 s: root.s;
-                title: "PERMISSIONS";
-                BodyText { s: root.s; muted: true; text: root.permission-summary; }
-                ConfigRow {
-                    s: root.s;
-                    Rectangle { horizontal-stretch: 1; }
-                    ConfigButton {
-                        s: root.s;
-                        label: "Permissions";
-                        clicked => { root.open-permissions(); }
-                    }
-                }
+                Row { s: root.s; first: true; plain: true; name: root.update-status; note: root.update-detail; }
+                Row { s: root.s; name: "Check now"; active: !root.update-busy; clicked => { root.check-updates(); } }
+                if root.can-download : Row { s: root.s; name: "Download"; clicked => { root.download-update(); } }
+                if root.can-install : Row { s: root.s; name: "Install"; clicked => { root.install-update(); } }
             }
-
-            // Logs.
-            ConfigSection {
+            Card {
                 s: root.s;
-                title: "LOGS";
-                ConfigRow {
-                    s: root.s;
-                    VerticalLayout {
-                        spacing: 2px * root.s;
-                        alignment: center;
-                        horizontal-stretch: 1;
-                        BodyText {
-                            s: root.s;
-                            text: "Logs";
-                            font-weight: 600;
-                            wrap: no-wrap;
-                        }
-                        BodyText {
-                            s: root.s;
-                            muted: true;
-                            text: "Errors recorded by the app";
-                            font-size: 12px * root.s;
-                            wrap: no-wrap;
-                        }
-                    }
-                    ConfigButton {
-                        s: root.s;
-                        label: "View logs";
-                        clicked => { root.open-logs(); }
-                    }
-                }
+                Row { s: root.s; first: true; name: "Check automatically"; toggles: true; on: root.auto-check; clicked => { root.toggle-auto-check(); } }
+                Row { s: root.s; name: root.reset-confirm ? "Tap again to reset" : "Reset updates"; note: root.storage-status; active: !root.update-busy; clicked => { root.reset-requested(); } }
             }
-
-            // Updates.
-            ConfigSection {
-                s: root.s;
-                title: "UPDATES";
-                BodyText { s: root.s; strong: true; text: root.update-status; }
-                BodyText { s: root.s; muted: true; text: root.update-detail; font-size: 12px * root.s; }
-                ConfigRow {
-                    s: root.s;
-                    ConfigButton {
-                        s: root.s;
-                        label: "Check";
-                        primary: true;
-                        active: !root.update-busy;
-                        clicked => { root.check-updates(); }
-                    }
-                    ConfigButton {
-                        s: root.s;
-                        label: "Download";
-                        active: root.can-download;
-                        clicked => { root.download-update(); }
-                    }
-                    ConfigButton {
-                        s: root.s;
-                        label: "Install";
-                        active: root.can-install;
-                        clicked => { root.install-update(); }
-                    }
-                }
-                SwitchRow {
-                    s: root.s;
-                    label: "Check for updates automatically";
-                    on: root.auto-check;
-                    toggled => { root.toggle-auto-check(); }
-                }
-                ConfigRow {
-                    s: root.s;
-                    ConfigButton {
-                        s: root.s;
-                        label: root.reset-confirm ? "Tap again to reset" : "Reset updates";
-                        active: !root.update-busy;
-                        clicked => { root.reset-requested(); }
-                    }
-                    Rectangle { horizontal-stretch: 1; }
-                }
-                if root.storage-status != "" : BodyText {
-                    s: root.s;
-                    muted: true;
-                    text: root.storage-status;
-                    font-size: 12px * root.s;
-                }
-            }
-
-            // About.
-            ConfigSection {
-                s: root.s;
-                title: "ABOUT";
-                BodyText { s: root.s; strong: true; text: "Glance " + root.app-version; wrap: no-wrap; }
-                BodyText { s: root.s; muted: true; text: root.licence-text; font-size: 12px * root.s; }
-                // AboutSlint picks dark text in light mode, so it needs a light plate.
+        }
+        if root.group == 5 && root.sub == "about" : Pane {
+            s: root.s; column: root.pane-w; bottom: root.inset-bottom; from: root.from;
+            BodyText { s: root.s; strong: true; text: "Glance " + root.app-version; }
+            BodyText { s: root.s; muted: true; text: root.licence-text; font-size: 12px * root.s; }
+            // AboutSlint picks dark text in light mode, so it needs a light plate.
+            HorizontalLayout {
+                alignment: start;
                 Rectangle {
                     height: 96px * root.s;
-                    horizontal-stretch: 0;
                     width: 240px * root.s;
                     background: #f2f2f2;
                     border-radius: 12px * root.s;
                     AboutSlint { width: 100%; height: 100%; }
                 }
-                BodyText { s: root.s; muted: true; text: root.slint-notice; font-size: 12px * root.s; }
-                BodyText { s: root.s; muted: true; text: root.font-notice; font-size: 12px * root.s; }
             }
+            BodyText { s: root.s; muted: true; text: root.slint-notice; font-size: 12px * root.s; }
+            BodyText { s: root.s; muted: true; text: root.font-notice; font-size: 12px * root.s; }
         }
     }
 }

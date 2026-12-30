@@ -12,11 +12,15 @@ import { UsagesPage } from "usages.slint";
 import { KeysPage } from "keys.slint";
 import { ProvisionPage } from "provision.slint";
 import { ShipPage } from "ship.slint";
+import { LibraryPage } from "library.slint";
+import { HomeFeedRow, LibraryDay, LibraryEvent, LibraryRow } from "library-types.slint";
+export { HomeFeedRow, LibraryRow }
+import { NightClock } from "night.slint";
 import { MusicPage, RidgeShape } from "music.slint";
 export { RidgeShape }
 import { SystemPage } from "system.slint";
 import { ShortcutItem, ShortcutsPage } from "shortcuts.slint";
-import { ConfigScreen } from "config.slint";
+import { ConfigScreen, SourceRow } from "config.slint";
 import { CustomShape, CustomText, EditorPageRow, EditorWidgetRow } from "custom_types.slint";
 import { CustomPageScreen } from "custom.slint";
 import { AccountRowData, CalendarAccountsPage, CalendarRowData } from "calendar-accounts.slint";
@@ -50,6 +54,7 @@ export component GlanceApp inherits Window {
     in property <string> home-hh: "०५";
     in property <string> home-mm: "५४";
     in property <string> home-weekday: "WEDNESDAY";
+    in property <string> home-day-name: "Wednesday";
     in property <string> home-day: "१६";
     in property <string> home-month-year: "DECEMBER २०२६";
     in property <string> home-np-day: "१";
@@ -59,6 +64,24 @@ export component GlanceApp inherits Window {
     in property <string> home-mood: "";
     in property <string> home-detail: "";
     in property <string> home-phase: "day";
+    // Meetings, shows and movies: what comes next and what just passed or arrived.
+    in property <string> home-date: "16 December 2026";
+    in property <[HomeFeedRow]> home-feed: [];
+    in property <string> library-summary: "Pair a helper to see downloads";
+    in property <[ServerDownloadRow]> library-downloads: [];
+    in property <[LibraryDay]> library-days: [];
+    in property <[LibraryRow]> library-later: [];
+    in property <[LibraryRow]> library-recent: [];
+    in property <string> library-calendar-empty: "Pair a helper to see upcoming media";
+    // The dark-room clock covers everything while on.
+    in property <bool> night-open: false;
+    in property <bool> night-bright: false;
+    in property <float> night-shift-x: 0;
+    in property <float> night-shift-y: 0;
+    callback night-woken();
+    // A button on a page was pressed; page cycling waits a little.
+    callback touched();
+    callback go-home();
     in property <string> home-next-title: "No upcoming meetings";
     in property <string> home-next-line: "";
     in property <bool> home-next-live: false;
@@ -115,7 +138,7 @@ export component GlanceApp inherits Window {
     in property <float> music-progress: 0;
     in property <string> music-time: "";
     in property <string> music-ends: "";
-    out property <bool> music-on-screen: abs(root.page-slots[5] - root.page-position) < 1;
+    out property <bool> music-on-screen: abs(root.slot-offset(root.page-slots[5])) < 1;
     in property <[float]> music-crest;
     in property <bool> music-playing: false;
     in property <bool> music-has-track: false;
@@ -170,7 +193,9 @@ export component GlanceApp inherits Window {
     private property <float> page-clock: 1.0;
     private property <duration> page-clock-time: 0ms;
     // Visible slot of each dashboard page (-1000 while hidden).
-    in property <[int]> page-slots: [0, 2, 3, 4, 5, 1, 6, 7, 8, 9];
+    in property <[int]> page-slots: [0, 2, 3, 4, 5, 1, 6, 8, 9, 10, 7];
+    // Pages shown. They sit on a ring: past the last one comes the first.
+    in property <int> page-count: 11;
     // Background art switch for each page, in the same order.
     in property <[bool]> page-art: [true, true, true, true, true, true, true, true, true, true, true];
     in-out property <bool> page-dragging: false;
@@ -178,9 +203,19 @@ export component GlanceApp inherits Window {
 
     animate page-clock { duration: root.page-clock-time; easing: linear; }
 
+    /// The shorter way round the ring for a distance in pages.
+    pure function around(distance: float) -> float {
+        root.page-count < 2 ? distance : distance - root.page-count * round(distance / root.page-count)
+    }
+
+    /// Distance of the page in `slot` from the middle of the screen, in pages.
+    pure function slot-offset(slot: int) -> float {
+        slot < 0 ? -1000 : root.around(slot - root.page-position)
+    }
+
     /// Lets the page settle at `slot`, moving on at `speed` slots per second.
     public function page-settle(slot: float, speed: float) {
-        root.page-offset = root.page-position - slot;
+        root.page-offset = root.around(root.page-position - slot);
         // Faster than this would overshoot and show what lies beyond the page.
         root.page-speed = root.page-offset < 0
             ? min(speed, -root.page-stiffness * root.page-offset)
@@ -201,6 +236,51 @@ export component GlanceApp inherits Window {
         root.page-speed = 0.0;
         root.page-rest = slot;
         root.page-dragging = false;
+    }
+
+    // Going Home: the page follows the finger up and flies off, with Home already behind it.
+    in-out property <int> lift-page: -1;
+    in-out property <float> lift-drag: 0;
+    in-out property <bool> lift-held: false;
+    in-out property <length> lift-drag-x: 0px;
+    // After the release: 1 to 0 on the way back, or 0 to 1 on the way Home.
+    private property <float> lift-back: 0;
+    private property <float> lift-fly: 1;
+    private property <duration> lift-back-time: 0ms;
+    private property <duration> lift-fly-time: 0ms;
+    animate lift-back { duration: root.lift-back-time; easing: cubic-bezier(0.32, 0.72, 0, 1); }
+    animate lift-fly { duration: root.lift-fly-time; easing: cubic-bezier(0.32, 0.72, 0, 1); }
+    private property <float> lift-hold: root.lift-held ? 1 : root.lift-back;
+    private property <bool> lifting: root.lift-page > 0
+        && (root.lift-held || (root.lift-back > 0.002 && root.lift-fly < 0.998));
+
+    pure function card-offset(page: int) -> float {
+        root.lifting && (page == 0 || page == root.lift-page) ? 0 : root.slot-offset(root.page-slots[page])
+    }
+    pure function card-lift(page: int) -> float {
+        root.lifting && page == root.lift-page ? root.lift-drag * root.lift-hold : 0
+    }
+    pure function card-lift-x(page: int) -> length {
+        root.lifting && page == root.lift-page ? root.lift-drag-x * root.lift-hold : 0px
+    }
+    pure function card-fly(page: int) -> float {
+        root.lifting && page == root.lift-page && !root.lift-held ? root.lift-fly : 0
+    }
+
+    /// Lets go of the lifted page: it shrinks away while Home comes forward, or it falls back.
+    public function lift-settle(home: bool) {
+        root.lift-back-time = 0ms;
+        root.lift-fly-time = 0ms;
+        root.lift-back = 1;
+        root.lift-fly = 0;
+        root.lift-held = false;
+        if (home) {
+            root.lift-fly-time = 480ms;
+            root.lift-fly = 1;
+        } else {
+            root.lift-back-time = 340ms;
+            root.lift-back = 0;
+        }
     }
     in property <length> extra-inset-left: 0px;
     in property <length> extra-inset-right: 0px;
@@ -289,24 +369,42 @@ export component GlanceApp inherits Window {
     in property <bool> config-busy: false;
     in property <bool> config-twelve-hour: true;
     in property <bool> config-nepali-digits: false;
-    in property <string> config-theme: "Auto";
-    in property <string> config-refresh-interval: "5 min";
+    in property <int> config-theme: 0;
+    in property <int> config-refresh-every: 1;
+    in property <bool> config-night-clock: true;
+    in property <bool> config-lock-clock: true;
+    callback config-toggle-lock-clock();
+    in property <bool> config-cycle-pages: true;
+    in property <int> config-cycle-every: 1;
+    in property <string> config-stay-on;
+    in property <string> config-stay-on-name: "Off";
+    in property <[SourceRow]> config-sources: [];
+    in property <[string]> config-computers: [];
+    callback config-pick-source(int, int);
+    in-out property <int> config-group <=> config.group;
+    in-out property <string> config-sub <=> config.sub;
+    /// One step back inside Settings; false when it is at its first page.
+    public function config-back() -> bool { config.back() }
+    in property <string> shortcuts-target: "Connect a PC by USB";
+    in property <bool> shortcuts-ready: false;
+    callback config-toggle-night();
+    callback config-toggle-cycle();
+    callback config-pick-cycle(int);
+    callback config-pick-stay(string);
     in property <[SettingsPlace]> config-places: [];
     in property <[SettingsPlace]> config-results: [];
-    // Pages on the dashboard, and the ones hidden from it.
     in property <[SettingsPageRow]> config-pages: [];
-    in property <[SettingsPageRow]> config-hidden-pages: [];
+    in property <int> config-pages-shown: 0;
     callback config-toggle-clock();
     callback config-toggle-nepali();
-    callback config-cycle-theme();
-    callback config-cycle-refresh();
+    callback config-pick-theme(int);
+    callback config-pick-refresh(int);
     callback refresh-page(int);
     callback config-use-current();
     callback config-use-fixed();
     callback config-refresh-weather();
     callback config-place-home(int);
     callback config-place-up(int);
-    callback config-place-down(int);
     callback config-place-delete(int);
     callback config-search(string);
     callback config-add-result(int);
@@ -501,7 +599,7 @@ export component GlanceApp inherits Window {
         y: 0;
         width: 100%;
         height: 100%;
-        visible: root.page-index != 9 && !root.config-open;
+        visible: !(root.page-index == 9 && root.custom-editing) && !root.config-open;
         pointer-event(event) => {
             if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
                 root.pointer-down(self.mouse-x, self.mouse-y);
@@ -521,7 +619,8 @@ export component GlanceApp inherits Window {
     }
 
     card-0 := PageCard {
-        offset: root.page-slots[0] - root.page-position;
+        offset: root.card-offset(0);
+        behind: !root.lifting ? 0 : root.lift-held ? 1 : 1 - root.lift-fly;
         HomePage {
             show-art: root.page-art[0];
             x: 0;
@@ -543,6 +642,8 @@ export component GlanceApp inherits Window {
             home-cond: root.home-cond;
             home-mood: root.home-mood;
             home-detail: root.home-detail;
+            home-date: root.home-date;
+            feed: root.home-feed;
             phase: root.home-phase;
             open-settings => { root.config-open = true; }
             refresh-requested => { root.refresh-page(0); }
@@ -550,7 +651,10 @@ export component GlanceApp inherits Window {
     }
 
     card-2 := PageCard {
-        offset: root.page-slots[2] - root.page-position;
+        offset: root.card-offset(2);
+        lift: root.card-lift(2);
+        lift-x: root.card-lift-x(2);
+        fly: root.card-fly(2);
         world-page := WorldPage {
             show-art: root.page-art[2];
             x: 0;
@@ -592,13 +696,16 @@ export component GlanceApp inherits Window {
             world-city-lines: root.world-city-lines;
             world-pointer: root.world-pointer;
             world-cities: root.world-cities;
-            open-places => { root.config-open = true; }
+            open-places => { config.open-clocks(); root.config-open = true; }
             refresh-requested => { root.refresh-page(2); }
         }
     }
 
     card-8 := PageCard {
-        offset: root.page-slots[8] - root.page-position;
+        offset: root.card-offset(8);
+        lift: root.card-lift(8);
+        lift-x: root.card-lift-x(8);
+        fly: root.card-fly(8);
         focus-page := FocusPage {
             show-art: root.page-art[8];
             x: 0;
@@ -622,7 +729,10 @@ export component GlanceApp inherits Window {
     }
 
     card-3 := PageCard {
-        offset: root.page-slots[3] - root.page-position;
+        offset: root.card-offset(3);
+        lift: root.card-lift(3);
+        lift-x: root.card-lift-x(3);
+        fly: root.card-fly(3);
         usages-page := UsagesPage {
             show-art: root.page-art[3];
             x: 0;
@@ -653,7 +763,10 @@ export component GlanceApp inherits Window {
     }
 
     card-4 := PageCard {
-        offset: root.page-slots[4] - root.page-position;
+        offset: root.card-offset(4);
+        lift: root.card-lift(4);
+        lift-x: root.card-lift-x(4);
+        fly: root.card-fly(4);
         ShipPage {
             show-art: root.page-art[4];
             x: 0;
@@ -678,7 +791,10 @@ export component GlanceApp inherits Window {
     }
 
     card-5 := PageCard {
-        offset: root.page-slots[5] - root.page-position;
+        offset: root.card-offset(5);
+        lift: root.card-lift(5);
+        lift-x: root.card-lift-x(5);
+        fly: root.card-fly(5);
         MusicPage {
             show-art: root.page-art[5];
             x: 0;
@@ -705,17 +821,20 @@ export component GlanceApp inherits Window {
             music-has-cover: root.music-has-cover;
             music-ambient: root.music-ambient;
             phase: root.home-phase;
-            music-prev => { root.music-prev(); }
-            music-play => { root.music-play(); }
-            music-next => { root.music-next(); }
-            music-volume-down => { root.music-volume-down(); }
-            music-volume-up => { root.music-volume-up(); }
+            music-prev => { root.touched(); root.music-prev(); }
+            music-play => { root.touched(); root.music-play(); }
+            music-next => { root.touched(); root.music-next(); }
+            music-volume-down => { root.touched(); root.music-volume-down(); }
+            music-volume-up => { root.touched(); root.music-volume-up(); }
             refresh-requested => { root.refresh-page(5); }
         }
     }
 
     card-6 := PageCard {
-        offset: root.page-slots[6] - root.page-position;
+        offset: root.card-offset(6);
+        lift: root.card-lift(6);
+        lift-x: root.card-lift-x(6);
+        fly: root.card-fly(6);
         SystemPage {
             show-art: root.page-art[6];
             x: 0;
@@ -753,7 +872,10 @@ export component GlanceApp inherits Window {
     }
 
     card-7 := PageCard {
-        offset: root.page-slots[7] - root.page-position;
+        offset: root.card-offset(7);
+        lift: root.card-lift(7);
+        lift-x: root.card-lift-x(7);
+        fly: root.card-fly(7);
         ShortcutsPage {
             show-art: root.page-art[7];
             x: 0;
@@ -766,7 +888,9 @@ export component GlanceApp inherits Window {
             inset-bottom: root.safe-b;
             phase: root.home-phase;
             items: root.shortcut-items;
-            action(id) => { root.shortcut-action(id); }
+            target: root.shortcuts-target;
+            ready: root.shortcuts-ready;
+            action(id) => { root.touched(); root.shortcut-action(id); }
             open-apps => { root.open-app-drawer(); }
             // The swipe moves and shrinks the page, so map them back to keep the
             // forwarded pointer coordinates in root space.
@@ -777,8 +901,37 @@ export component GlanceApp inherits Window {
         }
     }
 
+    PageCard {
+        offset: root.card-offset(10);
+        lift: root.card-lift(10);
+        lift-x: root.card-lift-x(10);
+        fly: root.card-fly(10);
+        LibraryPage {
+            show-art: root.page-art[10];
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            inset-left: root.safe-l;
+            inset-top: root.safe-t;
+            inset-right: root.safe-r;
+            inset-bottom: root.safe-b;
+            phase: root.home-phase;
+            summary: root.library-summary;
+            downloads: root.library-downloads;
+            days: root.library-days;
+            later: root.library-later;
+            recent: root.library-recent;
+            calendar-empty: root.library-calendar-empty;
+            refresh-requested => { root.refresh-page(10); }
+        }
+    }
+
     card-1 := PageCard {
-        offset: root.page-slots[1] - root.page-position;
+        offset: root.card-offset(1);
+        lift: root.card-lift(1);
+        lift-x: root.card-lift-x(1);
+        fly: root.card-fly(1);
         CalendarPage {
             show-art: root.page-art[1];
             x: 0;
@@ -814,7 +967,74 @@ export component GlanceApp inherits Window {
         }
     }
 
-    ConfigScreen {
+    // Back to Home from any other page, in a corner the page leaves free. Custom pages have their
+    // own button. It waits until the page has settled.
+    private property <float> ui-s: Tokens.ui-scale(root.width, root.height);
+    private property <length> home-size: Tokens.touch-size(root.ui-s);
+    private property <length> home-step: root.home-size + 8px * root.ui-s;
+    private property <length> home-edge: 16px * root.ui-s;
+    private property <length> box-w: min(root.width, root.height * 2.2222);
+    private property <bool> upright: root.width < root.height;
+    private property <length> home-right: root.width - root.safe-r - root.home-edge - root.home-size;
+    private property <length> home-bottom: root.height - root.safe-b - root.home-edge - root.home-size;
+    private property <bool> home-shown: root.page-index != 0 && root.page-index != 9 && !root.page-dragging && !root.lifting
+        && abs(root.slot-offset(root.page-slots[root.page-index])) < 0.02;
+    home-button := Rectangle {
+        // Left of the refresh button.
+        x: root.page-index == 5 || root.page-index == 3 || root.page-index == 10 ? root.home-right - root.home-step
+            : root.upright ? root.safe-l + root.home-edge
+            : root.page-index == 4 || root.page-index == 6 ? root.home-right - root.home-step
+            // Left of Accounts and refresh, and of All apps.
+            : root.page-index == 1 ? root.box-w * 0.82 - root.safe-r - root.home-step * 2
+            : root.page-index == 7 ? root.box-w * 0.80 - root.safe-r - root.home-step
+            : root.home-right;
+        y: root.page-index == 5 || root.page-index == 3 || root.page-index == 10 ? root.safe-t + root.home-edge
+            : root.upright || root.page-index == 2 ? root.home-bottom
+            : root.safe-t + root.home-edge;
+        width: root.home-size;
+        height: root.home-size;
+        visible: self.opacity > 0;
+        opacity: root.home-shown ? 1 : 0;
+        animate opacity { duration: root.home-shown ? 200ms : 0ms; easing: Tokens.ease-out; }
+        border-radius: self.width / 2;
+        background: home-touch.pressed ? #00000073 : #00000047;
+        border-width: 1px;
+        border-color: #ffffff40;
+        Path {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: parent.width * 0.42;
+            height: parent.height * 0.42;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: "M 2 11 L 12 2 L 22 11 M 5 9 L 5 21 L 10 21 L 10 14 L 14 14 L 14 21 L 19 21 L 19 9";
+            stroke: #ffffff;
+            stroke-width: 2px * root.ui-s;
+        }
+        home-touch := TouchArea {
+            accessible-role: button;
+            accessible-label: "Home";
+            clicked => { root.go-home(); }
+        }
+    }
+
+    // The bar that says the page can be swiped up to Home, where there is nowhere further to go.
+    Rectangle {
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - 6px * root.ui-s;
+        width: root.width * (root.upright ? 0.36 : 0.24);
+        height: 4.5px * root.ui-s;
+        border-radius: self.height / 2;
+        visible: self.opacity > 0;
+        opacity: root.page-index != 0 && !(root.page-index == 9 && root.custom-editing) ? 1 : 0;
+        animate opacity { duration: 240ms; easing: Tokens.ease-out; }
+        background: #ffffffd9;
+        // Seen on a bright picture too.
+        drop-shadow-blur: 4px * root.ui-s;
+        drop-shadow-color: #00000059;
+    }
+
+    config := ConfigScreen {
         phase: root.home-phase;
         x: 0;
         y: 0;
@@ -838,11 +1058,28 @@ export component GlanceApp inherits Window {
         twelve-hour: root.config-twelve-hour;
         nepali-digits: root.config-nepali-digits;
         theme: root.config-theme;
-        refresh-interval: root.config-refresh-interval;
+        refresh-every: root.config-refresh-every;
+        night-clock: root.config-night-clock;
+        lock-clock: root.config-lock-clock;
+        toggle-lock-clock => { root.config-toggle-lock-clock(); }
+        cycle-pages: root.config-cycle-pages;
+        cycle-every: root.config-cycle-every;
+        stay-on: root.config-stay-on;
+        stay-on-name: root.config-stay-on-name;
+        sources: root.config-sources;
+        computers: root.config-computers;
+        pick-source(use, computer) => { root.config-pick-source(use, computer); }
+        github-saved: root.keys-github-saved;
+        opencode-saved: root.keys-opencode-saved;
+        calendar-summary: root.accounts.length == 0 ? "" : root.accounts.length + (root.accounts.length == 1 ? " account" : " accounts");
+        toggle-night => { root.config-toggle-night(); }
+        toggle-cycle => { root.config-toggle-cycle(); }
+        pick-cycle(i) => { root.config-pick-cycle(i); }
+        pick-stay(id) => { root.config-pick-stay(id); }
         places: root.config-places;
         results: root.config-results;
         pages: root.config-pages;
-        hidden-pages: root.config-hidden-pages;
+        pages-shown: root.config-pages-shown;
         app-version: root.settings-app-version;
         licence-text: root.settings-licence-text;
         slint-notice: root.settings-slint-notice;
@@ -859,14 +1096,13 @@ export component GlanceApp inherits Window {
         set-default-home => { root.set-default-home(); }
         toggle-clock => { root.config-toggle-clock(); }
         toggle-nepali => { root.config-toggle-nepali(); }
-        cycle-theme => { root.config-cycle-theme(); }
-        cycle-refresh => { root.config-cycle-refresh(); }
+        pick-theme(i) => { root.config-pick-theme(i); }
+        pick-refresh(i) => { root.config-pick-refresh(i); }
         use-current => { root.config-use-current(); }
         use-fixed => { root.config-use-fixed(); }
         refresh-weather => { root.config-refresh-weather(); }
         place-home(i) => { root.config-place-home(i); }
         place-up(i) => { root.config-place-up(i); }
-        place-down(i) => { root.config-place-down(i); }
         place-delete(i) => { root.config-place-delete(i); }
         search(q) => { root.config-search(q); }
         add-result(i) => { root.config-add-result(i); }
@@ -1064,7 +1300,10 @@ export component GlanceApp inherits Window {
 
     // Without a place among the dots it still opens, straight in the middle.
     PageCard {
-        offset: root.page-index == 9 && root.page-slots[9] < 0 ? 0 : root.page-slots[9] - root.page-position;
+        offset: root.page-index == 9 && root.page-slots[9] < 0 ? 0 : root.card-offset(9);
+        lift: root.card-lift(9);
+        lift-x: root.card-lift-x(9);
+        fly: root.card-fly(9);
         CustomPageScreen {
             x: 0;
             y: 0;
@@ -1142,7 +1381,7 @@ export component GlanceApp inherits Window {
         remove-key(kind) => { root.keys-remove(kind); }
     }
 
-    // Last child, so it opens on top of every page and overlay.
+    // After the others, so it opens on top of every page and overlay.
     ProvisionPage {
         phase: root.home-phase;
         visible: root.provision-open;
@@ -1163,5 +1402,22 @@ export component GlanceApp inherits Window {
         waiting: root.provision-waiting;
         save => { root.provision-save(); }
         decline => { root.provision-decline(); }
+    }
+
+    // Above even that: a dark room wants nothing but the time.
+    if root.night-open : NightClock {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        hh: root.home-hh;
+        mm: root.home-mm;
+        weekday: root.home-day-name;
+        date: root.home-date;
+        np-date: root.home-np-day + " " + root.home-np-month-year;
+        bright: root.night-bright;
+        shift-x: root.night-shift-x;
+        shift-y: root.night-shift-y;
+        woken => { root.night-woken(); }
     }
 }

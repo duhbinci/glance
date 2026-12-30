@@ -49,7 +49,7 @@ Fields are camelCase, times are Unix milliseconds, and an unknown value is null.
 // downloads
 {"configured":true,"downBps":0,"upBps":0,"active":[{"name":"","progress":0.5,"downBps":0,"etaSec":null,"state":"downloading"}],"error":null}
 // activity / upcoming
-{"items":[{"title":"","sub":"","at":0,"kind":"tv|movie|err","source":"sonarr|radarr"}]}
+{"items":[{"title":"","sub":"","at":0,"kind":"tv|movie|err","source":"sonarr|radarr","anime":false,"premiere":false}]}
 // ai.claude
 {"label":"server","at":0,"fiveHour":{"pct":23.5,"resetsAt":0},"weekly":{"pct":40,"resetsAt":0}}
 // ai.codex
@@ -77,6 +77,13 @@ while wanted, TTL 90 s. `activity` lists recent grabs/imports (`/api/v3/history`
 lists calendar items (`/api/v3/calendar`). `kind` is `tv` for Sonarr, `movie` for Radarr and `err`
 for an entry that could not be read; `source` names the server that produced the item. `at` is
 the event or air time. `sub` is a short second line (episode code, quality or status).
+
+`upcoming` holds every episode of the next 7 days, then only season premieres (180 days ahead) and
+movies (365 days ahead), 40 entries at most. Episodes of one show released together are one entry
+("S02E01 · One +7 more"). `anime` is Sonarr's series type; `premiere` marks the first episode of a
+season, specials excluded. A movie is listed at its next release date with "In cinemas", "Digital"
+or "Disc" in `sub`; movies that are already in the library are left out. Sonarr is asked for 30
+days at a time, because it sends the whole series with every episode.
 
 ### `ai.claude` (WP-B3)
 
@@ -264,3 +271,17 @@ WantedBy=multi-user.target
   home; move the tap folder or set `tap_file` if the home directory is hidden.
 - The Docker socket is not needed by the helper itself, only by the socket proxy; without Docker,
   point `modules.docker.url` at a proxy or leave the section out.
+
+## Mac
+
+The same program runs on a Mac, inside `Glance Helper.app` (`mac/`). Differences:
+
+- Settings are in `~/Library/Application Support/Glance Helper/config.toml`, written on the first
+  start, with the data folder beside it. The log is `~/Library/Logs/Glance Helper.log`.
+- `system` reads `top`, `vm_stat`, `netstat` and `sysctl`; `[modules.system]` accepts `disks`,
+  while `proc`, `sys` and `interface` have no effect. There is no temperature.
+- `[modules.media]` shares what Music or Spotify plays (topic `media`, with the usual actions).
+  Covers and loudness are not sent. macOS asks once per player for permission to control it.
+- Every other section above works as on Linux.
+
+`mac/package.sh` makes the `.dmg`; `linux/package.sh` makes the Linux archives.

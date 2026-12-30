@@ -92,15 +92,8 @@ impl RefreshSettings {
             .clamp(Self::MIN_MINUTES, Self::MAX_MINUTES)
     }
 
-    /// Moves to the next interval, wrapping back to the minimum after the maximum.
-    pub fn next(&mut self) {
-        let next = self.effective_minutes() + 1;
-        self.interval_minutes = if next > Self::MAX_MINUTES {
-            Self::MIN_MINUTES
-        } else {
-            next
-        };
-    }
+    /// Choices offered in Settings.
+    pub const MINUTES: [u32; 6] = [1, 5, 10, 15, 30, 60];
 }
 
 /// Whether Home uses a fixed saved place or the phone's approximate current location.
@@ -334,8 +327,116 @@ pub fn default_places() -> Vec<SavedPlace> {
     ]
 }
 
+/// A part of the dashboard that reads from, or acts on, one of the paired computers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Purpose {
+    /// The Music page and its buttons.
+    Music,
+    /// The Shortcuts page.
+    Shortcuts,
+    /// Claude and Codex usage.
+    Usage,
+    /// Downloads and the calendar of shows and movies.
+    Library,
+}
+
+impl Purpose {
+    /// Every purpose, in the order Settings lists them.
+    pub const ALL: [Self; 4] = [Self::Music, Self::Shortcuts, Self::Usage, Self::Library];
+
+    /// Name in Settings.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Music => "Music",
+            Self::Shortcuts => "Shortcuts",
+            Self::Usage => "AI usage",
+            Self::Library => "Library",
+        }
+    }
+}
+
+/// The computer chosen for each purpose, by helper id; empty picks one automatically.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SourceSettings {
+    /// For [`Purpose::Music`].
+    pub music: String,
+    /// For [`Purpose::Shortcuts`].
+    pub shortcuts: String,
+    /// For [`Purpose::Usage`].
+    pub usage: String,
+    /// For [`Purpose::Library`].
+    pub library: String,
+}
+
+impl SourceSettings {
+    /// The chosen helper id; empty for automatic.
+    pub fn get(&self, purpose: Purpose) -> &str {
+        match purpose {
+            Purpose::Music => &self.music,
+            Purpose::Shortcuts => &self.shortcuts,
+            Purpose::Usage => &self.usage,
+            Purpose::Library => &self.library,
+        }
+    }
+
+    /// Chooses a helper by id; empty for automatic.
+    pub fn set(&mut self, purpose: Purpose, helper: String) {
+        *match purpose {
+            Purpose::Music => &mut self.music,
+            Purpose::Shortcuts => &mut self.shortcuts,
+            Purpose::Usage => &mut self.usage,
+            Purpose::Library => &mut self.library,
+        } = helper;
+    }
+}
+
+/// What the dashboard does while nobody touches it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IdleSettings {
+    /// Dims the screen to a plain clock in a dark room.
+    pub night_clock: bool,
+    /// Shows the clock in place of the lock screen.
+    pub lock_clock: bool,
+    /// Moves on to the next page by itself.
+    pub cycle_pages: bool,
+    /// Seconds each page stays while cycling.
+    pub cycle_seconds: u32,
+    /// Page id to stay on instead of cycling; empty for none.
+    pub stay_on: String,
+}
+
+impl Default for IdleSettings {
+    fn default() -> Self {
+        Self {
+            night_clock: true,
+            lock_clock: true,
+            cycle_pages: true,
+            cycle_seconds: 15,
+            stay_on: String::new(),
+        }
+    }
+}
+
+impl IdleSettings {
+    /// Choices offered for [`Self::cycle_seconds`].
+    pub const SECONDS: [u32; 6] = [10, 15, 30, 60, 120, 300];
+
+    /// Seconds each page stays, within a sensible range.
+    pub fn effective_seconds(&self) -> u32 {
+        self.cycle_seconds.clamp(5, 3600)
+    }
+
+    /// The page to stay on, unless none is chosen or it is hidden.
+    pub fn pinned<'a>(&'a self, pages: &PageSettings) -> Option<&'a str> {
+        let id = self.stay_on.as_str();
+        (PAGE_IDS.contains(&id) && !pages.is_hidden(id)).then_some(id)
+    }
+}
+
 /// Dashboard page ids, in swipe order.
-pub const PAGE_IDS: [&str; 10] = [
+pub const PAGE_IDS: [&str; 11] = [
     "home",
     "music",
     "calendar",
@@ -343,6 +444,7 @@ pub const PAGE_IDS: [&str; 10] = [
     "claude",
     "ship",
     "system",
+    "library",
     "shortcuts",
     "focus",
     "custom",
@@ -416,6 +518,10 @@ pub struct AppSettings {
     pub current_location: Option<GeoPoint>,
     /// Dashboard page show/hide and art preferences.
     pub pages: PageSettings,
+    /// Night clock and page cycling.
+    pub idle: IdleSettings,
+    /// Which paired computer serves what.
+    pub sources: SourceSettings,
 }
 
 impl Default for AppSettings {
@@ -431,6 +537,8 @@ impl Default for AppSettings {
             location_mode: LocationMode::Fixed,
             current_location: None,
             pages: PageSettings::default(),
+            idle: IdleSettings::default(),
+            sources: SourceSettings::default(),
         }
     }
 }
@@ -763,6 +871,8 @@ fn render_settings(settings: &AppSettings) -> Result<Vec<u8>, SettingsError> {
         current_location: Option<GeoPoint>,
         pages: &'a PageSettings,
         refresh: &'a RefreshSettings,
+        idle: &'a IdleSettings,
+        sources: &'a SourceSettings,
     }
     let mut bytes = serde_json::to_vec_pretty(&Document {
         schema: CURRENT_SCHEMA,
@@ -775,6 +885,8 @@ fn render_settings(settings: &AppSettings) -> Result<Vec<u8>, SettingsError> {
         current_location: settings.current_location,
         pages: &settings.pages,
         refresh: &settings.refresh,
+        idle: &settings.idle,
+        sources: &settings.sources,
     })
     .map_err(|error| SettingsError::Io {
         message: error.to_string(),
@@ -947,6 +1059,9 @@ mod tests {
         changed.updates.manifest_url = "https://updates.example/manifest.json".to_owned();
         changed.updates.last_checked = Some("2026-12-16T12:00:00Z".to_owned());
         changed.refresh.interval_minutes = 17;
+        changed.idle.cycle_seconds = 30;
+        changed.sources.music = "h0123456789abcdef".to_owned();
+        changed.idle.stay_on = "library".to_owned();
         store.save(changed.clone()).unwrap();
 
         let reopened = SettingsStore::open(&dir).unwrap();
@@ -1055,18 +1170,37 @@ mod tests {
     }
 
     #[test]
-    fn refresh_interval_is_clamped_and_wraps() {
+    fn a_hidden_or_unknown_page_is_not_pinned() {
+        let mut pages = PageSettings::default();
+        pages.toggle_hidden("music");
+        let mut idle = IdleSettings::default();
+        assert_eq!(idle.pinned(&pages), None);
+        for (id, pinned) in [("calendar", Some("calendar")), ("music", None), ("x", None)] {
+            idle.stay_on = id.to_owned();
+            assert_eq!(idle.pinned(&pages), pinned);
+        }
+        idle.cycle_seconds = 0;
+        assert_eq!(idle.effective_seconds(), 5);
+    }
+
+    #[test]
+    fn each_purpose_keeps_its_own_computer() {
+        let mut sources = SourceSettings::default();
+        sources.set(Purpose::Music, "a".to_owned());
+        assert_eq!(sources.get(Purpose::Music), "a");
+        assert_eq!(sources.get(Purpose::Library), "");
+        sources.set(Purpose::Music, String::new());
+        assert_eq!(sources, SourceSettings::default());
+    }
+
+    #[test]
+    fn refresh_interval_is_clamped() {
         let mut refresh = RefreshSettings {
             interval_minutes: 0,
         };
         assert_eq!(refresh.effective_minutes(), RefreshSettings::MIN_MINUTES);
         refresh.interval_minutes = 999;
         assert_eq!(refresh.effective_minutes(), RefreshSettings::MAX_MINUTES);
-        refresh.interval_minutes = 60;
-        refresh.next();
-        assert_eq!(refresh.interval_minutes, RefreshSettings::MIN_MINUTES);
-        refresh.next();
-        assert_eq!(refresh.interval_minutes, 2);
         let parsed: AppSettings =
             serde_json::from_str(r#"{"schema":3,"clock":{},"updates":{}}"#).unwrap();
         assert_eq!(parsed.refresh, RefreshSettings::default());

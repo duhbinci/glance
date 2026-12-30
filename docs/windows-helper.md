@@ -137,7 +137,7 @@ The first sample after start may have null `cpuPercent` and rates.
 
 The Windows helper is a tray app with no command line (`#![windows_subsystem = "windows"]`). It
 looks and behaves like Image64's tray: an icon in the notification area, a right-click menu, and
-one window with tabs that hides instead of closing.
+one window with a side bar that hides instead of closing.
 
 - **Start.** Run `glance-helper.exe`. "Start with Windows" (HKCU Run, value `"<exe>" --tray`) is
   turned on the first time it runs. Only one copy runs per Windows session (named mutex
@@ -146,7 +146,7 @@ one window with tabs that hides instead of closing.
   same as no flag.
 - **Files.** Data folder `%LOCALAPPDATA%\Glance\helper` (pairings, aliases, lock). Config
   `%APPDATA%\Glance\helper.toml`, created with defaults on first run and written by the Settings
-  tab: `name` (default computer name), `port` (default 47801), `adb` (path, default `adb` on PATH),
+  page: `name` (default computer name), `port` (default 47801), `adb` (path, default `adb` on PATH),
   `adb_enabled`, `paused`, `claude_tap_file`, `codex_sessions_dir` (set by hand), and `[modules] media` / `system`.
 - **What it runs.** The helper listens on `127.0.0.1:<port>` only (USB only: no mDNS, no LAN
   address) with the `media` and `system` modules (a module that fails to start is logged and
@@ -157,65 +157,61 @@ one window with tabs that hides instead of closing.
 
 ### Tray icon and menu
 
-The icon is a periwinkle rounded square with a small white display. Its tooltip reads
+The icon comes from `assets/icons` like those of the other apps. Its tooltip reads
 "Glance Helper – N phones · USB ok/off" (N connected phones; "· paused" when sharing is paused).
-Double-click opens the window. The right-click menu:
+A click opens the window. The right-click menu:
 
 | Item | What it does |
 | --- | --- |
 | **Open Glance Helper** (default) | Opens the window |
-| Pair a phone… | Opens the Pair tab |
-| Send secret… | Opens the Send secret tab |
+| Pair a phone… | Opens the Pair a phone page |
+| Send secret… | Opens the Send a secret page |
 | USB (adb reverse), check item | Turns the `adb reverse` loop on or off (saved in the config) |
 | Phone: connected via USB / not connected | Status line (disabled) |
 | Pause sharing, check item | Stops listening and drops phone connections until unchecked (saved in the config) |
 | Start with Windows, check item | Adds or removes the HKCU Run entry |
-| Settings… | Opens the Settings tab |
-| Open logs | Opens the Logs tab |
+| Settings… | Opens the Settings page |
+| Open logs | Opens the Log page |
 | Open config folder | Opens `%APPDATA%\Glance` in Explorer |
 | Exit | Stops the helper (waits up to 10 s) and removes the icon |
 
 ### Window
 
-About 960×640, centred, per-monitor DPI aware, with a dark title bar and dark lists when Windows
-uses dark mode for apps. A status line at the bottom shows the listen address, the adb state and
-whether sharing is paused (plus the last error). Escape or the close button hides the window.
+Drawn by Slint (`windows/ui/helper.slint`, filled by `windows/src/ui/window.rs`), in light or dark
+like Windows. The side bar lists the pages; the card under it says whether the helper is sharing,
+what the USB connection does or the last error, and has **Pause sharing**. Escape or the close
+button hides the window. `GLANCE_HELPER_PREVIEW=<folder> cargo test -p glance-helper-windows`
+writes a picture of every page to that folder.
 
-- **Devices.** Paired phones with Name, Status (connected / offline), Permissions and Secrets
-  (yes / no), with details of the selected phone on the right. **Rename** (or double-click) edits
-  the name in place; it is a local alias on this PC only (`aliases.json`), and an empty name
-  removes it. **Revoke…** asks first, then unpairs the phone and drops its connections.
-  **Refresh** redraws the list (it also updates by itself every 2 s).
-- **Pair.** See the pairing flow below.
-- **Send secret.** Choose the target ("All phones that can receive secrets", or one phone paired
-  with that grant) and the kind: OpenCode Go API key, GitHub token, Calendar link (ICS), CalDAV
-  account (adds Server and Username), Claude key, or Other (Name is then the identifier, for
-  example `weather.api-key`). Otherwise Name is an optional label shown on the phone. Type the
-  value in the masked field ("Show" reveals it), tick "Replace existing" to overwrite a stored
-  value, and click **Send**. The field is cleared at once; Send stays disabled until every phone
-  has answered (up to two minutes). The list shows each phone's answer: Stored, Declined on phone,
-  Phone can't receive secrets – re-pair with 'Can receive secrets', Not connected, or No answer.
-- **Settings.** Helper name, port, adb path (Browse…), Claude tap file (Browse…), and check boxes
-  for the media module, the system module, USB (adb reverse) and Start with Windows. **Save**
-  validates, writes `helper.toml` and restarts the helper with it; errors show next to the
-  button. If the helper could not start (for example because the port is taken), the window opens
-  on this tab and Save starts it.
-- **Logs.** The last 2000 log lines in Consolas, appended live. Copy all, Clear, and Open log
-  folder (the data folder; the log itself is kept in memory only).
+- **Phones.** Paired phones with their connection and what they may do. **Rename** sets a local
+  alias on this PC only (`aliases.json`); an empty name brings back the phone's own. **Unpair** asks first,
+  then removes the phone and drops its connections.
+- **Pair a phone.** See the pairing flow below.
+- **Send a secret.** Choose the target (all phones that receive secrets, or one of them) and the
+  kind: OpenCode Go API key, GitHub token, Calendar link (ICS), CalDAV account (adds Server and
+  Username), Claude key, or Other (Name is then the identifier, for example `weather.api-key`).
+  Otherwise Name is an optional label shown on the phone. The value is masked unless shown, and is
+  cleared as soon as it is sent; **Send** stays off until every phone has answered (up to two
+  minutes). Each phone's answer is listed.
+- **Stored secrets.** Names with the last four characters. Showing one asks Windows Hello.
+- **Settings.** Switches for music, system load, USB and Start with Windows; name, port, adb path
+  and Claude usage file. **Save** validates, writes `helper.toml` and restarts the helper with it.
+  If the helper could not start (for example because the port is taken), the window opens on this
+  page and Save starts it.
+- **Log.** The last 2000 lines, newest first. Copy all, Clear, and Open folder (the data folder; the
+  log itself is kept in memory only).
 
 ### Pairing flow
 
-1. Connect the phone with a USB cable. The status line shows "adb: 1 phone forwarded".
-2. Open **Pair a phone…** and choose what the phone may do: "Allow music controls" (on by
-   default), "Allow actions", and **"Can receive secrets"** (off by default). "Can receive
-   secrets" lets this PC send API keys, tokens, calendar links and CalDAV logins with **Send
-   secret**; the phone still asks before storing each one. The phone can always view figures. To
-   change these later, revoke the phone and pair again.
-3. Click **Show pairing code**. The tab shows a large QR code, the 12-character code
-   (`XXXX-XXXX-XXXX`), the address `127.0.0.1:<port>` and a countdown to expiry. Scan the QR in
-   Glance on the phone, or type the code and address. **Cancel** closes the code.
-4. When the phone pairs, the tab shows "Paired with <name>" and resets, and the phone appears in
-   Devices. The code is shown on screen only and is never logged.
+1. Connect the phone with a USB cable. The side bar shows "1 phone on USB".
+2. Open **Pair a phone** and choose what the phone may do: Music, Shortcuts, and **Receive
+   secrets** (off by default), which lets this PC send API keys, tokens, calendar links and CalDAV
+   logins; the phone still asks before storing each one. The phone can always view figures. To
+   change these later, unpair the phone and pair again.
+3. Click **Show pairing code**. The page shows a QR code, the code, the address
+   `127.0.0.1:<port>` and a countdown to expiry. Scan the QR in Glance on the phone, or type the
+   code and address. **Cancel** closes the code.
+4. When the phone pairs, the page shows "Paired with <name>" and the phone appears under Phones. The code is shown on screen only and is never logged.
 
 ## Phone (phone)
 

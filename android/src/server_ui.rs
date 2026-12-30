@@ -5,8 +5,9 @@
 
 use std::sync::Arc;
 
+use glance_core::settings::{Purpose, SourceSettings};
 use glance_protocol::Permissions;
-use slint::{ModelRc, SharedString, VecModel};
+use slint::{Model, ModelRc, SharedString, VecModel};
 
 use crate::GlanceApp;
 use crate::cli::Options;
@@ -16,6 +17,7 @@ use crate::pairing_store::PairingStore;
 use crate::server_model::placeholder_server_view;
 use crate::ui::{
     ServerContainerRow, ServerDiscoveredRow, ServerDownloadRow, ServerHelperRow, ServerMediaRow,
+    SourceRow,
 };
 
 /// Owns the helper manager and copies its state to the Slint pages.
@@ -23,6 +25,8 @@ pub struct ServerRuntime {
     manager: Option<HelperManager>,
     fallback: ManagerSnapshot,
     covers: CoverLoader,
+    /// What the Library page shows, to leave it alone until something changes.
+    library: std::cell::RefCell<Option<crate::library::LibraryView>>,
 }
 
 impl ServerRuntime {
@@ -34,6 +38,7 @@ impl ServerRuntime {
                 manager: None,
                 fallback,
                 covers: CoverLoader::default(),
+                library: std::cell::RefCell::default(),
             };
         }
         let data_dir = options
@@ -59,6 +64,7 @@ impl ServerRuntime {
                     manager: None,
                     fallback,
                     covers: CoverLoader::default(),
+                    library: std::cell::RefCell::default(),
                 };
             }
         };
@@ -75,6 +81,7 @@ impl ServerRuntime {
             manager: Some(manager),
             fallback,
             covers: CoverLoader::default(),
+            library: std::cell::RefCell::default(),
         }
     }
 
@@ -91,10 +98,73 @@ impl ServerRuntime {
             .unwrap_or_else(|| self.fallback.clone())
     }
 
+    /// Lists the paired computers and which of them serves what in Settings.
+    pub fn show_sources(&self, ui: &GlanceApp, sources: &SourceSettings) {
+        let snapshot = self.snapshot();
+        let row = |name: &str, chosen: Option<usize>, automatic: bool| SourceRow {
+            name: name.into(),
+            computer: chosen
+                .and_then(|index| snapshot.helpers.get(index))
+                .map_or(
+                    if automatic {
+                        "Automatic"
+                    } else {
+                        "None paired"
+                    },
+                    |helper| helper.name.as_str(),
+                )
+                .into(),
+            chosen: chosen
+                .and_then(|index| i32::try_from(index).ok())
+                .unwrap_or(-1),
+            automatic,
+        };
+        let mut rows: Vec<SourceRow> = Purpose::ALL
+            .into_iter()
+            .map(|purpose| {
+                let chosen = snapshot
+                    .helpers
+                    .iter()
+                    .position(|helper| helper.id == sources.get(purpose));
+                row(purpose.label(), chosen, true)
+            })
+            .collect();
+        // The System and Server pages follow the selected computer, as their own picker does.
+        rows.push(row(
+            "System",
+            (!snapshot.helpers.is_empty()).then_some(snapshot.selected_index),
+            false,
+        ));
+        let shown = ui.get_config_sources();
+        if shown.row_count() != rows.len() || shown.iter().zip(&rows).any(|(old, new)| old != *new)
+        {
+            ui.set_config_sources(ModelRc::new(VecModel::from(rows)));
+        }
+        let names: Vec<SharedString> = snapshot
+            .helpers
+            .iter()
+            .map(|helper| helper.name.as_str().into())
+            .collect();
+        let shown = ui.get_config_computers();
+        if shown.row_count() != names.len() || shown.iter().zip(&names).any(|(old, new)| old != new)
+        {
+            ui.set_config_computers(ModelRc::new(VecModel::from(names)));
+        }
+    }
+
     /// Copies the current state into the Slint properties.
     pub fn sync_to_ui(&self, ui: &GlanceApp, zone: &str) {
         let snapshot = self.snapshot();
         apply_snapshot(ui, &snapshot);
+        let library = crate::library::LibraryView::build(
+            &snapshot.library,
+            glance_core::Timestamp::now(),
+            zone,
+        );
+        if self.library.borrow().as_ref() != Some(&library) {
+            library.apply(ui);
+            self.library.replace(Some(library));
+        }
         // Without a live manager the Music page keeps its local state; resetting
         // it from the empty fallback every tick would wipe it.
         if self.manager.is_some() {
@@ -144,6 +214,32 @@ impl ServerRuntime {
     }
 }
 
+/// Sample computers for design checks.
+pub fn preview_sources(ui: &GlanceApp) {
+    let rows = [
+        ("Music", "Automatic", -1),
+        ("Shortcuts", "Automatic", -1),
+        ("AI usage", "Desk PC", 0),
+        ("Library", "Automatic", -1),
+        ("System", "Home server", 1),
+    ];
+    ui.set_config_sources(ModelRc::new(VecModel::from(
+        rows.map(|(name, computer, chosen)| SourceRow {
+            name: name.into(),
+            computer: computer.into(),
+            chosen,
+            automatic: name != "System",
+        })
+        .to_vec(),
+    )));
+    ui.set_config_computers(ModelRc::new(VecModel::from(vec![
+        SharedString::from("Desk PC"),
+        "Home server".into(),
+    ])));
+    ui.set_shortcuts_ready(true);
+    ui.set_shortcuts_target("Desk PC".into());
+}
+
 fn standalone_snapshot(status: &str) -> ManagerSnapshot {
     ManagerSnapshot {
         helpers: Vec::new(),
@@ -152,11 +248,13 @@ fn standalone_snapshot(status: &str) -> ManagerSnapshot {
         selected_index: 0,
         selected_count: 0,
         server: placeholder_server_view(),
+        library: placeholder_server_view(),
         alerts: Vec::new(),
         home_alert: String::new(),
         pairing_status: status.to_owned(),
         pairing_busy: false,
         permissions: Permissions::default(),
+        shortcuts: Err("Connect a PC by USB"),
         media: None,
         usage: Vec::new(),
         ai_activity: None,
@@ -310,6 +408,11 @@ pub fn apply_snapshot(ui: &GlanceApp, snapshot: &ManagerSnapshot) {
 
     ui.set_pairing_status(SharedString::from(snapshot.pairing_status.as_str()));
     ui.set_pairing_busy(snapshot.pairing_busy);
+    ui.set_shortcuts_ready(snapshot.shortcuts.is_ok());
+    ui.set_shortcuts_target(SharedString::from(match &snapshot.shortcuts {
+        Ok(name) => name.as_str(),
+        Err(missing) => missing,
+    }));
     ui.set_permission_view(snapshot.permissions.view);
     ui.set_permission_media(snapshot.permissions.media);
     ui.set_permission_actions(snapshot.permissions.actions);
@@ -487,6 +590,9 @@ mod tests {
             detail: "75% \u{00b7} downloading".to_owned(),
             progress: 0.75,
             bad: false,
+            state: "downloading".to_owned(),
+            down_bps: 0,
+            eta_sec: None,
         }];
         server.activity_placeholder = String::new();
         server.activity_rows = vec![MediaViewRow {
@@ -511,11 +617,13 @@ mod tests {
             selected: Some("h0123456789abcdef".to_owned()),
             selected_index: 0,
             selected_count: 2,
+            library: server.clone(),
             server,
             alerts: vec!["Office unreachable".to_owned()],
             home_alert: "Office unreachable".to_owned(),
             pairing_status: "Paired with Home server".to_owned(),
             pairing_busy: true,
+            shortcuts: Ok("Desk PC".to_owned()),
             permissions: Permissions {
                 view: true,
                 media: false,

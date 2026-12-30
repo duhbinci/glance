@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use glance_core::Timestamp;
 use glance_core::clock::{ClockError, ClockModel, ClockOptions, localize_digits};
 use glance_core::focus::{FocusTimer, day_key};
+use glance_core::settings::Purpose;
 use glance_weather::CachedWeather;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
@@ -63,6 +64,8 @@ impl From<DialError> for RuntimeError {
 enum Decision {
     Pending,
     Horizontal,
+    /// Up from the bottom edge, towards Home.
+    Up,
     Ignored,
 }
 
@@ -152,11 +155,24 @@ struct AppState {
     /// What each AI provider last reported, and which to feature.
     usage: Rc<RefCell<crate::usage_focus::UsageFocus>>,
     /// Dashboard pages hidden in Settings.
-    hidden_pages: [bool; 10],
+    hidden_pages: [bool; PAGE_COUNT],
     /// Visible slot of each page, or -1000 while hidden.
-    page_slots: [i32; 10],
+    page_slots: [i32; PAGE_COUNT],
     /// Healthy auto-refresh interval in seconds from Settings.
     refresh_seconds: i64,
+    /// Night clock and page cycling as set.
+    idle: glance_core::settings::IdleSettings,
+    /// The page to stay on, when one is chosen.
+    pinned: Option<Page>,
+    night: crate::night::Night,
+    /// True while the clock covers the dashboard because the phone is locked.
+    lock_clock: bool,
+    /// When the phone was last touched, and since when `cycle_page` has been showing.
+    touched_ms: f64,
+    page_since_ms: f64,
+    cycle_page: Page,
+    /// What the Home feed shows.
+    feed: RefCell<Vec<crate::library::FeedRow>>,
 }
 
 /// Keeps the minute timer and shared state alive while the UI runs.
@@ -166,6 +182,7 @@ pub struct AppRuntime {
     _ticker: Option<slint::Timer>,
     _accounts: crate::accounts::AccountRuntime,
     _server: Rc<crate::server_ui::ServerRuntime>,
+    _lock_timer: slint::Timer,
     _settings: crate::settings_ui::SettingsHandle,
     _launch: crate::launch_ui::LaunchRuntime,
     _location: crate::location_sync::LocationSync,
@@ -281,6 +298,7 @@ fn page_index(page: Page) -> i32 {
         Page::Shortcuts => 7,
         Page::Focus => 8,
         Page::Custom => crate::CUSTOM_PAGE_INDEX,
+        Page::Library => crate::LIBRARY_PAGE_INDEX,
     }
 }
 
@@ -299,12 +317,15 @@ fn page_from_index(index: usize) -> Page {
         6 => Page::System,
         7 => Page::Shortcuts,
         8 => Page::Focus,
-        _ => Page::Custom,
+        9 => Page::Custom,
+        _ => Page::Library,
     }
 }
 
+use crate::PAGE_COUNT;
+
 /// The dashboard pages from left to right. Page numbers stay as they are when this order changes.
-const SWIPE_ORDER: [Page; 10] = [
+const SWIPE_ORDER: [Page; PAGE_COUNT] = [
     Page::Home,
     Page::Music,
     Page::Calendar,
@@ -312,6 +333,7 @@ const SWIPE_ORDER: [Page; 10] = [
     Page::Claude,
     Page::Ship,
     Page::System,
+    Page::Library,
     Page::Shortcuts,
     Page::Focus,
     Page::Custom,
@@ -330,6 +352,7 @@ fn page_id(page: Page) -> &'static str {
         Page::Shortcuts => "shortcuts",
         Page::Focus => "focus",
         Page::Custom => "custom",
+        Page::Library => "library",
     }
 }
 
@@ -340,13 +363,9 @@ fn swipe_place(page: Page) -> usize {
         .unwrap_or(0)
 }
 
-fn next_page(page: Page) -> Option<Page> {
-    SWIPE_ORDER.get(swipe_place(page) + 1).copied()
-}
-
-fn previous_page(page: Page) -> Option<Page> {
-    let place = swipe_place(page).checked_sub(1)?;
-    SWIPE_ORDER.get(place).copied()
+/// The page `steps` to the right in the full order, which is a ring.
+fn page_after(page: Page, steps: usize) -> Page {
+    SWIPE_ORDER[(swipe_place(page) + steps) % PAGE_COUNT]
 }
 
 fn swipe_target(page: Page, dx: f32, commit: f32, hidden: &[bool]) -> Option<Page> {
@@ -374,33 +393,23 @@ fn release_target(page: Page, dx: f32, speed: f32, commit: f32, hidden: &[bool])
     }
 }
 
-/// The next page that is not hidden.
+/// The next page that is not hidden, round the ring; `None` when there is no other.
 fn next_visible(page: Page, hidden: &[bool]) -> Option<Page> {
-    let mut candidate = next_page(page);
-    while let Some(page) = candidate {
-        if !hidden.get(dot_index(page)).copied().unwrap_or(false) {
-            return Some(page);
-        }
-        candidate = next_page(page);
-    }
-    None
+    (1..PAGE_COUNT)
+        .map(|steps| page_after(page, steps))
+        .find(|page| !hidden.get(dot_index(*page)).copied().unwrap_or(false))
 }
 
-/// The previous page that is not hidden.
+/// The previous page that is not hidden, round the ring; `None` when there is no other.
 fn previous_visible(page: Page, hidden: &[bool]) -> Option<Page> {
-    let mut candidate = previous_page(page);
-    while let Some(page) = candidate {
-        if !hidden.get(dot_index(page)).copied().unwrap_or(false) {
-            return Some(page);
-        }
-        candidate = previous_page(page);
-    }
-    None
+    (1..PAGE_COUNT)
+        .map(|steps| page_after(page, PAGE_COUNT - steps))
+        .find(|page| !hidden.get(dot_index(*page)).copied().unwrap_or(false))
 }
 
 /// Slot for each page in the visible strip, or -1000 while hidden.
-fn page_slots(hidden: &[bool; 10]) -> [i32; 10] {
-    let mut slots = [-1000; 10];
+fn page_slots(hidden: &[bool; PAGE_COUNT]) -> [i32; PAGE_COUNT] {
+    let mut slots = [-1000; PAGE_COUNT];
     let mut slot = 0;
     for page in SWIPE_ORDER {
         let index = dot_index(page);
@@ -412,7 +421,7 @@ fn page_slots(hidden: &[bool; 10]) -> [i32; 10] {
     slots
 }
 
-fn visible_count(hidden: &[bool; 10]) -> usize {
+fn visible_count(hidden: &[bool; PAGE_COUNT]) -> usize {
     hidden.iter().filter(|hidden| !**hidden).count()
 }
 
@@ -422,19 +431,143 @@ fn distance_squared(x: f32, y: f32, cx: f32, cy: f32) -> f32 {
     dx * dx + dy * dy
 }
 
-fn drag_page_position(start_position: f32, dx: f32, page_width: f32, last: f32) -> f32 {
+fn drag_page_position(start_position: f32, dx: f32, page_width: f32, count: usize) -> f32 {
     if page_width <= 0.0 {
         return start_position;
     }
-    // Past either end the page follows less and less.
-    let give = |over: f32| over * 0.55 / (1.0 + 0.55 * over);
     let raw = start_position - dx / page_width;
-    if raw < 0.0 {
-        -give(-raw)
-    } else if raw > last {
-        last + give(raw - last)
+    if count > 1 {
+        return raw;
+    }
+    // A page on its own follows less and less.
+    raw * 0.55 / (1.0 + 0.55 * raw.abs())
+}
+
+/// Turns to `page` as if it had been swiped to when it is a neighbour, else at once.
+fn turn_to(ui: &GlanceApp, state: &mut AppState, page: Page) {
+    let beside = [
+        next_visible(state.page, &state.hidden_pages),
+        previous_visible(state.page, &state.hidden_pages),
+    ]
+    .contains(&Some(page));
+    if !beside {
+        set_page_now(ui, state, page);
+        return;
+    }
+    state.page = page;
+    let slot = state.page_slots[dot_index(page)].max(0);
+    state.highlighted_dot = slot;
+    ui.set_page_index(page_index(page));
+    ui.set_highlighted_dot(slot);
+    ui.invoke_page_settle(slot as f32, 0.0);
+}
+
+fn go_home(ui: &GlanceApp, state: &mut AppState) {
+    state.gesture = Gesture::None;
+    state.touched_ms = mono_ms(state);
+    if state.page == Page::Home {
+        if ui.get_page_dragging() {
+            set_page_now(ui, state, Page::Home);
+        }
     } else {
-        raw
+        if !ui.get_lift_held() {
+            ui.set_lift_drag(0.0);
+            ui.set_lift_drag_x(0.0);
+        }
+        ui.set_lift_page(page_index(state.page));
+        set_page_now(ui, state, Page::Home);
+        ui.invoke_lift_settle(true);
+    }
+}
+
+/// Page cycling waits this long after a touch.
+const TOUCH_REST_MS: f64 = 20_000.0;
+
+/// Once a second: the night clock, then the page cycle.
+fn idle_tick(ui: &GlanceApp, state: &mut AppState) {
+    let now = mono_ms(state);
+    let covered = crate::launch_ui::overlay_open(ui)
+        || ui.get_custom_editing()
+        || !matches!(state.gesture, Gesture::None);
+    if covered {
+        state.touched_ms = now;
+    }
+    let lux = if state.idle.night_clock {
+        crate::android_bridge::light_lux()
+    } else {
+        None
+    };
+    let in_use = covered || now - state.touched_ms < 1500.0;
+    if state.night.tick(now, lux, in_use) {
+        show_night(ui, state);
+    }
+    if state.night.is_on() || state.lock_clock {
+        let (x, y) = state.night.shift(now);
+        ui.set_night_shift_x(x);
+        ui.set_night_shift_y(y);
+    }
+
+    if state.page != state.cycle_page || state.night.is_on() || state.lock_clock || covered {
+        state.cycle_page = state.page;
+        state.page_since_ms = now;
+        return;
+    }
+    let stay = f64::from(state.idle.effective_seconds()) * 1000.0;
+    if now - state.page_since_ms < stay || now - state.touched_ms < TOUCH_REST_MS {
+        return;
+    }
+    let target = match state.pinned {
+        Some(page) => Some(page),
+        None if state.idle.cycle_pages => next_visible(state.page, &state.hidden_pages),
+        None => None,
+    };
+    if let Some(page) = target
+        && page != state.page
+    {
+        turn_to(ui, state, page);
+    }
+}
+
+/// Puts the clock over the dashboard while the phone is locked. Android may show the app over the
+/// lock screen only while the clock is there, so nothing else can be read on a locked phone.
+fn follow_lock(ui: &GlanceApp, state: &mut AppState, locked: bool) {
+    let on = locked && state.idle.lock_clock;
+    if state.lock_clock == on {
+        return;
+    }
+    state.lock_clock = on;
+    if !on {
+        crate::android_bridge::set_show_when_locked(false);
+        state.touched_ms = mono_ms(state);
+    }
+    show_night(ui, state);
+    if on {
+        crate::android_bridge::set_show_when_locked(true);
+    }
+}
+
+fn show_night(ui: &GlanceApp, state: &AppState) {
+    let on = state.night.is_on();
+    ui.set_night_open(on || state.lock_clock);
+    // In a lit room the lock clock is there to be read.
+    ui.set_night_bright(!on);
+    crate::android_bridge::set_night_dim(on);
+}
+
+/// Meetings, shows and movies on Home, set only when a line changes.
+fn refresh_feed(ui: &GlanceApp, state: &AppState) {
+    if state.fixed {
+        return;
+    }
+    let now = now_instant(state);
+    let (mut next, mut recent) = state.calendar.feed_items(now);
+    let (shows, arrived) = crate::library::feed_items(&state.server.snapshot().library, now);
+    next.extend(shows);
+    recent.extend(arrived);
+    let feed = crate::library::build_feed(next, recent, now, &state.home_place.zone);
+    if *state.feed.borrow() != feed {
+        crate::library::apply_feed(ui, &feed);
+        state.feed.replace(feed);
     }
 }
 
@@ -527,9 +660,14 @@ fn apply_settings(
     state.refresh_seconds = i64::from(settings.refresh.effective_minutes()) * 60;
     crate::remote::set_refresh_minutes(settings.refresh.effective_minutes());
     state.dial = DialSession::new(0.0);
+    state.idle = settings.idle.clone();
+    state.pinned = settings
+        .idle
+        .pinned(&settings.pages)
+        .and_then(|id| SWIPE_ORDER.into_iter().find(|page| page_id(*page) == id));
 
-    let mut hidden = [false; 10];
-    let mut art = Vec::with_capacity(10);
+    let mut hidden = [false; PAGE_COUNT];
+    let mut art = Vec::with_capacity(PAGE_COUNT);
     for (index, hidden) in hidden.iter_mut().enumerate() {
         let id = page_id(page_from_index(index));
         *hidden = settings.pages.is_hidden(id);
@@ -538,6 +676,7 @@ fn apply_settings(
     state.hidden_pages = hidden;
     state.page_slots = page_slots(&hidden);
     ui.set_page_slots(ModelRc::new(VecModel::from(state.page_slots.to_vec())));
+    ui.set_page_count(i32::try_from(visible_count(&hidden)).unwrap_or(1));
     ui.set_page_art(ModelRc::new(VecModel::from(art)));
 
     let mut page = state.page;
@@ -563,7 +702,9 @@ fn refresh_all(ui: &GlanceApp, state: &AppState) {
         ui.set_home_hh(view.hh);
         ui.set_home_mm(view.mm);
         ui.set_home_weekday(view.weekday);
+        ui.set_home_day_name(view.day_name);
         ui.set_home_day(view.day);
+        ui.set_home_date(view.date);
         ui.set_home_month_year(view.month_year);
         ui.set_home_np_day(view.np_day);
         ui.set_home_np_month_year(view.np_month_year);
@@ -586,7 +727,7 @@ fn refresh_all(ui: &GlanceApp, state: &AppState) {
                 || "–".to_owned(),
                 |value| localize_temperature(value, nepali),
             );
-            let mut line = format!("H {high} · L {low}");
+            let mut line = format!("high {high}, low {low}");
             if home_weather.stale {
                 line.push_str(" · old");
             }
@@ -638,6 +779,7 @@ fn refresh_all(ui: &GlanceApp, state: &AppState) {
     );
     state.custom.refresh(ui);
     state.calendar.apply_to_ui(ui, now_instant(state), &phase);
+    refresh_feed(ui, state);
     ui.set_page_index(page_index(state.page));
     ui.set_highlighted_dot(state.highlighted_dot);
 }
@@ -833,7 +975,7 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
 
     ui.set_extra_inset_left(options.insets.left);
     ui.set_extra_inset_right(options.insets.right);
-    let first_slot = page_slots(&[false; 10])[dot_index(options.page)];
+    let first_slot = page_slots(&[false; PAGE_COUNT])[dot_index(options.page)];
     ui.invoke_page_jump(first_slot as f32);
     ui.set_calendar_accounts_open(options.calendar_accounts);
     let accounts_runtime = crate::accounts::attach(ui, options);
@@ -893,11 +1035,19 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
         custom,
         calendar,
         server: server_runtime.clone(),
-        hidden_pages: [false; 10],
-        page_slots: page_slots(&[false; 10]),
+        hidden_pages: [false; PAGE_COUNT],
+        page_slots: page_slots(&[false; PAGE_COUNT]),
         refresh_seconds: i64::from(
             glance_core::settings::RefreshSettings::default().effective_minutes(),
         ) * 60,
+        idle: glance_core::settings::IdleSettings::default(),
+        pinned: None,
+        night: crate::night::Night::default(),
+        lock_clock: false,
+        touched_ms: 0.0,
+        page_since_ms: 0.0,
+        cycle_page: Page::Home,
+        feed: RefCell::default(),
     }));
 
     if options.at.is_none() {
@@ -1043,6 +1193,9 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
                 world_timer.stop();
                 let was_dial = matches!(state_ref.gesture, Gesture::Dial);
                 state_ref.gesture = Gesture::None;
+                if ui.get_lift_held() {
+                    ui.invoke_lift_settle(false);
+                }
                 if was_dial {
                     let now = mono_ms(&state_ref);
                     state_ref.dial.cancel(now);
@@ -1055,6 +1208,43 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
         });
     }
     ui.on_open_app_drawer(open_app_drawer);
+    {
+        let state = state.clone();
+        ui.on_touched(move || {
+            if let Ok(mut state_ref) = state.try_borrow_mut() {
+                state_ref.touched_ms = mono_ms(&state_ref);
+            }
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        ui.on_go_home(move || {
+            if let Some(ui) = weak.upgrade()
+                && let Ok(mut state_ref) = state.try_borrow_mut()
+            {
+                go_home(&ui, &mut state_ref);
+            }
+        });
+    }
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        ui.on_night_woken(move || {
+            if let Some(ui) = weak.upgrade()
+                && let Ok(mut state_ref) = state.try_borrow_mut()
+            {
+                if state_ref.lock_clock {
+                    crate::android_bridge::unlock_phone();
+                    return;
+                }
+                let now = mono_ms(&state_ref);
+                state_ref.night.wake(now);
+                state_ref.touched_ms = now;
+                show_night(&ui, &state_ref);
+            }
+        });
+    }
     ui.on_launch_app(|package, activity| {
         launch_app(package.as_str(), activity.as_str());
     });
@@ -1090,14 +1280,42 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
     }
     {
         let weak = ui.as_weak();
+        let handle = server_runtime.handle();
         ui.on_shortcut_action(move |id| {
             if let Some(ui) = weak.upgrade() {
                 match id.as_str() {
-                    "settings" => ui.set_calendar_accounts_open(true),
                     "server" => ui.set_server_open(true),
-                    _ => {}
+                    tile => {
+                        if let Some(handle) = &handle {
+                            let _ = handle.shortcut(tile);
+                        }
+                    }
                 }
             }
+        });
+    }
+    if let Some(handle) = server_runtime.handle() {
+        let _ = handle.set_sources(settings_handle.settings().sources);
+        let settings = settings_handle.clone();
+        // `computer` counts the paired computers; -1 is automatic.
+        ui.on_config_pick_source(move |index, computer| {
+            let snapshot = handle.snapshot();
+            let computer = usize::try_from(computer).ok();
+            let purpose = usize::try_from(index)
+                .ok()
+                .and_then(|index| Purpose::ALL.get(index).copied());
+            let Some(purpose) = purpose else {
+                // The last row is the selected computer.
+                if let Some(helper) = computer.and_then(|index| snapshot.helpers.get(index)) {
+                    let _ = handle.select_server(&helper.id);
+                }
+                return;
+            };
+            let id = computer
+                .and_then(|index| snapshot.helpers.get(index))
+                .map_or_else(String::new, |helper| helper.id.clone());
+            let _ = settings.update(|settings| settings.sources.set(purpose, id));
+            let _ = handle.set_sources(settings.settings().sources);
         });
     }
     {
@@ -1108,8 +1326,7 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
                 && let Ok(mut state_ref) = state.try_borrow_mut()
             {
                 if action.as_str() == "go-home" {
-                    set_page_now(&ui, &mut state_ref, Page::Home);
-                    state_ref.gesture = Gesture::None;
+                    go_home(&ui, &mut state_ref);
                 } else {
                     state_ref
                         .custom
@@ -1167,6 +1384,7 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
             let Some(ui) = weak.upgrade() else {
                 return;
             };
+            ui.invoke_touched();
             match index {
                 0 | 2 => {
                     if network_enabled
@@ -1200,7 +1418,7 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
                 }
                 // Music and System: the helper pushes these, so ask it to send
                 // them again, or retry now if it is not connected.
-                5 | 6 => {
+                5 | 6 | crate::LIBRARY_PAGE_INDEX => {
                     if let Some(handle) = &helpers {
                         handle.refresh();
                     }
@@ -1226,6 +1444,24 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
         None
     };
 
+    let lock_timer = slint::Timer::default();
+    {
+        let state = state.clone();
+        let weak = weak.clone();
+        // Often enough to cover the dashboard while the screen is still going dark.
+        lock_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(200),
+            move || {
+                if let Some(ui) = weak.upgrade()
+                    && let Ok(mut state_ref) = state.try_borrow_mut()
+                {
+                    follow_lock(&ui, &mut state_ref, crate::android_bridge::phone_locked());
+                }
+            },
+        );
+    }
+
     let ticker = if options.at.is_none() {
         let state = state.clone();
         let server = server_runtime.clone();
@@ -1247,6 +1483,9 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
                     // Busy state: the next tick, a second later, does it.
                     if let Ok(zone) = zone {
                         server.sync_to_ui(&ui, &zone);
+                        if ui.get_config_open() {
+                            server.show_sources(&ui, &settings_handle.settings().sources);
+                        }
                     }
                     let snapshot = server.snapshot();
                     let helper = crate::work::HelperWork {
@@ -1345,6 +1584,8 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
                         world_changed = step.changed;
                     }
                     start_world_timer = state_ref.dial.is_gliding();
+                    idle_tick(&ui, &mut state_ref);
+                    refresh_feed(&ui, &state_ref);
                     if focus_changed
                         || running
                         || weather_changed
@@ -1370,6 +1611,7 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
         _ticker: ticker,
         _accounts: accounts_runtime,
         _server: server_runtime,
+        _lock_timer: lock_timer,
         _settings: settings_handle,
         _launch: launch_runtime,
         _location: location_runtime,
@@ -1420,6 +1662,7 @@ fn bind_local_music(ui: &GlanceApp, state: &Rc<RefCell<AppState>>, weak: &slint:
 
 fn handle_down(ui: &GlanceApp, state: &mut AppState, x: f32, y: f32) {
     state.gesture = Gesture::None;
+    state.touched_ms = mono_ms(state);
     state.highlighted_dot = state.page_slots[dot_index(state.page)].max(0);
     ui.set_highlighted_dot(state.highlighted_dot);
     // A touch on AI Usages restarts the pin timeout.
@@ -1491,6 +1734,9 @@ fn handle_move(ui: &GlanceApp, state: &mut AppState, x: f32, y: f32) {
                 }
                 decision = if dx.abs() > 1.5 * dy.abs() {
                     Decision::Horizontal
+                } else if start_y >= g.swipe_up_start && dy < 0.0 && state.page != Page::Home {
+                    ui.set_lift_page(page_index(state.page));
+                    Decision::Up
                 } else {
                     Decision::Ignored
                 };
@@ -1499,9 +1745,16 @@ fn handle_move(ui: &GlanceApp, state: &mut AppState, x: f32, y: f32) {
                 grab_x = x;
                 grab_position = ui.get_page_position();
             }
+            if decision == Decision::Up {
+                // From where the finger showed its direction, so the page does not jump.
+                let lifted = (-dy - g.swipe_decide).max(0.0) / ui.get_layout_page_height().max(1.0);
+                ui.set_lift_drag(lifted);
+                ui.set_lift_drag_x(dx);
+                ui.set_lift_held(true);
+            }
             if decision == Decision::Horizontal {
-                let last = visible_count(&state.hidden_pages).saturating_sub(1) as f32;
-                let position = drag_page_position(grab_position, x - grab_x, g.page_width, last);
+                let count = visible_count(&state.hidden_pages);
+                let position = drag_page_position(grab_position, x - grab_x, g.page_width, count);
                 ui.set_page_drag(position);
                 ui.set_page_dragging(true);
                 let target = swipe_target(state.page, dx, g.swipe_commit, &state.hidden_pages);
@@ -1561,7 +1814,12 @@ fn handle_up(ui: &GlanceApp, state: &mut AppState, x: f32, y: f32) {
                 && start_y >= g.swipe_up_start
                 && dy <= -g.swipe_commit
             {
-                ui.invoke_open_app_drawer();
+                go_home(ui, state);
+                refresh_all(ui, state);
+                return;
+            }
+            if decision == Decision::Up {
+                ui.invoke_lift_settle(false);
             }
             if state.page == Page::Focus
                 && decision != Decision::Horizontal
@@ -1634,38 +1892,97 @@ mod tests {
     }
 
     #[test]
-    fn swipe_order_skips_the_configuration_screen() {
-        assert_eq!(next_page(Page::Home), Some(Page::Music));
-        assert_eq!(next_page(Page::Music), Some(Page::Calendar));
-        assert_eq!(next_page(Page::Ship), Some(Page::System));
-        assert_eq!(next_page(Page::Calendar), Some(Page::World));
-        assert_eq!(next_page(Page::Shortcuts), Some(Page::Focus));
-        assert_eq!(previous_page(Page::Focus), Some(Page::Shortcuts));
-        assert_eq!(previous_page(Page::Calendar), Some(Page::Music));
-        assert_eq!(next_page(Page::Focus), Some(Page::Custom));
-        assert_eq!(next_page(Page::Custom), None);
+    fn the_pages_are_a_ring_in_the_order_of_the_settings() {
+        let shown = [false; PAGE_COUNT];
+        assert_eq!(next_visible(Page::Home, &shown), Some(Page::Music));
+        assert_eq!(next_visible(Page::System, &shown), Some(Page::Library));
+        assert_eq!(previous_visible(Page::Calendar, &shown), Some(Page::Music));
+        assert_eq!(next_visible(Page::Custom, &shown), Some(Page::Home));
+        assert_eq!(previous_visible(Page::Home, &shown), Some(Page::Custom));
         // The list in Settings has the same order, and every page has its place.
         assert_eq!(SWIPE_ORDER.map(page_id), glance_core::settings::PAGE_IDS);
-        let mut page = Page::Home;
-        let mut seen = vec![page_index(page)];
-        while let Some(next) = next_page(page) {
-            page = next;
-            seen.push(page_index(page));
-        }
+        let mut seen = SWIPE_ORDER.map(page_index);
         seen.sort_unstable();
-        assert_eq!(seen, (0..=9).collect::<Vec<_>>());
+        assert!(seen.into_iter().eq(0..PAGE_COUNT as i32));
+        for index in 0..PAGE_COUNT {
+            assert_eq!(dot_index(page_from_index(index)), index);
+        }
+    }
+
+    #[test]
+    fn a_page_turns_over_the_seam_the_short_way() {
+        let ui = crate::test_platform::test_ui();
+        // From Home back to the last page, let go a third of the way.
+        ui.set_page_drag(-0.3);
+        ui.set_page_dragging(true);
+        ui.invoke_page_settle(10.0, 0.0);
+        let position = ui.get_page_position();
+        assert!((position - 10.7).abs() < 0.05, "{position}");
+        std::thread::sleep(Duration::from_millis(900));
+        slint::platform::update_timers_and_animations();
+        assert!((ui.get_page_position() - 10.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn pages_cycle_when_left_alone_and_return_to_a_pinned_one() {
+        let ui = crate::test_platform::test_ui();
+        let options = Options {
+            at: Some("2026-12-16T12:09:00Z".parse().unwrap()),
+            ..Options::default()
+        };
+        let runtime = attach(&ui, &options).unwrap();
+        let mut state = runtime._state.borrow_mut();
+        // As if everything happened a minute ago.
+        let long_ago = |state: &mut AppState| {
+            state.touched_ms = mono_ms(state) - 60_000.0;
+            state.page_since_ms = state.touched_ms;
+            state.cycle_page = state.page;
+        };
+        long_ago(&mut state);
+        idle_tick(&ui, &mut state);
+        assert_eq!(state.page, Page::Music);
+        idle_tick(&ui, &mut state);
+        assert_eq!(state.page, Page::Music, "it stays its time");
+
+        long_ago(&mut state);
+        state.touched_ms = mono_ms(&state) - 5_000.0;
+        idle_tick(&ui, &mut state);
+        assert_eq!(state.page, Page::Music, "a touch holds the page");
+
+        long_ago(&mut state);
+        ui.set_server_open(true);
+        idle_tick(&ui, &mut state);
+        assert_eq!(state.page, Page::Music, "so does an open screen");
+        ui.set_server_open(false);
+
+        long_ago(&mut state);
+        state.pinned = Some(Page::Ship);
+        idle_tick(&ui, &mut state);
+        assert_eq!(state.page, Page::Ship);
+        long_ago(&mut state);
+        idle_tick(&ui, &mut state);
+        assert_eq!(state.page, Page::Ship);
+
+        long_ago(&mut state);
+        state.pinned = None;
+        state.idle.cycle_pages = false;
+        idle_tick(&ui, &mut state);
+        assert_eq!(state.page, Page::Ship);
     }
 
     #[test]
     fn a_flick_turns_the_page_and_a_flick_back_keeps_it() {
-        let hidden = [false; 10];
+        let hidden = [false; PAGE_COUNT];
         let target = |dx, speed| release_target(Page::Calendar, dx, speed, 100.0, &hidden);
         assert_eq!(target(-30.0, -0.5), Some(Page::World));
         assert_eq!(target(30.0, 0.5), Some(Page::Music));
         assert_eq!(target(-30.0, 0.0), None);
         assert_eq!(target(-150.0, 0.0), Some(Page::World));
         assert_eq!(target(-150.0, 0.5), None);
-        assert_eq!(release_target(Page::Home, 30.0, 0.5, 100.0, &hidden), None);
+        assert_eq!(
+            release_target(Page::Home, 30.0, 0.5, 100.0, &hidden),
+            Some(Page::Custom)
+        );
     }
 
     #[test]
@@ -1706,21 +2023,19 @@ mod tests {
     }
 
     #[test]
-    fn drag_page_position_tracks_and_rubber_bands_at_ends() {
-        let last = crate::CUSTOM_PAGE_INDEX as f32;
-        assert!((drag_page_position(2.0, -400.0, 800.0, last) - 2.5).abs() < 1e-5);
-        assert!((drag_page_position(0.0, 80.0, 800.0, last) - (-0.055 / 1.055)).abs() < 1e-5);
-        assert!(
-            (drag_page_position(last, -80.0, 800.0, last) - (last + 0.055 / 1.055)).abs() < 1e-5
-        );
+    fn drag_page_position_tracks_and_a_single_page_resists() {
+        assert!((drag_page_position(2.0, -400.0, 800.0, 11) - 2.5).abs() < 1e-5);
+        assert!((drag_page_position(0.0, 80.0, 800.0, 11) + 0.1).abs() < 1e-5);
+        assert!((drag_page_position(0.0, 80.0, 800.0, 1) - (-0.055 / 1.055)).abs() < 1e-5);
+        assert!((drag_page_position(0.0, -80.0, 800.0, 1) - (0.055 / 1.055)).abs() < 1e-5);
         // Twice as far gives less than twice as much.
-        assert!(drag_page_position(0.0, 160.0, 800.0, last) > -2.0 * 0.055 / 1.055);
-        assert!((drag_page_position(1.0, 0.0, 0.0, last) - 1.0).abs() < 1e-5);
+        assert!(drag_page_position(0.0, 160.0, 800.0, 1) > -2.0 * 0.055 / 1.055);
+        assert!((drag_page_position(1.0, 0.0, 0.0, 11) - 1.0).abs() < 1e-5);
     }
 
     #[test]
     fn hidden_pages_are_skipped_and_get_no_slot() {
-        let mut hidden = [false; 10];
+        let mut hidden = [false; PAGE_COUNT];
         hidden[2] = true; // World
         assert_eq!(next_visible(Page::Calendar, &hidden), Some(Page::Claude));
         assert_eq!(
@@ -1736,16 +2051,20 @@ mod tests {
         assert_eq!(slots[2], -1000);
         assert_eq!(slots[5], 1);
         assert_eq!(slots[3], 2);
-        assert_eq!(slots[9], 7);
-        assert_eq!(visible_count(&hidden), 8);
+        assert_eq!(slots[10], 5);
+        assert_eq!(slots[9], 8);
+        assert_eq!(visible_count(&hidden), 9);
         assert_eq!(
             swipe_target(Page::Home, -500.0, 100.0, &hidden),
             Some(Page::Music)
         );
-        assert_eq!(swipe_target(Page::Home, 500.0, 100.0, &hidden), None);
+        assert_eq!(
+            swipe_target(Page::Home, 500.0, 100.0, &hidden),
+            Some(Page::Custom)
+        );
 
         // Only Home is left.
-        let mut all = [true; 10];
+        let mut all = [true; PAGE_COUNT];
         all[0] = false;
         assert_eq!(next_visible(Page::Home, &all), None);
         assert_eq!(previous_visible(Page::Home, &all), None);

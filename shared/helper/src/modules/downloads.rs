@@ -7,7 +7,7 @@
 //! The WebUI is spoken with the small `hyper` HTTP/1 client already used by the
 //! Docker module. When credentials are configured the module logs in first (the
 //! `SID` cookie) and then reads `/api/v2/transfer/info` and the five fastest
-//! active torrents from `/api/v2/torrents/info`. Nothing here touches a Linux
+//! unfinished torrents from `/api/v2/torrents/info`. Nothing here touches a Linux
 //! API, so the file also compiles on Windows.
 
 use std::path::PathBuf;
@@ -278,7 +278,9 @@ async fn fetch_downloads(
     };
     let transfer = get_json(&format!("{base}/api/v2/transfer/info"), &headers).await?;
     let torrents = get_json(
-        &format!("{base}/api/v2/torrents/info?filter=active&sort=dlspeed&reverse=true&limit=5"),
+        &format!(
+            "{base}/api/v2/torrents/info?filter=downloading&sort=dlspeed&reverse=true&limit=5"
+        ),
         &headers,
     )
     .await?;
@@ -421,6 +423,12 @@ async fn http_request_inner(
         None => bracketed_host,
     };
     let connect_host = host.trim_start_matches('[').trim_end_matches(']');
+    // The path alone: qBittorrent answers 404 to a full URL in the request line.
+    let target: hyper::Uri = uri
+        .path_and_query()
+        .map_or("/", |path| path.as_str())
+        .parse()
+        .map_err(|_| DownloadsError::InvalidUrl)?;
 
     let stream = TcpStream::connect((connect_host, port))
         .await
@@ -435,7 +443,7 @@ async fn http_request_inner(
     let result = async {
         let mut builder = Request::builder()
             .method(method)
-            .uri(uri)
+            .uri(target)
             .header("Host", host_header)
             .header("Accept", "application/json");
         for (name, value) in headers {
@@ -879,6 +887,7 @@ mod tests {
             for _ in 0..2 {
                 let (mut stream, _) = listener.accept().await.unwrap();
                 let request = read_request(&mut stream).await;
+                assert!(request.starts_with("GET /api/v2/"), "{request}");
                 let body = if request.contains("/api/v2/transfer/info") {
                     r#"{"dl_info_speed": 10, "up_info_speed": 2}"#
                 } else {
@@ -911,8 +920,10 @@ mod tests {
             .unwrap();
         assert_eq!(cookie, "abc");
         let request = task.await.unwrap();
-        assert!(request.contains("POST http://127.0.0.1:"), "{request}");
-        assert!(request.contains("/api/v2/auth/login HTTP/1.1"), "{request}");
+        assert!(
+            request.starts_with("POST /api/v2/auth/login HTTP/1.1"),
+            "{request}"
+        );
         assert!(request.contains("username=admin&password=p+w"));
     }
 

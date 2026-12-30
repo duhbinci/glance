@@ -1,0 +1,392 @@
+// Library page: running downloads, a week calendar of shows and movies, and what comes later.
+
+import { Tokens } from "tokens.slint";
+import { GlassCard, PageScrim, Marquee, RoundButton, Icons } from "components.slint";
+import { TvGeom } from "tv.slint";
+import { ServerDownloadRow } from "server_types.slint";
+import { LibraryDay, LibraryEvent, LibraryRow } from "library-types.slint";
+
+component Line inherits Text {
+    font-family: Tokens.font-sans;
+    color: #ffffff;
+    vertical-alignment: center;
+    wrap: no-wrap;
+    overflow: elide;
+}
+
+global Kinds {
+    // Dark enough for small white text.
+    pure public function fill(kind: string) -> color {
+        return kind == "movie" ? #a3560f : kind == "anime" ? #6d53b5 : #2b7350;
+    }
+    pure public function dot(kind: string) -> color {
+        return kind == "movie" ? #e9a15c : kind == "anime" ? #b7a2f2 : #8fd6b0;
+    }
+}
+
+/// A download with its bar, or a recent arrival without one.
+component DownloadCell inherits Rectangle {
+    in property <string> name;
+    in property <string> detail;
+    in property <float> progress: -1;
+    in property <bool> bad;
+    in property <length> unit;
+
+    private property <length> line-h: Tokens.cqh(root.unit, 5.0);
+
+    Marquee {
+        x: 0;
+        y: 0;
+        width: root.width - state.width - Tokens.cqh(root.unit, 2);
+        height: root.line-h;
+        text: root.name;
+        font-size: Tokens.cqh(root.unit, 3.6);
+        font-weight: 600;
+        text-color: #ffffff;
+    }
+    state := Line {
+        x: root.width - self.width;
+        y: 0;
+        width: min(self.preferred-width, root.width * 0.55);
+        height: root.line-h;
+        text: root.detail;
+        font-size: Tokens.cqh(root.unit, 3.3);
+        font-weight: 500;
+        color: root.bad ? #ffa39b : #ffffffd9;
+    }
+    if root.progress >= 0 : Rectangle {
+        x: 0;
+        y: root.line-h + Tokens.cqh(root.unit, 0.7);
+        width: root.width;
+        height: Tokens.cqh(root.unit, 1.1);
+        border-radius: self.height / 2;
+        background: #ffffff38;
+        Rectangle {
+            x: 0;
+            width: parent.width * clamp(root.progress, 0.0, 1.0);
+            border-radius: self.height / 2;
+            background: root.bad ? #ffa39b : #ffffff;
+        }
+    }
+}
+
+component EventBlock inherits Rectangle {
+    in property <LibraryEvent> event;
+    in property <length> unit;
+    // One line each for title and time, for the rows of the upright layout.
+    in property <bool> flat;
+
+    private property <length> pad: Tokens.cqh(root.unit, 1.6);
+    private property <length> small: Tokens.cqh(root.unit, 3.1);
+    private property <bool> two-lines: !root.flat && root.event.sub != "" && root.event.time != "";
+
+    background: Kinds.fill(root.event.kind);
+    border-radius: Tokens.cqh(root.unit, 1.9);
+    clip: true;
+
+    VerticalLayout {
+        x: root.pad;
+        y: root.flat ? 0px : root.pad;
+        width: root.width - root.pad * 2;
+        height: root.flat ? root.height : root.height - root.pad * 2;
+        alignment: root.flat ? center : start;
+        Text {
+            // Two lines at most, so the episode and time always show.
+            height: root.flat ? self.font-size * 1.3 : min(self.preferred-height, self.font-size * 2.6);
+            text: root.event.title;
+            font-family: Tokens.font-sans;
+            font-size: Tokens.cqh(root.unit, 3.6);
+            font-weight: 600;
+            color: #ffffff;
+            wrap: root.flat ? no-wrap : word-wrap;
+            overflow: elide;
+        }
+        Line {
+            height: root.small * 1.3;
+            text: !root.flat ? root.event.sub
+                : root.event.sub + (root.event.sub != "" && root.event.time != "" ? "  ·  " : "") + root.event.time;
+            visible: self.text != "";
+            font-size: root.small;
+            font-weight: 500;
+        }
+        if root.two-lines || (!root.flat && root.event.sub == "") : Line {
+            height: root.small * 1.3;
+            text: root.event.time;
+            font-size: root.small;
+            font-weight: 500;
+        }
+    }
+}
+
+component DayCell inherits GlassCard {
+    in property <LibraryDay> day;
+    in property <length> unit;
+    in property <bool> upright;
+
+    private property <length> pad: Tokens.cqh(root.unit, 1.5);
+    private property <length> head-h: root.upright ? root.height : Tokens.cqh(root.unit, 7.6);
+    private property <length> head-w: root.upright ? Tokens.cqh(root.unit, 26) : root.width;
+    private property <length> more-h: root.day.more > 0 ? Tokens.cqh(root.unit, 4.4) : 0px;
+    private property <length> room-w: root.width - root.head-w - root.pad;
+    private property <length> room-h: root.height - root.head-h - root.pad - root.more-h;
+    // Two always fit; one alone keeps the same size, so the week reads evenly.
+    private property <length> block-w: root.upright
+        ? (root.room-w - root.pad * (root.day.events.length - 1)) / max(1, root.day.events.length)
+        : root.width - root.pad * 2;
+    private property <length> block-h: root.upright ? root.height - root.pad * 2 : (root.room-h - root.pad) / 2;
+
+    // Today stands out.
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        visible: root.day.today;
+        border-radius: root.radius;
+        background: #ffffff3d;
+        border-width: 1px;
+        border-color: #ffffff8c;
+    }
+    Line {
+        x: root.pad * 1.6;
+        y: 0;
+        width: root.head-w - root.pad * 3.2 - number.width;
+        height: root.head-h;
+        text: root.day.name;
+        font-size: Tokens.cqh(root.unit, 3.5);
+        font-weight: root.day.today ? 700 : 500;
+        color: root.day.today ? #ffffff : #ffffffd9;
+    }
+    number := Line {
+        x: root.head-w - root.pad * 1.6 - self.width;
+        y: 0;
+        width: self.preferred-width;
+        height: root.head-h;
+        text: root.day.number;
+        font-size: Tokens.cqh(root.unit, 4.7);
+        font-weight: 600;
+    }
+    for event[i] in root.day.events : EventBlock {
+        x: root.upright ? root.head-w + i * (root.block-w + root.pad) : root.pad;
+        y: root.upright ? root.pad : root.head-h + i * (root.block-h + root.pad);
+        width: root.block-w;
+        height: root.block-h;
+        event: event;
+        unit: root.unit;
+        flat: root.upright;
+    }
+    if root.day.more > 0 && !root.upright : Line {
+        x: root.pad * 1.6;
+        y: root.height - root.pad / 2 - self.height;
+        width: root.width - root.pad * 3.2;
+        height: root.more-h;
+        text: "+" + root.day.more + " more";
+        font-size: Tokens.cqh(root.unit, 3.1);
+        font-weight: 500;
+    }
+}
+
+export component LibraryPage inherits Rectangle {
+    in property <length> inset-left: 0px;
+    in property <length> inset-top: 0px;
+    in property <length> inset-right: 0px;
+    in property <length> inset-bottom: 0px;
+    // Background art switch from Settings.
+    in property <bool> show-art: true;
+    in property <string> phase: "day";
+    // "3 downloads · 5.0 MB/s", or why there are none.
+    in property <string> summary;
+    in property <[ServerDownloadRow]> downloads;
+    in property <[LibraryDay]> days;
+    in property <[LibraryRow]> later;
+    in property <[LibraryRow]> recent;
+    // Why there is no calendar; empty when it is simply quiet.
+    in property <string> calendar-empty;
+    callback refresh-requested();
+
+    private property <bool> portrait: root.width < root.height;
+    private property <length> dh: TvGeom.dh(root.width, root.height);
+    private property <length> dw: TvGeom.dw(root.width, root.height);
+    private property <length> unit: root.portrait ? root.width : root.dh;
+    private property <length> side: root.portrait ? Tokens.cqw(root.width, 5.0) : TvGeom.side(root.dw);
+    private property <length> gap: Tokens.cqh(root.unit, 1.7);
+    private property <length> left: root.inset-left + root.side;
+    private property <length> row-w: root.width - root.left - root.inset-right - root.side;
+    private property <float> ui-s: Tokens.ui-scale(root.width, root.height);
+    // Clear of the Home and refresh buttons.
+    private property <length> head-w: root.row-w - Tokens.touch-size(root.ui-s) * 2 - 16px * root.ui-s;
+    private property <length> head-y: root.inset-top + Tokens.cqh(root.unit, 5.0);
+    private property <length> cells-y: root.head-y + Tokens.cqh(root.unit, 9.0);
+    private property <length> cell-h: Tokens.cqh(root.unit, 7.4);
+    private property <length> cell-gap: Tokens.cqh(root.unit, 5);
+    private property <bool> loading: root.downloads.length > 0;
+    private property <int> cells: root.loading ? root.downloads.length : root.recent.length;
+    private property <length> cell-w: root.portrait ? root.row-w : (root.head-w - root.cell-gap * 2) / 3;
+    private property <length> days-y: root.cells == 0 ? root.cells-y + Tokens.cqh(root.unit, 2)
+        : root.cells-y + (root.portrait ? root.cells : 1) * (root.cell-h + root.gap) + Tokens.cqh(root.unit, 1.2);
+    private property <length> later-line: Tokens.cqh(root.unit, 6.4);
+    private property <length> later-h: root.later.length == 0 ? 0px
+        : root.portrait ? root.later-line * (root.later.length + 1) + root.gap * 2 : Tokens.cqh(root.unit, 11.5);
+    private property <length> bottom: root.height - root.inset-bottom - Tokens.cqh(root.unit, 5.0);
+    private property <length> days-h: root.bottom - root.days-y - (root.later-h > 0px ? root.later-h + root.gap : 0px);
+    private property <length> day-w: root.portrait ? root.row-w : (root.row-w - root.gap * 6) / 7;
+    private property <length> day-h: root.portrait ? (root.days-h - root.gap * 6) / 7 : root.days-h;
+    private property <length> later-x: root.portrait ? 0px : Tokens.cqh(root.unit, 16);
+    private property <image> blur-art: root.phase == "night" ? @image-url("bg-sessions-night-blur.png")
+        : root.phase == "dusk" ? @image-url("bg-sessions-dusk-blur.png")
+        : root.phase == "dawn" ? @image-url("bg-sessions-dawn-blur.png")
+        : @image-url("bg-sessions-day-blur.png");
+
+    background: Tokens.sky-1;
+    Image {
+        width: 100%;
+        height: 100%;
+        source: !root.show-art ? root.blur-art
+            : root.phase == "night" ? @image-url("bg-sessions-night.png")
+            : root.phase == "dusk" ? @image-url("bg-sessions-dusk.png")
+            : root.phase == "dawn" ? @image-url("bg-sessions-dawn.png")
+            : @image-url("bg-sessions-day.png");
+        image-fit: cover;
+    }
+    PageScrim {
+        upright: root.portrait;
+        width: root.width;
+        height: root.height;
+    }
+
+    title := Line {
+        x: root.left;
+        y: root.head-y;
+        width: self.preferred-width;
+        height: Tokens.cqh(root.unit, 8.0);
+        text: "Library";
+        font-size: Tokens.cqh(root.unit, 6.6);
+        font-weight: 600;
+    }
+    Line {
+        x: title.x + title.width + Tokens.cqh(root.unit, 3);
+        y: root.head-y + Tokens.cqh(root.unit, 0.7);
+        width: root.left + root.head-w - self.x;
+        height: Tokens.cqh(root.unit, 8.0);
+        text: root.summary;
+        font-size: Tokens.cqh(root.unit, 4.0);
+        font-weight: 500;
+        color: #ffffffe6;
+    }
+
+    for row[i] in root.downloads : DownloadCell {
+        x: root.left + (root.portrait ? 0px : i * (root.cell-w + root.cell-gap));
+        y: root.cells-y + (root.portrait ? i * (root.cell-h + root.gap) : 0px);
+        width: root.cell-w;
+        height: root.cell-h;
+        unit: root.unit;
+        name: row.name;
+        detail: row.detail;
+        progress: row.progress;
+        bad: row.bad;
+    }
+    // Nothing on its way: what arrived last.
+    for row[i] in (root.loading ? [] : root.recent) : DownloadCell {
+        x: root.left + (root.portrait ? 0px : i * (root.cell-w + root.cell-gap));
+        y: root.cells-y + (root.portrait ? i * (root.cell-h + root.gap) : 0px);
+        width: root.cell-w;
+        height: root.cell-h;
+        unit: root.unit;
+        name: row.title;
+        detail: row.moment;
+    }
+
+    // No empty week while the calendar is not there at all.
+    for day[i] in (root.calendar-empty == "" ? root.days : []) : DayCell {
+        x: root.left + (root.portrait ? 0px : i * (root.day-w + root.gap));
+        y: root.days-y + (root.portrait ? i * (root.day-h + root.gap) : 0px);
+        width: root.day-w;
+        height: root.day-h;
+        radius: Tokens.cqh(root.unit, 2.6);
+        phase: root.phase;
+        deep: true;
+        backdrop: root.blur-art;
+        page-w: root.width;
+        page-h: root.height;
+        unit: root.unit;
+        day: day;
+        upright: root.portrait;
+    }
+    if root.calendar-empty != "" : Text {
+        x: root.left + root.row-w * 0.1;
+        y: root.days-y;
+        width: root.row-w * 0.8;
+        height: root.days-h;
+        text: root.calendar-empty;
+        font-family: Tokens.font-sans;
+        font-size: Tokens.cqh(root.unit, 5.0);
+        font-weight: 600;
+        color: #ffffff;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        wrap: word-wrap;
+    }
+
+    if root.later.length > 0 : GlassCard {
+        x: root.left;
+        y: root.bottom - root.later-h;
+        width: root.row-w;
+        height: root.later-h;
+        radius: Tokens.cqh(root.unit, 2.6);
+        phase: root.phase;
+        deep: true;
+        backdrop: root.blur-art;
+        page-w: root.width;
+        page-h: root.height;
+
+        Line {
+            x: Tokens.cqh(root.unit, 3);
+            y: root.portrait ? root.gap : 0px;
+            width: Tokens.cqh(root.unit, 14);
+            height: root.portrait ? root.later-line : parent.height;
+            text: "Later";
+            font-size: Tokens.cqh(root.unit, 3.7);
+            font-weight: 500;
+            color: #ffffffd9;
+        }
+        for row[i] in root.later : Rectangle {
+            x: root.later-x + Tokens.cqh(root.unit, 3) + (root.portrait ? 0px : i * self.width);
+            y: root.portrait ? root.gap + (i + 1) * root.later-line : 0px;
+            width: (root.row-w - root.later-x - Tokens.cqh(root.unit, 6)) / (root.portrait ? 1 : 3);
+            height: root.portrait ? root.later-line : parent.height;
+            Rectangle {
+                x: 0;
+                width: Tokens.cqh(root.unit, 2.0);
+                height: self.width;
+                border-radius: self.width / 2;
+                background: Kinds.dot(row.kind);
+            }
+            moment := Line {
+                x: Tokens.cqh(root.unit, 3.4);
+                width: self.preferred-width;
+                height: 100%;
+                text: row.moment;
+                font-size: Tokens.cqh(root.unit, 3.5);
+                font-weight: 500;
+                color: #ffffffd9;
+            }
+            Marquee {
+                x: moment.x + moment.width + Tokens.cqh(root.unit, 1.6);
+                y: 0;
+                width: parent.width - self.x - Tokens.cqh(root.unit, 2);
+                height: 100%;
+                text: row.title;
+                font-size: Tokens.cqh(root.unit, 3.8);
+                font-weight: 600;
+                text-color: #ffffff;
+            }
+        }
+    }
+
+    RoundButton {
+        x: root.width - root.inset-right - 16px * root.ui-s - self.width;
+        y: root.inset-top + 16px * root.ui-s;
+        size: Tokens.touch-size(root.ui-s);
+        icon: Icons.refresh;
+        label: "Refresh";
+        clicked => { root.refresh-requested(); }
+    }
+}

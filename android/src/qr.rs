@@ -51,8 +51,25 @@ pub fn decode_luma(width: usize, height: usize, luma: &[u8]) -> Option<String> {
     if pixels > MAX_PIXELS || pixels != luma.len() {
         return None;
     }
-    let mut image =
-        rqrr::PreparedImage::prepare_from_greyscale(width, height, |x, y| luma[y * width + x]);
+    let at = |x: usize, y: usize| luma[y * width + x];
+    decode_with(width, height, at)
+        // Half size averages out camera noise and the pixel grid of a screen.
+        .or_else(|| {
+            decode_with(width / 2, height / 2, |x, y| {
+                let (x, y) = (x * 2, y * 2);
+                let sum = u16::from(at(x, y))
+                    + u16::from(at(x + 1, y))
+                    + u16::from(at(x, y + 1))
+                    + u16::from(at(x + 1, y + 1));
+                (sum / 4) as u8
+            })
+        })
+        // Light on dark, as a dark terminal theme may draw it.
+        .or_else(|| decode_with(width, height, |x, y| 255 - at(x, y)))
+}
+
+fn decode_with(width: usize, height: usize, at: impl Fn(usize, usize) -> u8) -> Option<String> {
+    let mut image = rqrr::PreparedImage::prepare_from_greyscale(width, height, at);
     for grid in image.detect_grids() {
         if let Ok((_, text)) = grid.decode()
             && text.len() <= 1024
@@ -113,6 +130,28 @@ mod tests {
         let (width, height, luma) = render_qr(uri);
         let decoded = decode_luma(width, height, &luma).unwrap();
         assert_eq!(decoded, uri);
+    }
+
+    #[test]
+    fn decodes_washed_out_inverted_and_noisy_codes() {
+        let uri = "glance://pair?v=1&id=h0123456789abcdef&n=Legion&a=192.0.2.10:47800&a=192.0.2.11:47800&fp=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&c=0123456789AB";
+        let (width, height, luma) = render_qr(uri);
+        // The greys of a themed terminal, dark and light swapped.
+        let inverted: Vec<u8> = luma
+            .iter()
+            .map(|value| if *value == 0 { 192 } else { 96 })
+            .collect();
+        assert_eq!(decode_luma(width, height, &inverted).as_deref(), Some(uri));
+        let mut seed = 7u32;
+        let noisy: Vec<u8> = luma
+            .iter()
+            .map(|value| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let noise = (seed >> 24) as i32 - 128;
+                (i32::from(*value) / 2 + 64 + noise / 4).clamp(0, 255) as u8
+            })
+            .collect();
+        assert_eq!(decode_luma(width, height, &noisy).as_deref(), Some(uri));
     }
 
     #[test]

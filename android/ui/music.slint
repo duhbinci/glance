@@ -632,8 +632,8 @@ export component MusicPage inherits Rectangle {
         x: root.col-x;
         y: root.text-y + (root.leaving ? 0px : (1 - root.words) * root.unit * 0.04);
         opacity: root.words;
-        // The refresh button sits at the top right in landscape.
-        width: root.portrait ? root.col-w : root.col-w - root.refresh-size * 0.7;
+        // The Home and refresh buttons sit at the top right in landscape.
+        width: root.portrait ? root.col-w : root.col-w - root.refresh-size * 0.7 - root.refresh-size - 8px * root.ui-s;
         alignment: start;
         spacing: root.unit * 0.012;
         Text {

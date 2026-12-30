@@ -171,7 +171,15 @@ pub fn render_to_png(path: &Path, options: &Options) -> Result<(), SnapshotError
     window.draw_if_needed(|renderer| {
         renderer.render(buffer.make_mut_slice(), width as usize);
     });
-    preview_hook(&component, options.at);
+    if preview_hook(&component, options.at) {
+        // The states change what is shown: start their animations, then draw the end of them.
+        api_window.request_redraw();
+        window.draw_if_needed(|renderer| {
+            renderer.render(buffer.make_mut_slice(), width as usize);
+        });
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        slint::platform::update_timers_and_animations();
+    }
 
     api_window.request_redraw();
     let drew = window.draw_if_needed(|renderer| {
@@ -205,12 +213,14 @@ pub fn render_to_png(path: &Path, options: &Options) -> Result<(), SnapshotError
 /// `worst` fills every page with the longest, shortest and largest data that can arrive
 /// (`worst-server` the server screen), `one` with single items,
 /// `sessions` and `ship` fill those pages with sample GitHub data, `keys` opens
-/// Settings > API keys, `overcast` gives Home an overcast sky, `provision` opens the "Save a secret?" confirmation with sample values.
-fn preview_hook(ui: &GlanceApp, at: Option<glance_core::Timestamp>) {
+/// Settings > API keys, `lift` holds the page halfway to Home, `lock` is the clock over a locked phone, `sources` the computers in Settings and on Shortcuts,
+/// `overcast` gives Home an overcast sky, `provision` opens the "Save a secret?" confirmation with sample values.
+fn preview_hook(ui: &GlanceApp, at: Option<glance_core::Timestamp>) -> bool {
     let Ok(states) = std::env::var("GLANCE_PREVIEW_STATE") else {
-        return;
+        return false;
     };
     preview_states(ui, &states, at.unwrap_or_else(glance_core::Timestamp::now));
+    true
 }
 
 fn preview_states(ui: &GlanceApp, states: &str, now: glance_core::Timestamp) {
@@ -220,6 +230,27 @@ fn preview_states(ui: &GlanceApp, states: &str, now: glance_core::Timestamp) {
             "worst-server" => crate::worst::apply_server(ui),
             "one" => crate::worst::apply_one(ui, now),
             _ => {}
+        }
+        if let "library" | "library-quiet" = state.trim() {
+            crate::library::preview(ui, now, state.trim() == "library-quiet");
+        }
+        if let "night" | "lock" = state.trim() {
+            ui.set_night_open(true);
+            ui.set_night_bright(state.trim() == "lock");
+        }
+        if state.trim() == "lift" {
+            ui.set_lift_page(ui.get_page_index());
+            ui.set_lift_drag(0.35);
+            ui.set_lift_held(true);
+        }
+        if state.trim() == "sources" {
+            crate::server_ui::preview_sources(ui);
+        }
+        // "settings-2-clocks" is the World clocks submenu of the third group.
+        if let Some(place) = state.trim().strip_prefix("settings-") {
+            let (group, sub) = place.split_once('-').unwrap_or((place, ""));
+            ui.set_config_group(group.parse().unwrap_or_default());
+            ui.set_config_sub(sub.into());
         }
         if state.trim() == "keys" {
             ui.set_keys_open(true);
@@ -396,6 +427,20 @@ mod tests {
         drag(api_window, (200.0, 250.0), (300.0, 250.0));
         assert_eq!(component.get_page_index(), 0);
         assert_eq!(component.get_highlighted_dot(), 0);
+
+        // The pages are a ring: back from Home comes the last page, and on from there Home.
+        drag(api_window, (200.0, 250.0), (300.0, 250.0));
+        assert_eq!(component.get_page_index(), crate::CUSTOM_PAGE_INDEX);
+        drag(api_window, (600.0, 300.0), (500.0, 300.0));
+        assert_eq!(component.get_page_index(), 0);
+
+        // Dragging up from the bottom edge goes Home; from further up it does nothing.
+        drag(api_window, (600.0, 300.0), (500.0, 300.0));
+        assert_eq!(component.get_page_index(), 5);
+        drag(api_window, (400.0, 200.0), (400.0, 60.0));
+        assert_eq!(component.get_page_index(), 5);
+        drag(api_window, (400.0, 350.0), (400.0, 200.0));
+        assert_eq!(component.get_page_index(), 0);
     }
 
     #[test]
@@ -491,7 +536,7 @@ mod tests {
         let _runtime = crate::runtime::attach(&component, &options).unwrap();
 
         let slots = component.get_page_slots();
-        assert_eq!(slots.row_count(), 10);
+        assert_eq!(slots.row_count(), 11);
         for (index, expected) in [
             (0, 0),
             (1, 2),
@@ -500,14 +545,15 @@ mod tests {
             (4, 4),
             (5, 1),
             (6, 5),
-            (7, 6),
+            (7, 7),
             (8, -1000),
-            (9, 7),
+            (9, 8),
+            (10, 6),
         ] {
             assert_eq!(slots.row_data(index), Some(expected), "slot {index}");
         }
         let art = component.get_page_art();
-        assert_eq!(art.row_count(), 10);
+        assert_eq!(art.row_count(), 11);
         assert!(!art.row_data(0).unwrap(), "Home art is off");
         assert!(art.row_data(1).unwrap(), "Calendar art is on");
         assert!((component.get_page_position() - 4.0).abs() < 1e-6);

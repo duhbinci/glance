@@ -127,6 +127,7 @@ component ShortcutGlyph inherits Rectangle {
 
 component ShortcutTile inherits GlassCard {
     in property <ShortcutItem> item;
+    in property <bool> dimmed: false;
     in property <bool> portrait: false;
     in property <length> unit: 360px;
     in property <color> ink: #141414;
@@ -147,7 +148,7 @@ component ShortcutTile inherits GlassCard {
 
     radius: root.unit * 0.034;
     pressed: ta.pressed;
-    opacity: root.done ? 0.6 : 1.0;
+    opacity: root.done ? 0.6 : root.dimmed ? 0.5 : 1.0;
     animate opacity { duration: Tokens.quick; easing: Tokens.ease-out; }
 
     ta := TouchArea {
@@ -229,6 +230,9 @@ export component ShortcutsPage inherits Rectangle {
     in property <bool> show-art: true;
     in property <string> phase: "day";
     in property <[ShortcutItem]> items: [];
+    // The PC the tiles act on, or what is missing.
+    in property <string> target;
+    in property <bool> ready: true;
 
     callback action(string);
     callback open-apps();
@@ -287,9 +291,10 @@ export component ShortcutsPage inherits Rectangle {
     if !root.portrait : Text {
         x: root.grid-x;
         y: root.inset-top + root.height * 0.06;
-        width: root.content-w * 0.5;
+        width: root.content-w * 0.6;
         height: root.height * 0.09;
-        text: "Shortcuts";
+        text: root.target == "" ? "Shortcuts" : "Shortcuts  ·  " + root.target;
+        overflow: elide;
         font-family: Tokens.font-sans;
         font-size: root.height * 0.064;
         font-weight: 600;
@@ -324,6 +329,8 @@ export component ShortcutsPage inherits Rectangle {
         height: root.portrait ? root.tile-h : root.l-tile-h;
         visible: entry.col >= 0 && entry.col < 4 && entry.row >= 0 && entry.row < 3;
         item: entry;
+        // The Server tile opens a page on the phone.
+        dimmed: !root.ready && entry.id != "server";
         // Icon above the label in both orientations (tvOS app-tile style).
         portrait: true;
         phase: root.phase;

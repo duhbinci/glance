@@ -1,0 +1,801 @@
+// The helper's window: a side bar with the state of sharing, and one page at a time.
+
+import { ComboBox, LineEdit, ListView, Palette, ScrollView } from "std-widgets.slint";
+
+export struct PhoneRow {
+    id: string,
+    name: string,
+    online: bool,
+    // "Music, shortcuts".
+    grants: string
+}
+
+export struct SecretRow {
+    name: string,
+    hint: string
+}
+
+export struct ResultRow {
+    phone: string,
+    result: string,
+    ok: bool
+}
+
+global Look {
+    out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    out property <color> page: root.dark ? #12141d : #f4f5fb;
+    out property <color> side: root.dark ? #181b27 : #e9ebf8;
+    out property <color> card: root.dark ? #1e2230 : #ffffff;
+    out property <color> line: root.dark ? #ffffff17 : #1c205017;
+    out property <color> ink: root.dark ? #f1f2f8 : #1b1e2e;
+    out property <color> soft: root.dark ? #a9aec4 : #5b607a;
+    out property <color> accent: root.dark ? #98a0ff : #5058cf;
+    out property <color> fill: #5b63d9;
+    out property <color> wash: root.dark ? #ffffff12 : #1c205010;
+    out property <color> good: root.dark ? #6fd39b : #1d7a46;
+    out property <color> warn: root.dark ? #f0b765 : #8f5700;
+    out property <color> bad: root.dark ? #ff9a92 : #b3261e;
+}
+
+component Label inherits Text {
+    color: Look.ink;
+    font-size: 13.5px;
+    vertical-alignment: center;
+}
+
+component Hint inherits Text {
+    color: Look.soft;
+    font-size: 12.5px;
+    wrap: word-wrap;
+}
+
+/// A line icon drawn on a 24 × 24 grid.
+component Icon inherits Path {
+    in property <length> size: 20px;
+    in property <color> ink: Look.ink;
+    width: root.size;
+    height: root.size;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: root.ink;
+    stroke-width: root.size * 0.08;
+}
+
+global Icons {
+    out property <string> phone: "M 8 2 H 16 A 2 2 0 0 1 18 4 V 20 A 2 2 0 0 1 16 22 H 8 A 2 2 0 0 1 6 20 V 4 A 2 2 0 0 1 8 2 Z M 11 18.5 H 13";
+    out property <string> pair: "M 4 4 H 10 V 10 H 4 Z M 14 4 H 20 V 10 H 14 Z M 4 14 H 10 V 20 H 4 Z M 14 14 H 17 V 17 H 14 Z M 20 14 V 20 H 14";
+    out property <string> send: "M 21 3 L 10.5 13.5 M 21 3 L 14.5 21 L 10.5 13.5 L 3 9.5 Z";
+    out property <string> lock: "M 6 11 H 18 A 2 2 0 0 1 20 13 V 19 A 2 2 0 0 1 18 21 H 6 A 2 2 0 0 1 4 19 V 13 A 2 2 0 0 1 6 11 Z M 8 11 V 7 A 4 4 0 0 1 16 7 V 11";
+    out property <string> settings: "M 4 7 H 13 M 19 7 H 20 M 4 17 H 5 M 11 17 H 20 M 19 7 A 3 3 0 1 1 13 7 A 3 3 0 1 1 19 7 Z M 11 17 A 3 3 0 1 1 5 17 A 3 3 0 1 1 11 17 Z";
+    out property <string> log: "M 6 3 H 18 A 2 2 0 0 1 20 5 V 19 A 2 2 0 0 1 18 21 H 6 A 2 2 0 0 1 4 19 V 5 A 2 2 0 0 1 6 3 Z M 8 8 H 16 M 8 12 H 16 M 8 16 H 12";
+}
+
+component Button inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary;
+    in property <bool> danger;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 34px;
+    min-width: caption.preferred-width + 32px;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    border-radius: 9px;
+    opacity: root.enabled ? 1 : 0.45;
+    background: root.primary ? (touch.has-hover ? #6a72e6 : Look.fill)
+        : touch.has-hover ? Look.wash.darker(-0.6) : Look.wash;
+    border-width: focus.has-focus ? 2px : 0px;
+    border-color: root.primary ? Look.ink : Look.accent;
+    transform-scale: touch.pressed ? 0.97 : 1;
+    animate transform-scale, background { duration: 110ms; easing: ease-out; }
+
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { touch.clicked(); }
+
+    caption := Text {
+        text: root.text;
+        color: root.primary ? #ffffff : root.danger ? Look.bad : Look.ink;
+        font-size: 13.5px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { focus.focus(); root.clicked(); }
+    }
+    focus := FocusScope {
+        width: 0;
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+component Switch inherits Rectangle {
+    in property <string> text;
+    in property <string> note;
+    in-out property <bool> checked;
+    callback toggled();
+
+    function flip() {
+        root.checked = !root.checked;
+        root.toggled();
+    }
+
+    min-height: root.note == "" ? 38px : 54px;
+    accessible-role: switch;
+    accessible-label: root.text;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-action-default => { root.flip(); }
+
+    HorizontalLayout {
+        spacing: 16px;
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Label { text: root.text; }
+            if root.note != "" : Hint { text: root.note; }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+            Rectangle {
+                width: 42px;
+                height: 24px;
+                border-radius: 12px;
+                background: root.checked ? Look.fill : Look.dark ? #ffffff2e : #1c20502e;
+                border-width: focus.has-focus ? 2px : 1px;
+                border-color: focus.has-focus ? Look.accent : Look.line;
+                animate background { duration: 160ms; }
+                Rectangle {
+                    x: root.checked ? parent.width - self.width - 3px : 3px;
+                    width: 18px;
+                    height: 18px;
+                    border-radius: 9px;
+                    background: #ffffff;
+                    drop-shadow-blur: 3px;
+                    drop-shadow-color: #00000040;
+                    animate x { duration: 160ms; easing: ease-out; }
+                }
+            }
+        }
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { focus.focus(); root.flip(); }
+    }
+    focus := FocusScope {
+        width: 0;
+        key-pressed(event) => {
+            if (event.text == " ") {
+                root.flip();
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+component Card inherits Rectangle {
+    in property <length> inner: 18px;
+    vertical-stretch: 0;
+    background: Look.card;
+    border-radius: 14px;
+    border-width: 1px;
+    border-color: Look.line;
+    VerticalLayout {
+        padding: root.inner;
+        spacing: 10px;
+        @children
+    }
+}
+
+component Heading inherits VerticalLayout {
+    in property <string> title;
+    in property <string> note;
+    spacing: 4px;
+    Text {
+        text: root.title;
+        color: Look.ink;
+        font-size: 25px;
+        font-weight: 700;
+    }
+    if root.note != "" : Hint { text: root.note; font-size: 13.5px; }
+}
+
+component Field inherits VerticalLayout {
+    in property <string> label;
+    spacing: 5px;
+    horizontal-stretch: 1;
+    Text {
+        text: root.label;
+        color: Look.soft;
+        font-size: 12.5px;
+        font-weight: 600;
+    }
+    @children
+}
+
+component NavItem inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <bool> selected;
+    callback clicked();
+
+    height: 38px;
+    border-radius: 10px;
+    background: root.selected ? Look.accent.with-alpha(Look.dark ? 0.2 : 0.16) : touch.has-hover ? Look.wash : transparent;
+    border-width: focus.has-focus ? 2px : 0px;
+    border-color: Look.accent;
+    animate background { duration: 120ms; }
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.clicked(); }
+
+    Icon {
+        x: 12px;
+        y: (parent.height - self.height) / 2;
+        size: 18px;
+        commands: root.icon;
+        ink: root.selected ? Look.accent : Look.soft;
+    }
+    Text {
+        x: 42px;
+        text: root.text;
+        color: root.selected ? Look.ink : Look.soft;
+        font-size: 13.5px;
+        font-weight: root.selected ? 600 : 500;
+        vertical-alignment: center;
+        height: 100%;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    focus := FocusScope {
+        width: 0;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+component Page inherits ScrollView {
+    in property <length> room;
+    VerticalLayout {
+        width: root.visible-width;
+        padding: 28px;
+        padding-top: 24px;
+        spacing: 16px;
+        alignment: start;
+        @children
+    }
+}
+
+component PhoneCard inherits Card {
+    in property <PhoneRow> phone;
+    callback rename(string);
+    callback revoke();
+    private property <string> draft;
+    private property <bool> editing;
+    private property <bool> asking;
+
+    HorizontalLayout {
+        spacing: 14px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 42px;
+                height: 42px;
+                border-radius: 12px;
+                background: Look.accent.with-alpha(0.16);
+                Icon { size: 22px; commands: Icons.phone; ink: Look.accent; }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 3px;
+            horizontal-stretch: 1;
+            if !root.editing : Text {
+                text: root.phone.name;
+                color: Look.ink;
+                font-size: 15.5px;
+                font-weight: 600;
+                overflow: elide;
+            }
+            if root.editing : name := LineEdit {
+                text: root.phone.name;
+                edited(text) => { root.draft = text; }
+                accepted(text) => { root.rename(text); root.editing = false; }
+                init => { self.focus(); self.select-all(); }
+            }
+            HorizontalLayout {
+                spacing: 7px;
+                alignment: start;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 8px;
+                        height: 8px;
+                        border-radius: 4px;
+                        background: root.phone.online ? Look.good : Look.soft;
+                    }
+                }
+                Hint {
+                    text: (root.phone.online ? "Connected" : "Not connected") + "  ·  " + root.phone.grants;
+                    wrap: no-wrap;
+                    overflow: elide;
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                spacing: 8px;
+                if root.editing : Button {
+                    text: "Save";
+                    primary: true;
+                    clicked => { root.rename(root.draft); root.editing = false; }
+                }
+                Button {
+                    text: root.editing ? "Cancel" : "Rename";
+                    clicked => {
+                        root.draft = root.phone.name;
+                        root.editing = !root.editing;
+                        root.asking = false;
+                    }
+                }
+                Button {
+                    text: "Unpair";
+                    danger: true;
+                    clicked => { root.asking = !root.asking; root.editing = false; }
+                }
+            }
+        }
+    }
+    if root.asking : HorizontalLayout {
+        spacing: 8px;
+        Label {
+            text: "Unpair this phone? It has to be paired again to come back.";
+            horizontal-stretch: 1;
+            wrap: word-wrap;
+        }
+        Button { text: "Keep"; clicked => { root.asking = false; } }
+        Button { text: "Unpair"; primary: true; clicked => { root.asking = false; root.revoke(); } }
+    }
+}
+
+export component HelperWindow inherits Window {
+    title: "Glance Helper";
+    icon: @image-url("logo.png");
+    preferred-width: 980px;
+    preferred-height: 660px;
+    min-width: 780px;
+    min-height: 520px;
+    background: Look.page;
+    default-font-family: "Segoe UI Variable Text";
+    default-font-size: 13.5px;
+
+    // Follows Windows; previews set it.
+    in-out property <ColorScheme> scheme <=> Palette.color-scheme;
+    in-out property <int> page: 0;
+    callback page-opened(int);
+    public function open(page: int) {
+        root.page = page;
+        root.page-opened(page);
+    }
+
+    // "good", "paused" or "bad".
+    in property <string> state: "good";
+    in property <string> state-title;
+    in property <string> state-detail;
+    in property <bool> paused;
+    callback set-paused(bool);
+
+    in property <[PhoneRow]> phones;
+    callback rename-phone(string, string);
+    callback revoke-phone(string);
+
+    in-out property <bool> allow-media: true;
+    in-out property <bool> allow-actions: true;
+    in-out property <bool> allow-secrets;
+    in property <bool> pair-open;
+    in property <image> pair-qr;
+    in property <string> pair-code;
+    in property <string> pair-address;
+    in property <string> pair-countdown;
+    in property <string> pair-status;
+    callback open-pairing();
+    callback cancel-pairing();
+
+    in property <[string]> send-targets;
+    in-out property <int> send-target;
+    in property <[string]> send-kinds;
+    in-out property <int> send-kind;
+    in-out property <string> send-name;
+    in-out property <string> send-value;
+    in-out property <string> send-server;
+    in-out property <string> send-username;
+    in-out property <bool> send-replace;
+    in property <bool> send-busy;
+    in property <string> send-status;
+    in property <[ResultRow]> send-results;
+    callback send-secret();
+
+    in property <[SecretRow]> secrets;
+    in property <string> revealed-name;
+    in property <string> revealed-value;
+    in property <string> reveal-status;
+    in property <bool> reveal-busy;
+    callback reveal(string);
+
+    in-out property <string> set-name;
+    in-out property <string> set-port;
+    in-out property <string> set-adb;
+    in-out property <string> set-tap;
+    in-out property <bool> set-media;
+    in-out property <bool> set-system;
+    in-out property <bool> set-usb;
+    in-out property <bool> set-autostart;
+    in property <string> set-message;
+    in property <string> set-paths;
+    callback browse-adb();
+    callback browse-tap();
+    callback save-settings();
+
+    // Newest first.
+    in property <[string]> log-lines;
+    in property <string> log-status;
+    callback copy-log();
+    callback clear-log();
+    callback open-log-folder();
+    callback escape();
+
+    forward-focus: keys;
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.escape();
+                return accept;
+            }
+            reject
+        }
+
+        HorizontalLayout {
+            Rectangle {
+                width: 214px;
+                background: Look.side;
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 4px;
+                    HorizontalLayout {
+                        padding: 6px;
+                        padding-bottom: 16px;
+                        spacing: 11px;
+                        Image {
+                            source: @image-url("logo.png");
+                            width: 34px;
+                            height: 34px;
+                            image-rendering: smooth;
+                        }
+                        Text {
+                            text: "Glance Helper";
+                            color: Look.ink;
+                            font-size: 15px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+                    NavItem { text: "Phones"; icon: Icons.phone; selected: root.page == 0; clicked => { root.open(0); } }
+                    NavItem { text: "Pair a phone"; icon: Icons.pair; selected: root.page == 1; clicked => { root.open(1); } }
+                    NavItem { text: "Send a secret"; icon: Icons.send; selected: root.page == 2; clicked => { root.open(2); } }
+                    NavItem { text: "Stored secrets"; icon: Icons.lock; selected: root.page == 3; clicked => { root.open(3); } }
+                    NavItem { text: "Settings"; icon: Icons.settings; selected: root.page == 4; clicked => { root.open(4); } }
+                    NavItem { text: "Log"; icon: Icons.log; selected: root.page == 5; clicked => { root.open(5); } }
+                    Rectangle { vertical-stretch: 1; }
+                    Card {
+                        inner: 13px;
+                        HorizontalLayout {
+                            spacing: 9px;
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 9px;
+                                    height: 9px;
+                                    border-radius: 4.5px;
+                                    background: root.state == "good" ? Look.good : root.state == "paused" ? Look.warn : Look.bad;
+                                }
+                            }
+                            Label { text: root.state-title; font-weight: 600; overflow: elide; horizontal-stretch: 1; }
+                        }
+                        Hint { text: root.state-detail; }
+                        Button {
+                            text: root.paused ? "Resume sharing" : "Pause sharing";
+                            clicked => { root.set-paused(!root.paused); }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+                clip: true;
+
+                if root.page == 0 : Page {
+                    Heading { title: "Phones"; note: "Phones paired with this PC."; }
+                    if root.phones.length == 0 : Card {
+                        inner: 30px;
+                        Text {
+                            text: "No phone is paired yet";
+                            color: Look.ink;
+                            font-size: 17px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                        }
+                        Hint {
+                            text: "Connect the phone with a USB cable, then scan a pairing code with Glance.";
+                            horizontal-alignment: center;
+                        }
+                        HorizontalLayout {
+                            alignment: center;
+                            Button { text: "Pair a phone"; primary: true; clicked => { root.open(1); } }
+                        }
+                    }
+                    for phone in root.phones : PhoneCard {
+                        phone: phone;
+                        rename(name) => { root.rename-phone(phone.id, name); }
+                        revoke => { root.revoke-phone(phone.id); }
+                    }
+                }
+
+                if root.page == 1 : Page {
+                    Heading {
+                        title: "Pair a phone";
+                        note: "Connect the phone with a USB cable, choose what it may do, and scan the code in Glance.";
+                    }
+                    if !root.pair-open : Card {
+                        Switch {
+                            text: "Music";
+                            note: "Play, pause, skip and change the volume.";
+                            checked <=> root.allow-media;
+                        }
+                        Switch {
+                            text: "Shortcuts";
+                            note: "Open the apps on the phone's Shortcuts page, lock this PC and turn its screen off.";
+                            checked <=> root.allow-actions;
+                        }
+                        Switch {
+                            text: "Receive secrets";
+                            note: "Lets this PC send API keys and calendar links to the phone, which asks before it keeps them.";
+                            checked <=> root.allow-secrets;
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            padding-top: 4px;
+                            Button { text: "Show pairing code"; primary: true; clicked => { root.open-pairing(); } }
+                        }
+                    }
+                    if root.pair-open : Card {
+                        HorizontalLayout {
+                            spacing: 26px;
+                            Rectangle {
+                                width: 264px;
+                                height: 264px;
+                                border-radius: 14px;
+                                background: #ffffff;
+                                Image {
+                                    width: 256px;
+                                    height: 256px;
+                                    source: root.pair-qr;
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 10px;
+                                horizontal-stretch: 1;
+                                Hint { text: "Scan it with Glance on the phone, or type this code"; }
+                                Text {
+                                    text: root.pair-code;
+                                    color: Look.ink;
+                                    font-size: 26px;
+                                    font-weight: 700;
+                                    letter-spacing: 0.5px;
+                                }
+                                Hint { text: "Address  " + root.pair-address; }
+                                Label { text: root.pair-countdown; color: Look.accent; font-weight: 600; }
+                                HorizontalLayout {
+                                    alignment: start;
+                                    Button { text: "Cancel"; clicked => { root.cancel-pairing(); } }
+                                }
+                            }
+                        }
+                    }
+                    if root.pair-status != "" : Label { text: root.pair-status; wrap: word-wrap; }
+                }
+
+                if root.page == 2 : Page {
+                    Heading {
+                        title: "Send a secret";
+                        note: "Send an API key, token or calendar link to a phone. It asks before it stores anything.";
+                    }
+                    Card {
+                        HorizontalLayout {
+                            spacing: 14px;
+                            Field {
+                                label: "Send to";
+                                ComboBox { model: root.send-targets; current-index <=> root.send-target; }
+                            }
+                            Field {
+                                label: "Kind";
+                                ComboBox { model: root.send-kinds; current-index <=> root.send-kind; }
+                            }
+                        }
+                        if root.send-kind == 3 : HorizontalLayout {
+                            spacing: 14px;
+                            Field { label: "Server"; LineEdit { text <=> root.send-server; placeholder-text: "https://"; } }
+                            Field { label: "Username"; LineEdit { text <=> root.send-username; } }
+                        }
+                        Field {
+                            label: root.send-kind == 5 ? "Name, such as weather.api-key" : "Name shown on the phone (optional)";
+                            LineEdit { text <=> root.send-name; }
+                        }
+                        Field {
+                            label: "Value";
+                            LineEdit { text <=> root.send-value; input-type: show.checked ? InputType.text : InputType.password; }
+                        }
+                        show := Switch { text: "Show the value"; }
+                        Switch { text: "Replace an existing one"; checked <=> root.send-replace; }
+                        HorizontalLayout {
+                            spacing: 14px;
+                            Button { text: "Send"; primary: true; enabled: !root.send-busy; clicked => { root.send-secret(); } }
+                            Label { text: root.send-status; horizontal-stretch: 1; wrap: word-wrap; }
+                        }
+                    }
+                    if root.send-results.length > 0 : Card {
+                        for row in root.send-results : HorizontalLayout {
+                            spacing: 12px;
+                            Label { text: row.phone; font-weight: 600; }
+                            Label {
+                                text: row.result;
+                                color: row.ok ? Look.good : Look.warn;
+                                horizontal-stretch: 1;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+
+                if root.page == 3 : Page {
+                    Heading {
+                        title: "Stored secrets";
+                        note: "Kept on this PC, encrypted for your Windows account. Showing one asks Windows Hello.";
+                    }
+                    if root.secrets.length == 0 : Card { Label { text: "Nothing is stored yet."; } }
+                    for secret in root.secrets : Card {
+                        inner: 13px;
+                        HorizontalLayout {
+                            spacing: 12px;
+                            Icon { size: 18px; commands: Icons.lock; ink: Look.soft; y: 8px; }
+                            Label { text: secret.name; font-weight: 600; horizontal-stretch: 1; overflow: elide; }
+                            if root.revealed-name != secret.name : Label { text: secret.hint; color: Look.soft; }
+                            Button { text: "Show"; enabled: !root.reveal-busy; clicked => { root.reveal(secret.name); } }
+                        }
+                        if root.revealed-name == secret.name && root.revealed-value != "" : LineEdit {
+                            text: root.revealed-value;
+                            read-only: true;
+                        }
+                    }
+                    if root.reveal-status != "" : Label { text: root.reveal-status; wrap: word-wrap; }
+                }
+
+                if root.page == 4 : Page {
+                    Heading { title: "Settings"; }
+                    Card {
+                        Switch {
+                            text: "Share music";
+                            note: "What is playing, and the volume.";
+                            checked <=> root.set-media;
+                        }
+                        Switch {
+                            text: "Share system load";
+                            note: "Processor, memory, disks and graphics.";
+                            checked <=> root.set-system;
+                        }
+                        Switch {
+                            text: "Connect over USB";
+                            note: "Uses adb to reach the phone through the cable.";
+                            checked <=> root.set-usb;
+                        }
+                        Switch { text: "Start with Windows"; checked <=> root.set-autostart; }
+                    }
+                    Card {
+                        HorizontalLayout {
+                            spacing: 14px;
+                            Field { label: "Name of this PC"; LineEdit { text <=> root.set-name; } }
+                            Field {
+                                label: "Port";
+                                horizontal-stretch: 0;
+                                LineEdit { text <=> root.set-port; input-type: InputType.number; width: 110px; }
+                            }
+                        }
+                        Field {
+                            label: "adb program";
+                            HorizontalLayout {
+                                spacing: 8px;
+                                LineEdit { text <=> root.set-adb; horizontal-stretch: 1; }
+                                Button { text: "Browse…"; clicked => { root.browse-adb(); } }
+                            }
+                        }
+                        Field {
+                            label: "Claude usage file (optional)";
+                            HorizontalLayout {
+                                spacing: 8px;
+                                LineEdit { text <=> root.set-tap; horizontal-stretch: 1; }
+                                Button { text: "Browse…"; clicked => { root.browse-tap(); } }
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 14px;
+                        Button { text: "Save"; primary: true; clicked => { root.save-settings(); } }
+                        Label { text: root.set-message; horizontal-stretch: 1; wrap: word-wrap; }
+                    }
+                    Hint { text: root.set-paths; }
+                }
+
+                if root.page == 5 : VerticalLayout {
+                    padding: 28px;
+                    padding-top: 24px;
+                    spacing: 16px;
+                    Heading { title: "Log"; note: "Newest first."; }
+                    Rectangle {
+                        vertical-stretch: 1;
+                        background: Look.card;
+                        border-radius: 14px;
+                        border-width: 1px;
+                        border-color: Look.line;
+                        clip: true;
+                        ListView {
+                            x: 12px;
+                            y: 8px;
+                            width: parent.width - 16px;
+                            height: parent.height - 16px;
+                            for line in root.log-lines : Text {
+                                height: 20px;
+                                text: line;
+                                color: Look.ink;
+                                font-family: "Cascadia Mono";
+                                font-size: 12px;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Button { text: "Copy all"; clicked => { root.copy-log(); } }
+                        Button { text: "Clear"; clicked => { root.clear-log(); } }
+                        Button { text: "Open folder"; clicked => { root.open-log-folder(); } }
+                        Label { text: root.log-status; horizontal-stretch: 1; }
+                    }
+                }
+            }
+        }
+    }
+}

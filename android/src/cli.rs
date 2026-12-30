@@ -12,6 +12,8 @@ pub enum Page {
     /// Home clock page.
     #[default]
     Home,
+    /// Downloads and the calendar of shows and movies.
+    Library,
     /// World clock page.
     World,
     /// Focus Pomodoro page.
@@ -131,7 +133,7 @@ impl fmt::Display for CliError {
             Self::InvalidPage { value } => {
                 write!(
                     formatter,
-                    "invalid --page value (expected home, world, focus, claude, ship, music, system, shortcuts, settings or custom): {value}"
+                    "invalid --page value (expected home, library, world, focus, claude, ship, music, system, shortcuts, settings or custom): {value}"
                 )
             }
             Self::InvalidTime { value } => {
@@ -173,6 +175,7 @@ where
                 let value = next_value(&mut args, "--page")?;
                 options.page = match value.as_str() {
                     "home" => Page::Home,
+                    "library" => Page::Library,
                     "world" => Page::World,
                     "focus" => Page::Focus,
                     "claude" | "usages" => Page::Claude,
@@ -486,6 +489,7 @@ mod tests {
             ("shortcuts", Page::Shortcuts),
             ("settings", Page::Settings),
             ("calendar", Page::Calendar),
+            ("library", Page::Library),
             ("custom", Page::Custom),
         ] {
             assert_eq!(parse(&["--page", name]).unwrap().page, page, "{name}");
@@ -536,7 +540,7 @@ mod tests {
         );
         assert_eq!(
             parse(&["--page", "notes"]).unwrap_err().to_string(),
-            "invalid --page value (expected home, world, focus, claude, ship, music, system, shortcuts, settings or custom): notes"
+            "invalid --page value (expected home, library, world, focus, claude, ship, music, system, shortcuts, settings or custom): notes"
         );
         assert_eq!(
             parse(&["--at", "soon"]).unwrap_err().to_string(),

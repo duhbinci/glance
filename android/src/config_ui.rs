@@ -5,7 +5,9 @@
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use glance_core::settings::{AppSettings, LocationMode, SavedPlace};
+use glance_core::settings::{
+    AppSettings, IdleSettings, LocationMode, RefreshSettings, SavedPlace, ThemeChoice,
+};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::GlanceApp;
@@ -46,6 +48,7 @@ fn place_row(place: &SavedPlace, is_home: bool) -> SettingsPlace {
 /// Display name for a dashboard page id.
 fn page_name(id: &str) -> &'static str {
     match id {
+        "library" => "Library",
         "home" => "Home",
         "world" => "World clock",
         "focus" => "Focus",
@@ -59,24 +62,33 @@ fn page_name(id: &str) -> &'static str {
     }
 }
 
+/// Where a value stands in the choices of a setting, or -1.
+fn chosen<T: PartialEq>(choices: &[T], value: &T) -> i32 {
+    choices
+        .iter()
+        .position(|choice| choice == value)
+        .and_then(|index| i32::try_from(index).ok())
+        .unwrap_or(-1)
+}
+
 /// A time zone id for people to read: "Asia/Hong_Kong" becomes "Asia/Hong Kong".
 fn zone_label(zone: &str) -> String {
     zone.replace('_', " ")
 }
 
+/// "3 of 4 allowed".
 fn permission_summary() -> String {
     let snapshot = permissions::snapshot();
-    let parts: Vec<String> = Permission::ALL
+    let all = Permission::ALL;
+    let allowed = all
         .into_iter()
-        .map(|permission| {
-            format!(
-                "{} {}",
-                permission.label(),
-                snapshot.status(permission).label().to_lowercase()
-            )
-        })
-        .collect();
-    format!("Permissions: {}", parts.join(" · "))
+        .filter(|permission| snapshot.status(*permission).is_granted())
+        .count();
+    if allowed == all.len() {
+        "All allowed".to_owned()
+    } else {
+        format!("{allowed} of {} allowed", all.len())
+    }
 }
 
 /// Copies settings and transient search state into the Config properties.
@@ -106,11 +118,24 @@ fn apply_with(ui: &GlanceApp, settings: &AppSettings, state: &ConfigState) {
     ui.set_config_busy(state.busy);
     ui.set_config_twelve_hour(settings.clock.twelve_hour);
     ui.set_config_nepali_digits(settings.clock.nepali_digits);
-    ui.set_config_theme(SharedString::from(settings.theme.label()));
-    ui.set_config_refresh_interval(SharedString::from(format!(
-        "{} min",
-        settings.refresh.effective_minutes()
-    )));
+    ui.set_config_theme(chosen(&ThemeChoice::ALL, &settings.theme));
+    // A value from the old one-minute steps shows as the next choice.
+    let minutes = settings.refresh.effective_minutes();
+    let shown = RefreshSettings::MINUTES
+        .into_iter()
+        .find(|choice| *choice >= minutes)
+        .unwrap_or(RefreshSettings::MAX_MINUTES);
+    ui.set_config_refresh_every(chosen(&RefreshSettings::MINUTES, &shown));
+    ui.set_config_night_clock(settings.idle.night_clock);
+    ui.set_config_lock_clock(settings.idle.lock_clock);
+    ui.set_config_cycle_pages(settings.idle.cycle_pages);
+    ui.set_config_cycle_every(chosen(
+        &IdleSettings::SECONDS,
+        &settings.idle.effective_seconds(),
+    ));
+    let pinned = settings.idle.pinned(&settings.pages);
+    ui.set_config_stay_on(pinned.unwrap_or_default().into());
+    ui.set_config_stay_on_name(pinned.map_or("Off", page_name).into());
     let places: Vec<SettingsPlace> = settings
         .places
         .iter()
@@ -123,7 +148,7 @@ fn apply_with(ui: &GlanceApp, settings: &AppSettings, state: &ConfigState) {
         .map(|place| place_row(place, false))
         .collect();
     ui.set_config_results(ModelRc::new(VecModel::from(results)));
-    let (shown, hidden): (Vec<SettingsPageRow>, Vec<_>) = glance_core::settings::PAGE_IDS
+    let pages: Vec<SettingsPageRow> = glance_core::settings::PAGE_IDS
         .iter()
         .map(|id| SettingsPageRow {
             id: SharedString::from(*id),
@@ -132,9 +157,10 @@ fn apply_with(ui: &GlanceApp, settings: &AppSettings, state: &ConfigState) {
             art: !settings.pages.is_plain(id),
             can_hide: *id != "home",
         })
-        .partition(|page| page.shown);
-    ui.set_config_pages(ModelRc::new(VecModel::from(shown)));
-    ui.set_config_hidden_pages(ModelRc::new(VecModel::from(hidden)));
+        .collect();
+    let shown = pages.iter().filter(|page| page.shown).count();
+    ui.set_config_pages_shown(i32::try_from(shown).unwrap_or_default());
+    ui.set_config_pages(ModelRc::new(VecModel::from(pages)));
 }
 
 fn refresh(ui: &GlanceApp, handle: &SettingsHandle, shared: &Shared) {
@@ -193,11 +219,32 @@ pub fn attach(ui: &GlanceApp, handle: SettingsHandle) {
     simple!(on_config_toggle_nepali, |settings| {
         settings.clock.nepali_digits = !settings.clock.nepali_digits;
     });
-    simple!(on_config_cycle_theme, |settings| {
-        settings.theme = settings.theme.next();
+    indexed!(on_config_pick_theme, |settings: &mut AppSettings, index| {
+        if let Some(theme) = ThemeChoice::ALL.get::<usize>(index) {
+            settings.theme = *theme;
+        }
     });
-    simple!(on_config_cycle_refresh, |settings| {
-        settings.refresh.next();
+    indexed!(
+        on_config_pick_refresh,
+        |settings: &mut AppSettings, index| {
+            if let Some(minutes) = RefreshSettings::MINUTES.get::<usize>(index) {
+                settings.refresh.interval_minutes = *minutes;
+            }
+        }
+    );
+    indexed!(on_config_pick_cycle, |settings: &mut AppSettings, index| {
+        if let Some(seconds) = IdleSettings::SECONDS.get::<usize>(index) {
+            settings.idle.cycle_seconds = *seconds;
+        }
+    });
+    simple!(on_config_toggle_night, |settings| {
+        settings.idle.night_clock = !settings.idle.night_clock;
+    });
+    simple!(on_config_toggle_lock_clock, |settings| {
+        settings.idle.lock_clock = !settings.idle.lock_clock;
+    });
+    simple!(on_config_toggle_cycle, |settings| {
+        settings.idle.cycle_pages = !settings.idle.cycle_pages;
     });
     simple!(on_config_use_fixed, |settings| {
         settings.location_mode = LocationMode::Fixed;
@@ -207,9 +254,6 @@ pub fn attach(ui: &GlanceApp, handle: SettingsHandle) {
     });
     indexed!(on_config_place_up, |settings: &mut AppSettings, index| {
         settings.move_place(index, -1);
-    });
-    indexed!(on_config_place_down, |settings: &mut AppSettings, index| {
-        settings.move_place(index, 1);
     });
     indexed!(
         on_config_place_delete,
@@ -225,6 +269,18 @@ pub fn attach(ui: &GlanceApp, handle: SettingsHandle) {
             if let Some(ui) = weak.upgrade() {
                 edit(&ui, &handle, &shared, |settings| {
                     settings.pages.toggle_hidden(id.as_str());
+                });
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let handle = handle.clone();
+        let shared = Arc::clone(&shared);
+        ui.on_config_pick_stay(move |id| {
+            if let Some(ui) = weak.upgrade() {
+                edit(&ui, &handle, &shared, |settings| {
+                    settings.idle.stay_on = id.to_string();
                 });
             }
         });
@@ -462,16 +518,9 @@ mod tests {
     }
 
     #[test]
-    fn permission_summary_names_every_permission() {
+    fn permission_summary_counts_what_is_allowed() {
         let summary = permission_summary();
-        assert!(summary.starts_with("Permissions: "));
-        for permission in Permission::ALL {
-            assert!(
-                summary.contains(permission.label()),
-                "missing {}",
-                permission.label()
-            );
-        }
+        assert!(summary.ends_with("allowed"), "{summary}");
     }
 
     #[test]
@@ -493,8 +542,8 @@ mod tests {
         assert_eq!(ui.get_config_location_mode().as_str(), "current");
         assert!(!ui.get_config_twelve_hour());
         assert!(ui.get_config_nepali_digits());
-        assert_eq!(ui.get_config_theme().as_str(), settings.theme.label());
-        assert_eq!(ui.get_config_refresh_interval().as_str(), "5 min");
+        assert_eq!(ui.get_config_theme(), 0);
+        assert_eq!(ui.get_config_refresh_every(), 1);
         let rows = ui.get_config_places();
         assert_eq!(rows.row_count(), 2);
         assert!(rows.row_data(0).unwrap().is_home);
@@ -577,14 +626,15 @@ mod tests {
         ui.invoke_config_toggle_nepali();
         assert_eq!(handle.settings().clock.nepali_digits, !nepali);
 
-        let theme = handle.settings().theme;
-        ui.invoke_config_cycle_theme();
-        assert_eq!(handle.settings().theme, theme.next());
+        ui.invoke_config_pick_theme(4);
+        assert_eq!(handle.settings().theme, ThemeChoice::Night);
+        assert_eq!(ui.get_config_theme(), 4);
+        ui.invoke_config_pick_theme(9);
+        assert_eq!(handle.settings().theme, ThemeChoice::Night);
 
-        assert_eq!(ui.get_config_refresh_interval().as_str(), "5 min");
-        ui.invoke_config_cycle_refresh();
-        assert_eq!(handle.settings().refresh.interval_minutes, 6);
-        assert_eq!(ui.get_config_refresh_interval().as_str(), "6 min");
+        ui.invoke_config_pick_refresh(4);
+        assert_eq!(handle.settings().refresh.interval_minutes, 30);
+        assert_eq!(ui.get_config_refresh_every(), 4);
 
         ui.invoke_config_use_fixed();
         assert_eq!(handle.settings().location_mode, LocationMode::Fixed);
@@ -593,7 +643,7 @@ mod tests {
         assert_eq!(handle.settings().home_place.id, "b");
         assert_eq!(ui.get_config_home_name().as_str(), "London");
 
-        ui.invoke_config_place_down(0);
+        ui.invoke_config_place_up(1);
         assert_eq!(handle.settings().places[0].id, "b");
         ui.invoke_config_place_up(1);
         assert_eq!(handle.settings().places[0].id, "a");
@@ -611,24 +661,35 @@ mod tests {
         );
 
         let pages = ui.get_config_pages();
-        assert_eq!(pages.row_count(), 10);
+        assert_eq!(pages.row_count(), 11);
+        assert_eq!(pages.row_data(1).unwrap().name.as_str(), "Music");
+        assert_eq!(pages.row_data(7).unwrap().name.as_str(), "Library");
+        assert_eq!(ui.get_config_stay_on_name().as_str(), "Off");
+        ui.invoke_config_pick_stay("music".into());
+        assert_eq!(ui.get_config_stay_on().as_str(), "music");
+        assert_eq!(ui.get_config_stay_on_name().as_str(), "Music");
+        ui.invoke_config_pick_stay("".into());
+        assert_eq!(ui.get_config_stay_on_name().as_str(), "Off");
+        ui.invoke_config_pick_cycle(2);
+        assert_eq!(handle.settings().idle.cycle_seconds, 30);
+        assert_eq!(ui.get_config_cycle_every(), 2);
+        ui.invoke_config_toggle_night();
+        assert!(!handle.settings().idle.night_clock);
+        ui.invoke_config_toggle_cycle();
+        assert!(!ui.get_config_cycle_pages());
         assert_eq!(pages.row_data(0).unwrap().name.as_str(), "Home");
         assert!(!pages.row_data(0).unwrap().can_hide);
         assert!(pages.row_data(1).unwrap().can_hide);
         assert!(pages.row_data(1).unwrap().shown);
         ui.invoke_config_toggle_page("world".into());
         assert!(handle.settings().pages.is_hidden("world"));
-        // A hidden page moves to its own list, and back again when shown.
-        assert_eq!(ui.get_config_pages().row_count(), 9);
-        let hidden = ui.get_config_hidden_pages();
-        assert_eq!(hidden.row_count(), 1);
-        assert_eq!(hidden.row_data(0).unwrap().id.as_str(), "world");
+        // A hidden page keeps its place in the list.
+        assert_eq!(ui.get_config_pages_shown(), 10);
+        let world = ui.get_config_pages().row_data(3).unwrap();
+        assert_eq!(world.id.as_str(), "world");
+        assert!(!world.shown);
         ui.invoke_config_toggle_page("world".into());
-        assert_eq!(ui.get_config_hidden_pages().row_count(), 0);
-        assert_eq!(
-            ui.get_config_pages().row_data(3).unwrap().id.as_str(),
-            "world"
-        );
+        assert_eq!(ui.get_config_pages_shown(), 11);
         ui.invoke_config_toggle_page("home".into());
         assert!(!handle.settings().pages.is_hidden("home"));
         ui.invoke_config_toggle_page_art("ship".into());

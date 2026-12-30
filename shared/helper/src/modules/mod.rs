@@ -1,5 +1,6 @@
 //! Helper modules. Common: Claude usage, Codex usage and GitHub. Linux: system figures, Docker
-//! container summary, downloads, media library and custom values. Windows: system
+//! container summary, downloads, media library and custom values; the Mac helper uses these too,
+//! with its own system and media modules. Windows: system
 //! figures and the media session (now playing, transport and volume).
 
 #[cfg(feature = "modules-common")]
@@ -19,6 +20,8 @@ pub mod custom;
 pub mod docker;
 #[cfg(feature = "modules-linux")]
 pub mod downloads;
+#[cfg(all(feature = "modules-linux", any(target_os = "macos", all(unix, test))))]
+pub mod macos;
 #[cfg(feature = "modules-linux")]
 pub mod media_library;
 #[cfg(all(unix, feature = "modules-linux"))]
@@ -50,6 +53,8 @@ pub use custom::{CustomConfig, CustomModule};
 pub use docker::{DockerConfig, DockerModule};
 #[cfg(feature = "modules-linux")]
 pub use downloads::{DownloadsConfig, DownloadsModule};
+#[cfg(all(target_os = "macos", feature = "modules-linux"))]
+pub use macos::{MacMediaModule, MacSystemModule, computer_name};
 #[cfg(feature = "modules-linux")]
 pub use media_library::{MediaLibraryConfig, MediaLibraryModule};
 #[cfg(all(unix, feature = "modules-linux"))]

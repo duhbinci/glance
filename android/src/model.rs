@@ -25,8 +25,12 @@ pub struct HomeViewModel {
     pub mm: SharedString,
     /// Uppercase weekday.
     pub weekday: SharedString,
+    /// Weekday as written in a sentence.
+    pub day_name: SharedString,
     /// Day of month in Latin digits.
     pub day: SharedString,
+    /// Day, month and year, such as "16 December 2026".
+    pub date: SharedString,
     /// Uppercase month and Gregorian year with the `AD` era suffix.
     pub month_year: SharedString,
     /// Bikram Sambat day in Devanagari digits.
@@ -61,7 +65,14 @@ pub fn home_view(model: &ClockModel, meta: CityMeta) -> HomeViewModel {
         hh: SharedString::from(parts.hh),
         mm: SharedString::from(parts.mm),
         weekday: SharedString::from(model.weekday.to_uppercase()),
+        day_name: SharedString::from(model.weekday.as_str()),
         day: SharedString::from(model.day.as_str()),
+        date: SharedString::from(format!(
+            "{} {} {}",
+            model.day,
+            model.month,
+            model.year.trim_end_matches(" AD")
+        )),
         month_year: SharedString::from(format!("{} {}", model.month.to_uppercase(), model.year)),
         np_day: SharedString::from(model.np_day.as_str()),
         np_month_year: SharedString::from(format!("{} {}", model.np_month, model.np_year)),
@@ -69,7 +80,7 @@ pub fn home_view(model: &ClockModel, meta: CityMeta) -> HomeViewModel {
         cond: SharedString::from(sample::condition(meta.mood)),
         mood: SharedString::from(meta.mood),
         detail: SharedString::from(format!(
-            "H {}° · L {}°",
+            "high {}°, low {}°",
             ne(&meta.high.to_string()),
             ne(&meta.low.to_string())
         )),
@@ -115,12 +126,13 @@ mod tests {
         assert_eq!(view.mm.as_str(), "५४");
         assert_eq!(view.weekday.as_str(), "WEDNESDAY");
         assert_eq!(view.day.as_str(), "16");
+        assert_eq!(view.date.as_str(), format!("{} December 2026", view.day));
         assert_eq!(view.month_year.as_str(), "DECEMBER 2026 AD");
         assert_eq!(view.np_day.as_str(), "१");
         assert_eq!(view.np_month_year.as_str(), "पुष २०८३");
         assert_eq!(view.temp.as_str(), "१८°");
         assert_eq!(view.cond.as_str(), "Haze");
-        assert_eq!(view.detail.as_str(), "H २१° · L ९°");
+        assert_eq!(view.detail.as_str(), "high २१°, low ९°");
     }
 
     #[test]

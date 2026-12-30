@@ -1,0 +1,37 @@
+/// A download that finished lately, or a release after this week.
+export struct LibraryRow {
+    title: string,
+    moment: string,
+    // "tv", "anime" or "movie".
+    kind: string
+}
+
+/// One release in the week calendar.
+export struct LibraryEvent {
+    title: string,
+    // Episode, or how a movie comes out.
+    sub: string,
+    // Empty for a movie, which has only a date.
+    time: string,
+    kind: string
+}
+
+/// One day of the week calendar.
+export struct LibraryDay {
+    name: string,
+    number: string,
+    today: bool,
+    events: [LibraryEvent],
+    // Releases beyond the ones in `events`.
+    more: int
+}
+
+/// One entry of the Home strip.
+export struct HomeFeedRow {
+    // "In 1 h 47 min", "Tomorrow 9:15 AM" or "Added 2 h ago".
+    moment: string,
+    title: string,
+    detail: string,
+    // Starts within hours, or runs now.
+    soon: bool
+}

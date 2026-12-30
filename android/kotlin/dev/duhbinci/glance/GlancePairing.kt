@@ -6,6 +6,7 @@ import android.app.Dialog
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.Rect
 import android.hardware.Camera
 import android.net.ConnectivityManager
 import android.net.Network
@@ -184,7 +185,7 @@ object GlancePairing {
         surface.holder.addCallback(
             object : SurfaceHolder.Callback {
                 override fun surfaceCreated(holder: SurfaceHolder) {
-                    openCamera(act, holder)
+                    openCamera(act, root, surface)
                 }
 
                 override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
@@ -197,10 +198,11 @@ object GlancePairing {
         dialog.show()
     }
 
-    private fun openCamera(act: Activity, holder: SurfaceHolder) {
+    private fun openCamera(act: Activity, root: FrameLayout, surface: SurfaceView) {
         try {
             val camera = Camera.open() ?: return
-            camera.setPreviewDisplay(holder)
+            scannerCamera = camera
+            camera.setPreviewDisplay(surface.holder)
             val parameters = camera.parameters
             val sizes = parameters.supportedPreviewSizes
             val chosen = sizes
@@ -211,6 +213,7 @@ object GlancePairing {
             val previewHeight = chosen?.height ?: 480
             parameters.setPreviewSize(previewWidth, previewHeight)
             camera.parameters = parameters
+            tuneForCodes(camera)
             val info = Camera.CameraInfo()
             var rotation = 0
             try {
@@ -220,6 +223,7 @@ object GlancePairing {
             } catch (_: Throwable) {
             }
             frameRotation = rotation
+            fitPreview(root, surface, previewWidth, previewHeight, rotation)
             val bufferSize = previewWidth * previewHeight * 3 / 2
             camera.addCallbackBuffer(ByteArray(bufferSize))
             camera.setPreviewCallbackWithBuffer { data, cam ->
@@ -249,11 +253,54 @@ object GlancePairing {
                     }
                 }
             }
-            scannerCamera = camera
             camera.startPreview()
         } catch (_: Throwable) {
             releaseCamera()
         }
+    }
+
+    /**
+     * Keeps the camera focused, and sets focus and exposure by the middle of the picture: a bright
+     * screen in a dark room is burnt out otherwise. Does nothing on cameras without these modes.
+     */
+    private fun tuneForCodes(camera: Camera) {
+        try {
+            val parameters = camera.parameters
+            val modes = parameters.supportedFocusModes.orEmpty()
+            listOf(
+                Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE,
+                Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO,
+            ).firstOrNull { it in modes }?.let { parameters.focusMode = it }
+            val middle = Rect(-300, -300, 300, 300)
+            if (parameters.maxNumFocusAreas > 0) {
+                parameters.focusAreas = listOf(Camera.Area(middle, 1000))
+            }
+            if (parameters.maxNumMeteringAreas > 0) {
+                parameters.meteringAreas = listOf(Camera.Area(middle, 1000))
+            }
+            camera.parameters = parameters
+        } catch (_: Throwable) {
+        }
+    }
+
+    /** Sizes the preview to the camera's own shape, so the picture is not stretched. */
+    private fun fitPreview(
+        root: FrameLayout,
+        surface: SurfaceView,
+        previewWidth: Int,
+        previewHeight: Int,
+        rotation: Int,
+    ) {
+        val turned = rotation % 180 != 0
+        val width = if (turned) previewHeight else previewWidth
+        val height = if (turned) previewWidth else previewHeight
+        if (root.width <= 0 || root.height <= 0) return
+        val scale = minOf(root.width.toFloat() / width, root.height.toFloat() / height)
+        surface.layoutParams = FrameLayout.LayoutParams(
+            (width * scale).toInt(),
+            (height * scale).toInt(),
+            Gravity.CENTER,
+        )
     }
 
     /** Rotation that makes the camera preview (and frame data) upright on this screen. */

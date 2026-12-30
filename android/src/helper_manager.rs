@@ -15,6 +15,7 @@ use glance_client::{
     ClientError, PairedHelper, ProvisionEvent, ProvisionKind, Welcome, connect, pair, pair_typed,
 };
 use glance_core::Timestamp;
+use glance_core::settings::{Purpose, SourceSettings};
 use glance_protocol::{
     CLIENT_HELLO_TOPICS, HelperInfo, Ident, PROVISION_SCHEMA, PairingOffer, Permissions,
     RefusedReason, Secret, ServerMessage, Topic, is_valid_provision_value,
@@ -68,6 +69,8 @@ enum Command {
     NetworkChanged,
     Note(String),
     Media(String),
+    Shortcut(String),
+    Sources(SourceSettings),
     Refresh,
     Shutdown,
 }
@@ -184,6 +187,8 @@ struct PairingUi {
 struct ManagerState {
     slots: Vec<HelperSlot>,
     selected: Option<String>,
+    /// The user's choice of computer for each purpose.
+    sources: SourceSettings,
     pairing: PairingUi,
     discovered: Vec<DiscoveredHelper>,
     /// Provisions waiting for the UI thread to pick them up. Never part of a snapshot.
@@ -370,6 +375,9 @@ pub struct ManagerSnapshot {
     pub selected_count: usize,
     /// Server page values for the selected helper, or standalone placeholder.
     pub server: ServerView,
+    /// The same values for the helper that has the downloads and the media library, which need
+    /// not be the selected one.
+    pub library: ServerView,
     /// Home alerts.
     pub alerts: Vec<String>,
     /// Joined Home alert line.
@@ -380,11 +388,13 @@ pub struct ManagerSnapshot {
     pub pairing_busy: bool,
     /// Selected helper permissions, or all false when none is selected.
     pub permissions: Permissions,
-    /// Fresh media value from the selected helper.
+    /// Computer the Shortcuts page acts on, or what is missing for it.
+    pub shortcuts: Result<String, &'static str>,
+    /// Fresh media value from the helper for music.
     pub media: Option<MediaState>,
-    /// Fresh AI usage from the selected helper.
+    /// Fresh AI usage from the helper for it.
     pub usage: Vec<UsageProvider>,
-    /// Last AI activity from the selected helper.
+    /// Last AI activity from the same helper.
     pub ai_activity: Option<AiActivity>,
     /// Fresh AI sessions and GitHub review work from the selected helper.
     pub work: Option<WorkData>,
@@ -453,8 +463,18 @@ impl ManagerHandle {
         self.send(Command::Note(message.into()))
     }
 
-    /// Sends a media module action such as play_pause to the selected
-    /// helper. Does nothing when the helper lacks the media permission or is
+    /// Runs a Shortcuts tile on the computer chosen for them. Does nothing without one.
+    pub fn shortcut(&self, id: impl Into<String>) -> bool {
+        self.send(Command::Shortcut(id.into()))
+    }
+
+    /// Sets which computer serves what.
+    pub fn set_sources(&self, sources: SourceSettings) -> bool {
+        self.send(Command::Sources(sources))
+    }
+
+    /// Sends a media module action such as play_pause to the helper
+    /// for music. Does nothing when the helper lacks the media permission or is
     /// not connected.
     pub fn media_action(&self, action: impl Into<String>) -> bool {
         self.send(Command::Media(action.into()))
@@ -518,10 +538,10 @@ impl ManagerHandle {
             .selected
             .clone()
             .or_else(|| selected_slot.map(|slot| slot.id.as_str().to_owned()));
-        let server = match selected_slot {
+        let view_of = |index: usize| match state.slots.get(index) {
             Some(slot) => server_view(ServerViewInput {
                 name: Some(&slot.name),
-                index: selected_index,
+                index,
                 count: state.slots.len(),
                 connection: Some(&slot.status),
                 data: &slot.data,
@@ -530,14 +550,25 @@ impl ManagerHandle {
             }),
             None => placeholder_server_view(),
         };
+        let server = view_of(selected_index);
+        let source = |purpose| source_index(&state.slots, &state.sources, purpose, selected_index);
+        let library = match source(Purpose::Library) {
+            index if index == selected_index => server.clone(),
+            index => view_of(index),
+        };
         let permissions = selected_slot
             .map(|slot| slot.permissions)
             .unwrap_or_default();
-        let media = selected_slot.and_then(|slot| slot.data.media(now, slot.status.is_connected()));
-        let usage = selected_slot
+        let media = state
+            .slots
+            .get(source(Purpose::Music))
+            .and_then(|slot| slot.data.media(now, slot.status.is_connected()));
+        let shortcuts = shortcuts_target(state.slots.get(source(Purpose::Shortcuts)));
+        let usage_slot = state.slots.get(source(Purpose::Usage));
+        let usage = usage_slot
             .map(|slot| slot.data.usage(now, slot.status.is_connected()))
             .unwrap_or_default();
-        let ai_activity = selected_slot.and_then(|slot| slot.data.ai_activity().cloned());
+        let ai_activity = usage_slot.and_then(|slot| slot.data.ai_activity().cloned());
         let work = selected_slot
             .and_then(|slot| slot.data.work(now, slot.status.is_connected()))
             .cloned();
@@ -552,11 +583,13 @@ impl ManagerHandle {
             selected_index,
             selected_count: state.slots.len(),
             server,
+            library,
             alerts,
             home_alert,
             pairing_status: state.pairing.status.clone(),
             pairing_busy: state.pairing.busy,
             permissions,
+            shortcuts,
             media,
             usage,
             ai_activity,
@@ -564,6 +597,89 @@ impl ManagerHandle {
             ship,
         }
     }
+}
+
+/// Module that runs the Shortcuts tiles on a computer.
+const ACTIONS_MODULE: &str = "actions";
+
+fn has_module(slot: &HelperSlot, names: &[&str]) -> bool {
+    slot.status
+        .modules()
+        .iter()
+        .any(|module| names.contains(&module.as_str()))
+}
+
+/// Connected through the USB cable, where the computer forwards its port to the phone itself.
+fn on_usb(slot: &HelperSlot) -> bool {
+    slot.status.is_connected()
+        && slot
+            .addresses
+            .iter()
+            .any(|address| address.starts_with("127.") || address.starts_with("[::1]"))
+}
+
+/// The helper for a purpose: the user's choice while it is paired, else the one that fits. That is
+/// the computer on the USB cable for music, shortcuts and AI usage, whichever helper is selected,
+/// so a server never takes those pages over.
+fn source_index(
+    slots: &[HelperSlot],
+    sources: &SourceSettings,
+    purpose: Purpose,
+    selected: usize,
+) -> usize {
+    let chosen = sources.get(purpose);
+    if let Some(index) = slots.iter().position(|slot| slot.id.as_str() == chosen) {
+        return index;
+    }
+    let modules: &[&str] = match purpose {
+        Purpose::Library => return library_index(slots, selected),
+        Purpose::Music => &["media"],
+        Purpose::Shortcuts => &[ACTIONS_MODULE],
+        Purpose::Usage => &["claude_usage", "codex_usage", "ai_activity"],
+    };
+    let find = |test: &dyn Fn(&HelperSlot) -> bool| {
+        std::iter::once(selected)
+            .chain(0..slots.len())
+            .find(|index| slots.get(*index).is_some_and(test))
+    };
+    find(&|slot| on_usb(slot) && has_module(slot, modules))
+        // An older helper on the cable is still the computer meant.
+        .or_else(|| find(&|slot| purpose == Purpose::Shortcuts && on_usb(slot)))
+        .or_else(|| find(&|slot| has_module(slot, modules)))
+        .unwrap_or(selected)
+}
+
+/// The name of the computer that runs the Shortcuts tiles, or what is missing.
+fn shortcuts_target(slot: Option<&HelperSlot>) -> Result<String, &'static str> {
+    match slot {
+        Some(slot) if has_module(slot, &[ACTIONS_MODULE]) => {
+            if slot.permissions.actions {
+                Ok(slot.name.clone())
+            } else {
+                Err("Pair again with Shortcuts on")
+            }
+        }
+        Some(slot) if on_usb(slot) => Err("Update the PC helper"),
+        _ => Err("Connect a PC by USB"),
+    }
+}
+
+/// The helper the Library page reads: a connected one with the downloads or media library module,
+/// else one that sent such values before, else the selected one. The selected helper wins a tie.
+fn library_index(slots: &[HelperSlot], selected: usize) -> usize {
+    let find = |test: &dyn Fn(&HelperSlot) -> bool| {
+        std::iter::once(selected)
+            .chain(0..slots.len())
+            .find(|index| slots.get(*index).is_some_and(test))
+    };
+    find(&|slot| {
+        let modules = slot.status.modules();
+        modules
+            .iter()
+            .any(|module| module == "downloads" || module == "media_library")
+    })
+    .or_else(|| find(&|slot| slot.data.has_library()))
+    .unwrap_or(selected)
 }
 
 fn format_detail(slot: &HelperSlot) -> String {
@@ -662,6 +778,7 @@ impl HelperManager {
         let shared = Arc::new(Mutex::new(ManagerState {
             slots: Vec::new(),
             selected: None,
+            sources: SourceSettings::default(),
             pairing: PairingUi {
                 status: LOADING.to_owned(),
                 busy: false,
@@ -916,19 +1033,34 @@ async fn run_supervisor(
                     Command::Media(action) => {
                         send_media_action(&shared, &action);
                     }
+                    Command::Shortcut(id) => {
+                        send_shortcut(&shared, &id);
+                    }
+                    Command::Sources(sources) => {
+                        lock_state(&shared).sources = sources;
+                    }
                     Command::Refresh => {
                         if last_refresh.is_some_and(|at| at.elapsed() < REFRESH_COOLDOWN) {
                             continue;
                         }
                         last_refresh = Some(Instant::now());
-                        let selected = {
+                        // The selected helper, and the ones behind the other pages.
+                        let ids: std::collections::BTreeSet<String> = {
                             let state = lock_state(&shared);
-                            state
+                            let selected = state
                                 .selected
-                                .clone()
-                                .or_else(|| state.slots.first().map(|slot| slot.id.as_str().to_owned()))
+                                .as_deref()
+                                .and_then(|id| state.slots.iter().position(|slot| slot.id.as_str() == id))
+                                .unwrap_or(0);
+                            Purpose::ALL
+                                .into_iter()
+                                .map(|purpose| source_index(&state.slots, &state.sources, purpose, selected))
+                                .chain([selected])
+                                .filter_map(|index| state.slots.get(index))
+                                .map(|slot| slot.id.as_str().to_owned())
+                                .collect()
                         };
-                        if let Some(task) = selected.and_then(|id| tasks.get(&id)) {
+                        for task in ids.iter().filter_map(|id| tasks.get(id)) {
                             task.refresh.send_replace(());
                         }
                     }
@@ -983,19 +1115,51 @@ async fn run_supervisor(
     }
 }
 
-/// Queues a media action on the selected helper's live connection when it
+/// The helper that acts for a purpose.
+fn acting_slot(state: &ManagerState, purpose: Purpose) -> Option<&HelperSlot> {
+    let selected = state
+        .selected
+        .as_deref()
+        .and_then(|id| state.slots.iter().position(|slot| slot.id.as_str() == id))
+        .unwrap_or(0);
+    state.slots.get(source_index(
+        &state.slots,
+        &state.sources,
+        purpose,
+        selected,
+    ))
+}
+
+/// Queues a Shortcuts tile on the live connection of the computer for them, when it granted the
+/// permission. Only the tile's id is sent; the computer knows what it means.
+fn send_shortcut(shared: &Arc<Mutex<ManagerState>>, id: &str) {
+    // Muting is one of the media buttons; every other tile has an action of its own.
+    let name = if id == "mute" {
+        "media"
+    } else {
+        ACTIONS_MODULE
+    };
+    let (Ok(module), Ok(action)) = (Ident::parse(name), Ident::parse(id)) else {
+        return;
+    };
+    let state = lock_state(shared);
+    if let Some(slot) = acting_slot(&state, Purpose::Shortcuts)
+        && slot.permissions.actions
+        && has_module(slot, &[ACTIONS_MODULE])
+        && let Some(sender) = &slot.actions
+    {
+        let _ = sender.send((module, action));
+    }
+}
+
+/// Queues a media action on the live connection of the helper for music when it
 /// granted the media permission.
 fn send_media_action(shared: &Arc<Mutex<ManagerState>>, action: &str) {
     let (Ok(module), Ok(action)) = (Ident::parse("media"), Ident::parse(action)) else {
         return;
     };
     let state = lock_state(shared);
-    let slot = state
-        .selected
-        .as_deref()
-        .and_then(|id| state.slots.iter().find(|slot| slot.id.as_str() == id))
-        .or_else(|| state.slots.first());
-    if let Some(slot) = slot
+    if let Some(slot) = acting_slot(&state, Purpose::Music)
         && slot.permissions.media
         && let Some(sender) = &slot.actions
     {
@@ -1555,6 +1719,7 @@ mod tests {
         let shared = Arc::new(Mutex::new(ManagerState {
             slots: Vec::new(),
             selected: None,
+            sources: SourceSettings::default(),
             pairing: PairingUi {
                 status: String::new(),
                 busy: false,
@@ -1893,6 +2058,84 @@ mod tests {
             permissions: Permissions::default(),
             credential: Secret::from_bytes([9; 32]),
         }
+    }
+
+    #[test]
+    fn library_reads_the_helper_that_has_the_media_modules() {
+        let mut slots = vec![
+            HelperSlot::from_stored(stored("h0123456789abcdef", "PC")),
+            HelperSlot::from_stored(stored("hfedcba9876543210", "Server")),
+        ];
+        let connected = |modules: &[&str]| ConnectionState::Connected {
+            version: "0.1.0".to_owned(),
+            protocol: 1,
+            modules: modules.iter().map(|module| (*module).to_owned()).collect(),
+        };
+        assert_eq!(library_index(&[], 0), 0);
+        assert_eq!(library_index(&slots, 0), 0);
+        slots[0].status = connected(&["media", "system"]);
+        slots[1].status = connected(&["system", "media_library"]);
+        assert_eq!(library_index(&slots, 0), 1);
+        // Two helpers have it: the selected one is used.
+        slots[0].status = connected(&["downloads"]);
+        assert_eq!(library_index(&slots, 0), 0);
+        assert_eq!(library_index(&slots, 1), 1);
+        // The server dropped off: its last values say it is still the one to show.
+        slots[0].status = connected(&["media"]);
+        slots[1].status = ConnectionState::Offline {
+            message: "Reconnecting…".to_owned(),
+        };
+        slots[1].data.apply_update(
+            "upcoming",
+            &serde_json::json!({"items": []}),
+            0,
+            90_000,
+            Instant::now(),
+        );
+        assert_eq!(library_index(&slots, 0), 1);
+    }
+
+    #[test]
+    fn pc_pages_follow_the_cable_unless_a_computer_is_chosen() {
+        let mut slots = vec![
+            HelperSlot::from_stored(stored("h0123456789abcdef", "Server")),
+            HelperSlot::from_stored(stored("hfedcba9876543210", "Desk")),
+            HelperSlot::from_stored(stored("h1111111111111111", "Laptop")),
+        ];
+        let connected = |modules: &[&str]| ConnectionState::Connected {
+            version: "0.1.0".to_owned(),
+            protocol: 1,
+            modules: modules.iter().map(|module| (*module).to_owned()).collect(),
+        };
+        slots[0].addresses = vec!["192.0.2.1:47800".to_owned()];
+        slots[1].addresses = vec!["127.0.0.1:47801".to_owned()];
+        slots[2].addresses = vec!["127.0.0.1:47801".to_owned()];
+        slots[0].status = connected(&["system", "downloads", "claude_usage"]);
+        let mut sources = SourceSettings::default();
+        let pick = |slots: &[HelperSlot], sources: &SourceSettings| {
+            Purpose::ALL.map(|purpose| source_index(slots, sources, purpose, 0))
+        };
+        // Only the server is there.
+        assert_eq!(pick(&slots, &sources), [0, 0, 0, 0]);
+        assert_eq!(shortcuts_target(slots.first()), Err("Connect a PC by USB"));
+
+        // The cable is in the laptop; the server stays selected.
+        slots[2].status = connected(&["media", "actions", "claude_usage"]);
+        assert_eq!(pick(&slots, &sources), [2, 2, 2, 0]);
+        assert!(shortcuts_target(slots.get(2)).is_err(), "not allowed yet");
+        slots[2].permissions.actions = true;
+        assert_eq!(shortcuts_target(slots.get(2)), Ok("Laptop".to_owned()));
+
+        // An older helper without shortcuts asks for an update.
+        slots[2].status = connected(&["media"]);
+        assert_eq!(pick(&slots, &sources)[1], 2);
+        assert_eq!(shortcuts_target(slots.get(2)), Err("Update the PC helper"));
+
+        // A choice wins, also while that computer is away; a forgotten one does not.
+        sources.music = "hfedcba9876543210".to_owned();
+        sources.usage = "gone".to_owned();
+        assert_eq!(pick(&slots, &sources), [1, 2, 0, 0]);
+        assert_eq!(source_index(&[], &sources, Purpose::Music, 0), 0);
     }
 
     #[test]

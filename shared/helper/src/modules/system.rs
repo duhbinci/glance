@@ -320,7 +320,7 @@ impl Collector {
     }
 }
 
-fn stat_disk(path: &Path) -> Option<(Option<u64>, Option<u64>)> {
+pub(super) fn stat_disk(path: &Path) -> Option<(Option<u64>, Option<u64>)> {
     let stats = rustix::fs::statvfs(path).ok()?;
     let block_size = if stats.f_frsize > 0 {
         stats.f_frsize

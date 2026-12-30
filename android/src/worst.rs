@@ -39,7 +39,7 @@ pub fn apply(ui: &GlanceApp, now: Timestamp) {
     shortcuts(ui);
     ui.set_home_temp(text("-12°"));
     ui.set_home_cond(text("Partly cloudy"));
-    ui.set_home_detail(text("H -10° · L -28° · old"));
+    ui.set_home_detail(text("high -10°, low -28° · old"));
     ui.set_world_city(text("San Fernando del Valle de Catamarca (Argentina)"));
     ui.set_focus_total(text("48 sessions · 1,200 min today"));
 }
