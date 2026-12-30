@@ -344,7 +344,8 @@ Deferred findings from the similar-bug scan; fix after GL-17/GL-18 are verified.
 - [x] Library as a week calendar
 - [x] Calendar events carry the account's name in place of "ICS feed"
 - [x] Music, AI Usages, Library, gesture and lock clock seen on the phone (phone)
-- [ ] Shortcut tiles tried with the new PC helper (phone)
+- [x] Shortcuts shows the tiles of the PC with the new helper (phone)
+- [ ] A tile opens its app on the PC (user)
 - [ ] Lock clock on a phone with a PIN (phone)
 - [ ] Android's buttons still show beside the lock clock right after waking, and MIUI's "Don't cover the earphone area" can cover it (phone)
 
@@ -378,4 +379,4 @@ Deferred findings from the similar-bug scan; fix after GL-17/GL-18 are verified.
 
 - [x] Double tap beside the controls stops the cycling, the next one lets it go
 - [x] Padlock at the bottom while locked
-- [ ] Tried on the phone (phone)
+- [x] Tried on the phone (phone)

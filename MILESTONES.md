@@ -46,4 +46,4 @@ Both files are updated as soon as any subtask is finished.
 | GL-28 | Settings in groups | Done | Six groups with submenus, from the approved mockup, seen on the phone. |
 | GL-29 | Windows helper window and icons | Built | The helper's window is redrawn in Slint for light and dark, and all apps share one icon set. Needs a try on the PC. |
 | GL-30 | The same window on Linux and the Mac | In progress | All helpers share one window; Linux desktops get an AppImage and the Mac app opens it from the menu bar. Needs CI and a try on real computers. |
-| GL-31 | Locking a page | Built | A double tap keeps the page and shows a padlock; needs a try on the phone. |
+| GL-31 | Locking a page | Done | A double tap keeps the page and shows a padlock; tried on the phone. |
