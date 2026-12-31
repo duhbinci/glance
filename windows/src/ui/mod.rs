@@ -49,7 +49,7 @@ use windows::core::{PCWSTR, w};
 
 use crate::config::{self, Config};
 use crate::runtime::{self, RuntimeCommand, RuntimeEvent, RuntimeHandle};
-use crate::{autostart, logbuf};
+use crate::{adb, autostart, logbuf};
 use glance_helper_ui::capitalize;
 use icon::Icon;
 use window::{MainWindow, Page, show_later};
@@ -67,6 +67,8 @@ const MESSAGE_CLASS: &str = "GlanceHelper.MessageWindow";
 const MUTEX_NAME: PCWSTR = w!("Local\\GlanceHelper.SingleInstance");
 const TIMER_DRAIN: usize = 41;
 const SHUTDOWN_LIMIT: Duration = Duration::from_secs(10);
+/// The same when Windows shuts down: it reports programs that take 5 s as blocking the shutdown.
+const SESSION_END_LIMIT: Duration = Duration::from_secs(2);
 
 /// The runtime handle, if it is running.
 pub struct Runtime(Option<RuntimeHandle>);
@@ -391,10 +393,15 @@ fn exit_app() {
         }
     }
     if let Some(handle) = handle {
-        if handle.shutdown(SHUTDOWN_LIMIT) {
+        let limit = if adb::session_ending() {
+            SESSION_END_LIMIT
+        } else {
+            SHUTDOWN_LIMIT
+        };
+        if handle.shutdown(limit) {
             tracing::info!("runtime stopped");
         } else {
-            tracing::warn!("runtime did not stop within {}s", SHUTDOWN_LIMIT.as_secs());
+            tracing::warn!("runtime did not stop within {}s", limit.as_secs());
         }
     }
     tray::remove(msg_hwnd);
@@ -748,8 +755,13 @@ fn handle_message_window(hwnd: HWND, msg: u32, wparam: usize, lparam: isize) -> 
             defer(exit_app);
             Some(0)
         }
-        WM_QUERYENDSESSION => Some(1),
+        WM_QUERYENDSESSION => {
+            adb::set_session_ending(true);
+            Some(1)
+        }
         WM_ENDSESSION => {
+            // Zero means the shutdown was cancelled.
+            adb::set_session_ending(wparam != 0);
             if wparam != 0 {
                 defer(exit_app);
             }
@@ -764,5 +776,33 @@ fn handle_message_window(hwnd: HWND, msg: u32, wparam: usize, lparam: isize) -> 
             }
             None
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_adb_is_started_while_windows_shuts_down() {
+        let tokio = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        // cmd stands in for adb: it always starts and succeeds.
+        let runs = || {
+            tokio
+                .block_on(adb::run_adb("cmd", &["/C", "echo ok"]))
+                .is_some()
+        };
+        assert!(runs());
+        // Windows asks whether it may shut down.
+        let answer = handle_message_window(HWND::default(), WM_QUERYENDSESSION, 0, 0);
+        assert_eq!(answer, Some(1));
+        assert!(!runs());
+        // Another program cancelled the shutdown.
+        handle_message_window(HWND::default(), WM_ENDSESSION, 0, 0);
+        assert!(runs());
     }
 }

@@ -1,16 +1,49 @@
 //! Keeps `adb reverse` in place for every USB phone so it can reach the helper on 127.0.0.1.
 
+#![allow(unsafe_code)]
+
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use tokio::process::Command;
 use tokio::sync::watch;
+use windows::Win32::System::Diagnostics::Debug::{
+    SEM_FAILCRITICALERRORS, SetErrorMode, THREAD_ERROR_MODE,
+};
+use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SHUTTINGDOWN};
 
 /// Win32 process flag that stops a console window from opening.
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const POLL_EVERY: Duration = Duration::from_secs(5);
 const ADB_LIMIT: Duration = Duration::from_secs(10);
+
+/// Set while Windows is shutting down, restarting or signing out.
+static SESSION_ENDING: AtomicBool = AtomicBool::new(false);
+
+/// Notes that the Windows session is ending, or that the shutdown was cancelled.
+///
+/// Windows refuses to start programs in a session that is ending and shows an "Application Error
+/// (0xc0000142)" box for each one, which holds up the shutdown. No adb is started from here on,
+/// and any other program started meanwhile (it inherits the error mode) fails without a box.
+pub fn set_session_ending(ending: bool) {
+    SESSION_ENDING.store(ending, Ordering::Release);
+    let mode = if ending {
+        SEM_FAILCRITICALERRORS
+    } else {
+        THREAD_ERROR_MODE(0)
+    };
+    // SAFETY: only changes a flag of this process.
+    unsafe { SetErrorMode(mode) };
+}
+
+/// Whether the Windows session is ending. Also asks Windows, because other programs may be told
+/// about the shutdown before this one.
+pub fn session_ending() -> bool {
+    // SAFETY: plain query.
+    SESSION_ENDING.load(Ordering::Acquire) || unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) } != 0
+}
 
 /// Returns serials of devices in state `device` from `adb devices` output.
 pub fn parse_devices(output: &str) -> Vec<String> {
@@ -25,7 +58,11 @@ pub fn parse_devices(output: &str) -> Vec<String> {
         .collect()
 }
 
-async fn run_adb(adb: &str, args: &[&str]) -> Option<String> {
+/// Runs adb and returns its output; None when it failed or the Windows session is ending.
+pub async fn run_adb(adb: &str, args: &[&str]) -> Option<String> {
+    if session_ending() {
+        return None;
+    }
     let mut command = Command::new(adb);
     command
         .args(args)
@@ -130,6 +167,8 @@ pub async fn reverse_loop(
                     .collect();
                 send_report(&report, &mut last_report, devices, None);
             }
+            // Not an adb problem; polling goes on if the shutdown is cancelled.
+            None if session_ending() => {}
             None => {
                 if !warned_missing {
                     tracing::warn!("adb devices failed; is adb installed and on PATH?");

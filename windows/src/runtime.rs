@@ -546,9 +546,11 @@ impl Service {
     async fn stop_adb(&mut self) {
         if let Some(mut adb) = self.adb.take() {
             let _ = adb.shutdown.send(true);
-            if tokio::time::timeout(TASK_STOP_LIMIT, &mut adb.task)
-                .await
-                .is_err()
+            // When Windows shuts down there is no time to wait for adb; aborting kills it.
+            if crate::adb::session_ending()
+                || tokio::time::timeout(TASK_STOP_LIMIT, &mut adb.task)
+                    .await
+                    .is_err()
             {
                 adb.task.abort();
             }
