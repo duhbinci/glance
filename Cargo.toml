@@ -22,7 +22,7 @@ i-slint-renderer-skia = { path = "third_party/i-slint-renderer-skia" }
 
 [workspace.package]
 edition = "2024"
-version = "0.4.3"
+version = "0.4.4"
 license = "MIT"
 
 [workspace.dependencies]
