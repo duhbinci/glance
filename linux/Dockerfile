@@ -70,6 +70,7 @@ WORKDIR /src
 
 # Copy workspace manifests and stub sources so dependencies build in their own layer.
 COPY Cargo.toml Cargo.lock ./
+COPY third_party third_party
 COPY --parents shared/*/Cargo.toml ./
 COPY --parents linux/Cargo.toml windows/Cargo.toml desktop/Cargo.toml android/Cargo.toml ./
 RUN mkdir -p linux/src windows/src desktop/src android/src android/src/bin \
