@@ -37,6 +37,8 @@ pub fn apply(ui: &GlanceApp, now: Timestamp) {
     crate::work::show_usages(ui, usages(now), now);
     system(ui);
     shortcuts(ui);
+    // The icon joins the row after the first layout, as it does when weather loads.
+    ui.set_home_mood(text("partly"));
     ui.set_home_temp(text("-12°"));
     ui.set_home_cond(text("Partly cloudy"));
     ui.set_home_detail(text("high -10°, low -28° · old"));

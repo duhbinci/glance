@@ -105,6 +105,8 @@ The user asked for it to be removed on 2026-12-19.
   - [x] `system`: CPU, RAM, disks, network, GPU through nvidia-smi
 - **GL-6.2 Transport**
   - [x] Loopback-only listener; adb reverse added every 5 s and removed on exit
+  - [x] No adb started while Windows shuts down (its error box held up the shutdown)
+  - [ ] Shutdown with the new helper installed shows no adb error (user)
   - [x] No mDNS announcement; the reverse is put back when it disappears
 - **GL-6.3 Phone side**
   - [x] Music page and buttons wired to the helper
@@ -385,3 +387,10 @@ Deferred findings from the similar-bug scan; fix after GL-17/GL-18 are verified.
 
 - [x] Page, editor and its code removed; Library takes its number
 - [x] Seen on the phone (phone)
+
+## GL-33: Texts cut off after the app comes back
+
+- [x] Cause found: Slint 1.19.1 drops its text measurements with the window (slint-ui/slint#15205)
+- [x] Patched renderer in `third_party/i-slint-renderer-skia`
+- [ ] Remove the patch with the next Slint release
+- [ ] New APK installed; weather still whole after its values change (phone)

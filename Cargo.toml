@@ -13,6 +13,12 @@ members = [
     "desktop",
     "android",
 ]
+exclude = ["third_party"]
+
+# Slint 1.19.1 with one line changed (`clear_graphics_caches` in lib.rs): on Android, texts kept
+# the width of an earlier value (slint-ui/slint#15205). Remove it with the next Slint release.
+[patch.crates-io]
+i-slint-renderer-skia = { path = "third_party/i-slint-renderer-skia" }
 
 [workspace.package]
 edition = "2024"

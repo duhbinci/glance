@@ -48,3 +48,4 @@ Both files are updated as soon as any subtask is finished.
 | GL-30 | The same window on Linux and the Mac | Built | All helpers share one window; Linux desktops get an AppImage and the Mac app opens it from the menu bar. CI builds and starts them; needs a try on real computers. |
 | GL-31 | Locking a page | Done | A double tap keeps the page and shows a padlock; tried on the phone. |
 | GL-32 | Custom page removed | Done | The page and its editor are gone from the app; pages saved earlier stay on the phone unused. |
+| GL-33 | Texts cut off after the app comes back | Built | Home showed "…" for the temperature because Slint kept old text widths. A one-line patch of its renderer fixes it; needs a new APK on the phone. |
