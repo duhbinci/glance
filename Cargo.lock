@@ -1759,7 +1759,7 @@ dependencies = [
 
 [[package]]
 name = "glance-android"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "base64 0.22.1",
  "glance-calendar",
@@ -1785,7 +1785,7 @@ dependencies = [
 
 [[package]]
 name = "glance-calendar"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.4.4",
@@ -1804,7 +1804,7 @@ dependencies = [
 
 [[package]]
 name = "glance-client"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "futures-util",
  "getrandom 0.4.4",
@@ -1824,7 +1824,7 @@ dependencies = [
 
 [[package]]
 name = "glance-core"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "jiff",
  "nepdate",
@@ -1837,7 +1837,7 @@ dependencies = [
 
 [[package]]
 name = "glance-helper"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "glance-client",
  "glance-helper-core",
@@ -1855,7 +1855,7 @@ dependencies = [
 
 [[package]]
 name = "glance-helper-core"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
@@ -1884,7 +1884,7 @@ dependencies = [
 
 [[package]]
 name = "glance-helper-desktop"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "glance-helper-ui",
  "glance-protocol",
@@ -1897,7 +1897,7 @@ dependencies = [
 
 [[package]]
 name = "glance-helper-ui"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "qrcode",
  "slint",
@@ -1906,7 +1906,7 @@ dependencies = [
 
 [[package]]
 name = "glance-helper-windows"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "embed-resource",
  "getrandom 0.4.4",
@@ -1928,7 +1928,7 @@ dependencies = [
 
 [[package]]
 name = "glance-protocol"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "base64 0.22.1",
  "hmac",
@@ -1943,7 +1943,7 @@ dependencies = [
 
 [[package]]
 name = "glance-weather"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "percent-encoding",
  "rustls",
