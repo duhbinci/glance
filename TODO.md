@@ -395,3 +395,18 @@ Deferred findings from the similar-bug scan; fix after GL-17/GL-18 are verified.
 - [x] Patched renderer in `third_party/i-slint-renderer-skia`
 - [ ] Remove the patch with the next Slint release
 - [ ] New APK installed; weather still whole after its values change (phone)
+
+## GL-34: Updating from inside the app
+
+- [x] Install and Download work again after a failure (the buttons did nothing)
+- [x] An intact download is kept and used again, also after the app restarts
+- [x] The permission message says to accept the warning
+- [x] "Reset updates" resets only the updates (it erased cities, Home and every other setting)
+- [ ] An update installed from inside the app (phone)
+
+## GL-35: Settings of the phone from the helper window
+
+- [ ] Phone sends its settings to the paired helper and takes changes from it
+- [ ] Helper window: Home and cities with search, clock, theme, pages, night clock, sources, refresh
+- [ ] Same page on Linux and the Mac
+- [ ] Tried with the phone (phone)

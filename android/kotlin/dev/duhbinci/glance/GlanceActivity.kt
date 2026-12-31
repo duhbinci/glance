@@ -328,7 +328,8 @@ class GlanceActivity : NativeActivity() {
                     ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     activity.startActivity(intent)
                 }
-                return "Allow Glance to install unknown apps, then tap Install again"
+                return "Turn on \"Allow from this source\" and accept the warning, then come back and tap " +
+                    "Install. If Glance restarts, tap Check now first; the download is kept."
             }
             val signerError = verifyUpdateSigner(activity, file)
             if (signerError != null) return signerError

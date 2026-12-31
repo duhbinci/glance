@@ -49,3 +49,5 @@ Both files are updated as soon as any subtask is finished.
 | GL-31 | Locking a page | Done | A double tap keeps the page and shows a padlock; tried on the phone. |
 | GL-32 | Custom page removed | Done | The page and its editor are gone from the app; pages saved earlier stay on the phone unused. |
 | GL-33 | Texts cut off after the app comes back | Built | Home showed "…" for the temperature because Slint kept old text widths. A one-line patch of its renderer fixes it; needs a new APK on the phone. |
+| GL-34 | Updating from inside the app | Built | Retrying an install or download works, and a finished download is kept. Needs an update tried on the phone. |
+| GL-35 | Settings of the phone from the helper window | Planned | Cities, Home and every other phone setting changed from the computer. |

@@ -5,14 +5,14 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use glance_core::Timestamp;
 use glance_core::about::{APP_VERSION, FONT_NOTICE, LICENCE_SUMMARY, SLINT_NOTICE};
-use glance_core::settings::{AppSettings, SettingsStore};
+use glance_core::settings::{AppSettings, SettingsStore, UpdateSettings};
 use slint::{ComponentHandle, SharedString, Weak};
 
 use crate::GlanceApp;
 use crate::cli::Options;
 use crate::update::{
-    CheckResult, PendingUpdate, SystemPlatform, UpdateController, UpdatePlatform, check_for_update,
-    download_and_verify_update, install_downloaded_update,
+    CheckResult, PendingUpdate, SystemPlatform, UpdateController, UpdatePlatform, cached_update,
+    check_for_update, download_and_verify_update, install_downloaded_update,
 };
 
 struct SettingsData {
@@ -180,9 +180,28 @@ fn spawn_check(
 ) {
     std::thread::spawn(move || {
         let result = check_for_update(platform.as_ref(), &manifest_url, APP_VERSION);
+        // Android restarts the app when it is allowed to install; the download outlives that.
+        let cached = match &result {
+            CheckResult::Available {
+                version,
+                notes,
+                artifact,
+            } => cached_update(
+                platform.as_ref(),
+                &PendingUpdate {
+                    version: version.clone(),
+                    notes: notes.clone(),
+                    artifact: artifact.clone(),
+                },
+            ),
+            _ => None,
+        };
         let _ = slint::invoke_from_event_loop(move || {
             let mut data = lock_data(&shared);
             complete_check(&mut data, result, Timestamp::now());
+            if let Some(path) = cached {
+                data.update.finish_download_ready(path);
+            }
             if let Some(ui) = weak.upgrade() {
                 apply_ui(&ui, &data);
             }
@@ -378,17 +397,24 @@ pub fn attach(ui: &GlanceApp, handle: SettingsHandle) {
             let mut data = lock_data(&shared);
             if !data.reset_confirm {
                 data.reset_confirm = true;
-                data.storage_status = "Tap Reset again to clear settings.".to_owned();
+                data.storage_status =
+                    "Tap again to reset the update settings. Nothing else changes.".to_owned();
                 apply_ui(&ui, &data);
                 return;
             }
             data.reset_confirm = false;
-            let save_result = data.store.as_mut().map(|store| store.reset());
+            // Only the updates: this row sits below Install, and cities or Home are not its business.
+            let mut candidate = data.settings.clone();
+            candidate.updates = UpdateSettings::default();
+            let save_result = data
+                .store
+                .as_mut()
+                .map(|store| store.save(candidate.clone()));
             match save_result {
                 Some(Ok(())) | None => {
-                    data.settings = AppSettings::default();
+                    data.settings = candidate;
                     data.update = UpdateController::new();
-                    data.storage_status = "Settings reset to defaults.".to_owned();
+                    data.storage_status = "Update settings reset.".to_owned();
                     data.dirty = true;
                 }
                 Some(Err(error)) => {
@@ -615,22 +641,33 @@ mod tests {
         ui.invoke_settings_toggle_auto_check();
         assert_eq!(ui.get_settings_auto_check(), !initial);
         assert!(handle.take_dirty());
+        // Cities, Home and the clock are not part of the updates.
+        let mut kept = handle
+            .update(|settings| {
+                settings.places = glance_core::settings::default_places();
+                settings.home_place = settings.places[0].clone();
+                settings.clock.twelve_hour = false;
+            })
+            .unwrap();
 
         ui.invoke_settings_reset_requested();
         assert!(ui.get_settings_reset_confirm());
         assert!(
             ui.get_settings_storage_status()
                 .as_str()
-                .contains("Tap Reset again")
+                .contains("Nothing else changes")
         );
         ui.invoke_settings_reset_requested();
         assert!(!ui.get_settings_reset_confirm());
         assert_eq!(
             ui.get_settings_storage_status().as_str(),
-            "Settings reset to defaults."
+            "Update settings reset."
         );
         assert!(ui.get_settings_auto_check());
         assert!(handle.take_dirty());
+        kept.updates = UpdateSettings::default();
+        assert_eq!(handle.settings(), kept);
+        assert_eq!(SettingsHandle::open(&options(&dir)).settings(), kept);
     }
 
     #[test]

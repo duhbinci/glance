@@ -262,7 +262,8 @@ impl UpdateController {
 
     /// Moves to downloading if a verified candidate is selected.
     pub fn begin_download(&mut self) -> bool {
-        if self.is_busy() || self.ui.phase != UpdatePhase::Available {
+        // Also after a failed download, where the button offers another try.
+        if self.is_busy() || !self.ui.can_download {
             return false;
         }
         let Some(pending) = &self.pending else {
@@ -317,7 +318,8 @@ impl UpdateController {
 
     /// Moves to installing if a verified APK is ready.
     pub fn begin_install(&mut self) -> bool {
-        if self.is_busy() || self.ui.phase != UpdatePhase::Ready || self.downloaded.is_none() {
+        // Also after a failed or cancelled install, where the button offers another try.
+        if self.is_busy() || !self.ui.can_install || self.downloaded.is_none() {
             return false;
         }
         self.ui = UpdateUi {
@@ -340,7 +342,8 @@ impl UpdateController {
             detail: "Confirm in Android's installer. The update installs over this version and keeps app data."
                 .to_owned(),
             can_download: false,
-            can_install: false,
+            // Closing the installer reports nothing, so the button stays usable.
+            can_install: self.downloaded.is_some(),
             busy: false,
         };
     }
@@ -485,19 +488,48 @@ fn safe_version(version: &str) -> String {
     }
 }
 
+fn artifact_path(cache: &Path, version: &str) -> PathBuf {
+    cache.join(format!("glance-update-{}.apk", safe_version(version)))
+}
+
+/// Returns the APK of an earlier download when it is still in the cache and intact.
+pub fn cached_update(platform: &dyn UpdatePlatform, pending: &PendingUpdate) -> Option<PathBuf> {
+    let path = artifact_path(&platform.cache_dir().ok()?, &pending.version);
+    verify_artifact_file(&path, &pending.artifact).ok()?;
+    Some(path)
+}
+
+/// Removes APKs of other versions, so that the cache holds one at most.
+fn remove_other_downloads(cache: &Path, keep: &Path) {
+    let Ok(entries) = fs::read_dir(cache) else {
+        return;
+    };
+    for path in entries.flatten().map(|entry| entry.path()) {
+        let is_update = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("glance-update-") && name.ends_with(".apk"));
+        if is_update && path != keep {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
 /// Downloads an APK and verifies its exact size and SHA-256 before returning its path.
+/// An intact earlier download is used again.
 pub fn download_and_verify_update(
     platform: &dyn UpdatePlatform,
     pending: &PendingUpdate,
 ) -> Result<PathBuf, String> {
+    if let Some(path) = cached_update(platform, pending) {
+        return Ok(path);
+    }
     let cache = platform
         .cache_dir()
         .map_err(|error| format!("Could not open app cache: {error}"))?;
     fs::create_dir_all(&cache).map_err(|error| format!("Could not create app cache: {error}"))?;
-    let path = cache.join(format!(
-        "glance-update-{}.apk",
-        safe_version(&pending.version)
-    ));
+    let path = artifact_path(&cache, &pending.version);
+    remove_other_downloads(&cache, &path);
     match fs::remove_file(&path) {
         Ok(()) => {}
         Err(error) if error.kind() == ErrorKind::NotFound => {}
@@ -643,7 +675,10 @@ mod tests {
         controller.finish_install_launched();
         assert!(!controller.ui().busy);
         assert_eq!(controller.ui().status, "Installer opened");
-        assert!(!controller.ui().can_install);
+        assert!(
+            controller.begin_install(),
+            "a closed installer can be opened again"
+        );
 
         let mut retry = UpdateController::new();
         retry.finish_up_to_date("0.1.0", "0.1.0");
@@ -751,6 +786,42 @@ mod tests {
     }
 
     #[test]
+    fn an_intact_download_is_used_again() {
+        let mut platform = fake("cached", "arm64-v8a");
+        let pending = PendingUpdate {
+            version: "0.2.0".to_owned(),
+            notes: String::new(),
+            artifact: UpdateArtifact {
+                abi: "arm64-v8a".to_owned(),
+                url: "https://example.invalid/glance.apk".to_owned(),
+                sha256: sha256_hex_bytes(b"apk-bytes"),
+                size: 9,
+                signer_sha256: None,
+                signature: None,
+            },
+        };
+        let older = platform.cache.join("glance-update-0.1.0.apk");
+        fs::write(&older, b"older").unwrap();
+        assert!(cached_update(&platform, &pending).is_none());
+        let path = download_and_verify_update(&platform, &pending).unwrap();
+        assert!(!older.exists());
+
+        // From here on the network only has garbage.
+        platform.download = b"different".to_vec();
+        assert_eq!(cached_update(&platform, &pending).as_ref(), Some(&path));
+        assert_eq!(
+            download_and_verify_update(&platform, &pending).as_ref(),
+            Ok(&path)
+        );
+
+        // A damaged file is not used.
+        fs::write(&path, b"apk-bytez").unwrap();
+        assert!(cached_update(&platform, &pending).is_none());
+        assert!(download_and_verify_update(&platform, &pending).is_err());
+        let _ = fs::remove_dir_all(platform.cache);
+    }
+
+    #[test]
     fn safe_version_replaces_path_separators() {
         assert_eq!(safe_version("0.2.0-rc.1"), "0.2.0-rc.1");
         assert_eq!(safe_version("../../x"), ".._.._x");
@@ -785,7 +856,8 @@ mod tests {
         assert!(controller.begin_download());
         controller.fail_download("offline");
         assert_eq!(controller.ui().status, "Download failed");
-        assert!(controller.ui().can_download, "the pending update can retry");
+        assert!(controller.begin_download(), "the pending update can retry");
+        controller.fail_download("offline");
 
         assert!(controller.begin_check());
         assert!(controller.pending().is_none());
@@ -796,7 +868,10 @@ mod tests {
         assert!(controller.begin_install());
         controller.fail_install("no installer");
         assert_eq!(controller.ui().status, "Install failed");
-        assert!(controller.ui().can_install);
+        assert!(
+            controller.begin_install(),
+            "Install works again after a failure"
+        );
 
         let mut up_to_date = UpdateController::new();
         up_to_date.finish_up_to_date("1.0.0", "1.0.0");
