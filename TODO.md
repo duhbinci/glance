@@ -221,7 +221,7 @@ The plan is in [docs/phonebox-port-plan.md](docs/phonebox-port-plan.md).
 - [x] Release 0.4.2 published and its files checked
 - [x] Release 0.4.3 published and its files checked
 - [x] Release 0.4.4 published and its files checked
-- [ ] Release 0.4.5 published and its files checked
+- [x] Release 0.4.5 published and its files checked
 - [ ] Fresh install from the release tried on a phone and PC that never had Glance
 
 ## GL-17: Background-thread JNI class loading
@@ -432,3 +432,32 @@ Deferred findings from the similar-bug scan; fix after GL-17/GL-18 are verified.
 - [x] Turns to Music from any other page; not while locked, dark, touched, on an open screen or on a page held by a double tap
 - [x] Switch in Settings → Pages
 - [ ] Tried on the phone (phone)
+
+## GL-39: Usage and GitHub without keys
+
+- [x] Helper: OpenCode Go limits with the login OpenCode saved (`ai.opencode`)
+- [x] Helper: OpenCode tokens, sessions and models in `ai.activity`, and its part in the week chart
+- [x] Helper: GitHub through `gh auth token`; `token_file` stays for servers
+- [x] Phone takes all of it from the helper; its own OpenCode and GitHub requests removed
+- [x] "Pinned" on AI Usages no longer lies under the Home button
+- [ ] Linux and Mac helpers compiled and tested (CI)
+- [ ] New app and helper installed; OpenCode and GitHub show up (phone)
+
+## GL-40: Only calendars are entered or sent
+
+- [x] API keys page removed from the phone
+- [x] Phone refuses every sent item that is not a calendar link or CalDAV login
+- [x] Helper window and tray: "Send a calendar" with those two kinds
+- [ ] Decide whether the app should wipe keys saved by earlier versions (user)
+
+## GL-41: Screenshots in the README
+
+- [x] Invented titles, repositories and weather in the preview's sample data
+- [x] Pictures in `docs/screenshots/`, without real names
+
+## GL-42: Mediarium in place of Sonarr and Radarr
+
+- [x] Helper asks Mediarium where Sonarr or Radarr is not configured or does not answer
+- [x] Config keys, examples and docs; phone shows "Mediarium" as the source
+- [x] Mediarium key made and the new helper running on Legion
+- [ ] Library page shows its calendar and arrivals (phone)

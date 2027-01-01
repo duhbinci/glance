@@ -54,3 +54,7 @@ Both files are updated as soon as any subtask is finished.
 | GL-36 | Settings come back after a reinstall | Built | The paired computer keeps the phone's settings and offers them when it is paired again. Needs a try with the phone. |
 | GL-37 | Sent secrets kept on the PC | Built | "Stored secrets" was always empty because nothing saved them. Needs the new helper on the PC. |
 | GL-38 | Music page when a new song starts | Built | Another song on the computer turns the phone to Music unless it is locked or in use. Needs a try on the phone. |
+| GL-39 | Usage and GitHub without keys | Built | The helper finds OpenCode and GitHub through the logins already on the computer, as it does Claude Code and Codex. Needs the new app and helper; the Linux and Mac parts are compiled only by CI. |
+| GL-40 | Only calendars are entered or sent | Built | The API keys page and the other kinds of secrets are gone from the phone and the helper window; calendar links and CalDAV logins stay. |
+| GL-41 | Screenshots in the README | Built | Drawn by the preview tool with made-up data. |
+| GL-42 | Mediarium in place of Sonarr and Radarr | Built | The helper uses whichever of them is running, and runs on Legion. Needs a look at the Library page on the phone. |
