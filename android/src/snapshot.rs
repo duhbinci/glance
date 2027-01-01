@@ -212,9 +212,8 @@ pub fn render_to_png(path: &Path, options: &Options) -> Result<(), SnapshotError
 /// activity, `usages-activity` only that), `system` shows sample helper figures,
 /// `worst` fills every page with the longest, shortest and largest data that can arrive
 /// (`worst-server` the server screen), `one` with single items,
-/// `sessions` and `ship` fill those pages with sample GitHub data, `keys` opens
-/// Settings > API keys, `locked` shows the padlock, `lift` holds the page halfway to Home, `lock` is the clock over a locked phone, `sources` the computers in Settings and on Shortcuts,
-/// `overcast` gives Home an overcast sky, `provision` opens the "Save a secret?" confirmation with sample values.
+/// `sessions` and `ship` fill those pages with sample GitHub data, `locked` shows the padlock, `lift` holds the page halfway to Home, `lock` is the clock over a locked phone, `sources` the computers in Settings and on Shortcuts,
+/// `weather` gives Home sample weather, `overcast` an overcast sky, `provision` opens the "Add a calendar?" confirmation with sample values.
 fn preview_hook(ui: &GlanceApp, at: Option<glance_core::Timestamp>) -> bool {
     let Ok(states) = std::env::var("GLANCE_PREVIEW_STATE") else {
         return false;
@@ -253,14 +252,17 @@ fn preview_states(ui: &GlanceApp, states: &str, now: glance_core::Timestamp) {
             ui.set_config_group(group.parse().unwrap_or_default());
             ui.set_config_sub(sub.into());
         }
-        if state.trim() == "keys" {
-            ui.set_keys_open(true);
-        }
         if state.trim() == "provision" {
             crate::provision_ui::preview(ui);
         }
         if state.trim() == "restore" {
             crate::restore_ui::preview(ui);
+        }
+        if state.trim() == "weather" {
+            ui.set_home_temp("14\u{b0}".into());
+            ui.set_home_cond("Partly cloudy".into());
+            ui.set_home_mood("partly".into());
+            ui.set_home_detail("high 18\u{b0}, low 6\u{b0}".into());
         }
         if state.trim() == "overcast" {
             ui.set_home_mood("overcast".into());
@@ -294,10 +296,10 @@ fn preview_states(ui: &GlanceApp, states: &str, now: glance_core::Timestamp) {
         if state.trim() == "music" {
             ui.set_music_source("Spotify".into());
             let title = std::env::var("GLANCE_PREVIEW_TITLE")
-                .unwrap_or_else(|_| "Blue in Green".to_owned());
+                .unwrap_or_else(|_| "Paper Lanterns".to_owned());
             ui.set_music_title(title.into());
-            ui.set_music_artist("Miles Davis".into());
-            ui.set_music_album("Kind of Blue".into());
+            ui.set_music_artist("The Tidepools".into());
+            ui.set_music_album("Low Light".into());
             ui.set_music_progress(0.38);
             ui.set_music_time("-03:33".into());
             ui.set_music_ends("Ends at 02:39 PM".into());
@@ -575,7 +577,7 @@ mod tests {
         let component = GlanceApp::new().unwrap();
         preview_states(
             &component,
-            "system,sessions,ship,server,opencode,music,keys,provision",
+            "system,sessions,ship,server,opencode,music,provision",
             glance_core::Timestamp::now(),
         );
         assert_eq!(component.get_system_cpu_value().as_str(), "23");
@@ -584,8 +586,8 @@ mod tests {
         assert!(component.get_server_open());
         assert_eq!(component.get_server_download_rows().row_count(), 2);
         assert_eq!(component.get_usage_featured().row_count(), 1);
-        assert_eq!(component.get_music_title().as_str(), "Blue in Green");
-        assert!(component.get_keys_open());
+        assert_eq!(component.get_music_title().as_str(), "Paper Lanterns");
+        assert!(component.get_provision_open());
     }
 
     #[test]

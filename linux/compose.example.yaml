@@ -41,6 +41,7 @@ services:
       - qbittorrent-password
       - sonarr-api-key
       - radarr-api-key
+      - mediarium-api-key
       - github-token
 
   docker-proxy:
@@ -83,5 +84,7 @@ secrets:
     file: ./secrets/sonarr-api-key
   radarr-api-key:
     file: ./secrets/radarr-api-key
+  mediarium-api-key:
+    file: ./secrets/mediarium-api-key
   github-token:
     file: ./secrets/github-token

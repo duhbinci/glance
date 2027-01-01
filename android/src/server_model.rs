@@ -276,7 +276,7 @@ pub struct MediaItemRow {
     pub at: Option<Timestamp>,
     /// `tv`, `movie` or `err`.
     pub kind: String,
-    /// `sonarr` or `radarr`.
+    /// `sonarr`, `radarr` or `mediarium`.
     pub source: String,
     /// True for a series Sonarr treats as anime.
     pub anime: bool,
@@ -462,6 +462,11 @@ impl ServerData {
             "ai.codex" => {
                 let data = parse_ai_codex(value);
                 self.set_usage(ProviderId::Codex, data, age_ms, ttl_ms, received_at);
+                true
+            }
+            "ai.opencode" => {
+                let data = parse_ai_opencode(value);
+                self.set_usage(ProviderId::OpenCodeGo, data, age_ms, ttl_ms, received_at);
                 true
             }
             "ai.activity" => {
@@ -951,6 +956,16 @@ pub fn window_label(minutes: u64) -> String {
 
 /// Parses the `ai.codex` topic.
 pub fn parse_ai_codex(value: &Value) -> Option<UsageProvider> {
+    parse_windows(ProviderId::Codex, value)
+}
+
+/// Parses the `ai.opencode` topic.
+pub fn parse_ai_opencode(value: &Value) -> Option<UsageProvider> {
+    parse_windows(ProviderId::OpenCodeGo, value)
+}
+
+/// Usage as a list of windows named by their length.
+fn parse_windows(id: ProviderId, value: &Value) -> Option<UsageProvider> {
     let map = value.as_object()?;
     let at = timestamp_ms(map.get("at"))?;
     let mut windows: Vec<(u64, UsageMeter)> = map
@@ -964,7 +979,7 @@ pub fn parse_ai_codex(value: &Value) -> Option<UsageProvider> {
                 label: window_label(minutes),
                 pct: parse_pct(meter.get("pct"))?,
                 resets_at: timestamp_ms(meter.get("resetsAt")),
-                limited: false,
+                limited: meter.get("limited").and_then(Value::as_bool) == Some(true),
             };
             Some((minutes, meter))
         })
@@ -973,7 +988,7 @@ pub fn parse_ai_codex(value: &Value) -> Option<UsageProvider> {
     windows.dedup_by(|a, b| a.1.label == b.1.label);
     windows.truncate(3);
     let meters = windows.into_iter().map(|(_, meter)| meter).collect();
-    usage_provider(ProviderId::Codex, at, meters)
+    usage_provider(id, at, meters)
 }
 
 /// Converts helper CI wording (`pass|fail|pending|none`) to the phone wording.
@@ -1722,6 +1737,7 @@ fn media_source_label(source: &str) -> String {
     match source {
         "sonarr" => "Sonarr".to_owned(),
         "radarr" => "Radarr".to_owned(),
+        "mediarium" => "Mediarium".to_owned(),
         other => other.to_owned(),
     }
 }
@@ -3044,6 +3060,29 @@ mod tests {
         );
         assert!(data.media(now, true).unwrap().levels.is_empty());
         assert!(parse_media_levels(&json!({"title": "One", "bins": [1]})).is_none());
+    }
+
+    #[test]
+    fn opencode_windows_become_a_provider() {
+        let now = Instant::now();
+        let mut data = ServerData::default();
+        let value = json!({"label": "OpenCode Go", "at": 1_800_000_000_000u64, "meters": [
+            {"minutes": 43_200, "pct": 100.0, "resetsAt": null, "limited": true},
+            {"minutes": 300, "pct": 12.3, "resetsAt": 1_800_003_600_000u64, "limited": false},
+            {"minutes": 10_080, "pct": 40.0, "resetsAt": 1_800_086_400_000u64},
+        ]});
+        assert!(data.apply_update("ai.opencode", &value, 0, 600_000, now));
+        let usage = data.usage(now, true);
+        assert_eq!(usage[0].id, ProviderId::OpenCodeGo);
+        let meters: Vec<(&str, bool)> = usage[0]
+            .meters
+            .iter()
+            .map(|meter| (meter.label.as_str(), meter.limited))
+            .collect();
+        assert_eq!(
+            meters,
+            [("5-hour", false), ("Weekly", false), ("Monthly", true)]
+        );
     }
 
     #[test]

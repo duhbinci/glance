@@ -16,7 +16,7 @@ use std::time::Duration;
 use glance_helper_core::modules::SystemModule;
 use glance_helper_core::modules::{
     AiActivityConfig, AiActivityModule, ClaudeUsageModule, CodexUsageModule, CustomModule,
-    DockerModule, DownloadsModule, GithubModule, MediaLibraryModule,
+    DockerModule, DownloadsModule, GithubModule, MediaLibraryModule, OpencodeUsageModule,
 };
 #[cfg(target_os = "macos")]
 use glance_helper_core::modules::{MacMediaModule, MacSystemModule};
@@ -383,13 +383,20 @@ fn build_modules(config: &Config) -> Result<Vec<Box<dyn glance_helper_core::Modu
         let module = CodexUsageModule::with_config(codex_usage).map_err(str::to_string)?;
         modules.push(Box::new(module));
     }
-    if config.claude_usage.is_some() || config.codex_usage.is_some() {
+    if let Some(opencode_usage) = config.opencode_usage.clone() {
+        let module = OpencodeUsageModule::new(opencode_usage).map_err(str::to_string)?;
+        modules.push(Box::new(module));
+    }
+    // OpenCode's module runs whenever one of the others does.
+    let opencode = config.opencode_usage.as_ref();
+    if opencode.is_some() || config.claude_usage.is_some() || config.codex_usage.is_some() {
         let activity = AiActivityConfig {
             claude_dir: None,
             codex_dir: config
                 .codex_usage
                 .as_ref()
                 .and_then(|codex| codex.sessions_dir.clone()),
+            opencode_dir: opencode.and_then(|opencode| opencode.data_dir.clone()),
         };
         let module = AiActivityModule::new(activity).map_err(str::to_string)?;
         modules.push(Box::new(module));
@@ -1021,6 +1028,7 @@ repos = ["owner/name"]
                 "media_library",
                 "claude_usage",
                 "codex_usage",
+                "opencode_usage",
                 "ai_activity",
                 "github",
             ]
@@ -1114,7 +1122,7 @@ token_file = "{root}/missing-token"
             .iter()
             .map(|module| module.info().id.as_str().to_owned())
             .collect();
-        assert_eq!(ids, vec!["claude_usage", "ai_activity"]);
+        assert_eq!(ids, vec!["claude_usage", "opencode_usage", "ai_activity"]);
         let _ = fs::remove_dir_all(&root);
     }
 }

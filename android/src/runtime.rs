@@ -190,7 +190,6 @@ pub struct AppRuntime {
     _settings: crate::settings_ui::SettingsHandle,
     _launch: crate::launch_ui::LaunchRuntime,
     _location: crate::location_sync::LocationSync,
-    _keys: crate::keys_ui::KeysRuntime,
     _provision: crate::provision_ui::ProvisionRuntime,
     _restore: crate::restore_ui::RestoreRuntime,
 }
@@ -751,7 +750,6 @@ fn apply_settings(
     };
     state.theme_phase = settings.theme.phase();
     state.refresh_seconds = i64::from(settings.refresh.effective_minutes()) * 60;
-    crate::remote::set_refresh_minutes(settings.refresh.effective_minutes());
     state.dial = DialSession::new(0.0);
     state.idle = settings.idle.clone();
     state.pinned = settings
@@ -1183,17 +1181,10 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
     crate::config_ui::attach(ui, settings_handle.clone());
     let launch_runtime = crate::launch_ui::attach(ui, options);
     let location_runtime = crate::location_sync::attach(ui, settings_handle.clone(), options);
-    let keys_runtime = crate::keys_ui::attach(ui, options.data_dir.as_deref(), network_enabled);
-    let remote_worker = keys_runtime.worker();
     let restore_runtime =
         crate::restore_ui::attach(ui, server_runtime.handle(), settings_handle.clone());
-    let provision_runtime = crate::provision_ui::attach(
-        ui,
-        server_runtime.handle(),
-        options.data_dir.as_deref(),
-        accounts_runtime.clone(),
-        keys_runtime.worker(),
-    );
+    let provision_runtime =
+        crate::provision_ui::attach(ui, server_runtime.handle(), accounts_runtime.clone());
     {
         let state_ref = state.borrow();
         refresh_all(ui, &state_ref);
@@ -1225,7 +1216,6 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
                 && !ui.get_permissions_open()
                 && !ui.get_logs_open()
                 && !ui.get_config_open()
-                && !ui.get_keys_open()
                 && !ui.get_provision_open()
                 && let Ok(mut state_ref) = state.try_borrow_mut()
             {
@@ -1247,7 +1237,6 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
                 && !ui.get_permissions_open()
                 && !ui.get_logs_open()
                 && !ui.get_config_open()
-                && !ui.get_keys_open()
                 && !ui.get_provision_open()
                 && let Ok(mut state_ref) = state.try_borrow_mut()
             {
@@ -1267,7 +1256,6 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
                 && !ui.get_permissions_open()
                 && !ui.get_logs_open()
                 && !ui.get_config_open()
-                && !ui.get_keys_open()
                 && !ui.get_provision_open()
                 && let Ok(mut state_ref) = state.try_borrow_mut()
             {
@@ -1432,7 +1420,6 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
     {
         let state = state.clone();
         let weak = weak.clone();
-        let remote = remote_worker.clone();
         let helpers = server_runtime.handle();
         ui.on_refresh_page(move |index| {
             let Some(ui) = weak.upgrade() else {
@@ -1458,11 +1445,8 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
                         refresh_all(&ui, &state_ref);
                     }
                 }
-                // AI Usages and Ship: from the web, or pushed by the helper.
+                // AI Usages and Ship: pushed by the helper.
                 3 | 4 => {
-                    if let Some(worker) = &remote {
-                        worker.wake();
-                    }
                     if let Some(handle) = &helpers {
                         handle.refresh();
                     }
@@ -1522,7 +1506,6 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
         let settings_handle = settings_handle.clone();
         let weak = weak.clone();
         let world_timer = world_timer.clone();
-        let remote = remote_worker;
         let timer = slint::Timer::default();
         let mut last_helper: Option<crate::work::HelperWork> = None;
         let usage = state.borrow().usage.clone();
@@ -1575,9 +1558,6 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
                         && let Ok(mut state_ref) = state.try_borrow_mut()
                     {
                         apply_settings(&ui, &mut state_ref, &settings_handle.settings());
-                        if let Some(worker) = &remote {
-                            worker.reschedule();
-                        }
                         let now_seconds = Timestamp::now().as_second();
                         start_weather_fetch(&mut state_ref, now_seconds);
                         refresh_all(&ui, &state_ref);
@@ -1671,7 +1651,6 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
         _settings: settings_handle,
         _launch: launch_runtime,
         _location: location_runtime,
-        _keys: keys_runtime,
         _provision: provision_runtime,
         _restore: restore_runtime,
     })

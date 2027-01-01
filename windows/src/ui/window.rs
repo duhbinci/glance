@@ -257,7 +257,7 @@ impl MainWindow {
             .and_then(|index| self.targets.get(index).cloned());
         let phones = devices.iter().filter(|device| device.provision);
         self.targets = phones.clone().map(|device| device.id.clone()).collect();
-        let mut names = vec![SharedString::from("All phones that receive secrets")];
+        let mut names = vec![SharedString::from("All phones that receive calendars")];
         names.extend(phones.map(|device| {
             let state = if device.connected {
                 ""
@@ -361,7 +361,7 @@ impl MainWindow {
         };
         let value = Zeroizing::new(self.ui.get_send_value().to_string());
         if value.is_empty() {
-            return say("Type the value to send.");
+            return say("Type the link or password to send.");
         }
         if value.len() > MAX_SECRET_BYTES {
             return say("The value is too long (at most 8192 bytes).");
@@ -654,8 +654,8 @@ mod tests {
         ]);
         assert_eq!(main.ui.get_phones().row_count(), 2);
         let first = main.ui.get_phones().row_data(0).unwrap();
-        assert_eq!(first.grants, "Music, shortcuts, secrets");
-        // Only phones that may receive secrets are offered, after "All".
+        assert_eq!(first.grants, "Music, shortcuts, calendars");
+        // Only phones that may receive calendars are offered, after "All".
         assert_eq!(main.ui.get_send_targets().row_count(), 2);
         main.ui.set_send_target(1);
         main.set_devices(&[
@@ -691,8 +691,8 @@ mod tests {
         };
         let sending = || {
             Some((
-                "github-token".to_string(),
-                Zeroizing::new("ghp_12345678".to_string()),
+                "calendar-link".to_string(),
+                Zeroizing::new("https://cal.example/a.ics".to_string()),
             ))
         };
         main.sending = sending();
@@ -703,13 +703,13 @@ mod tests {
         assert!(main.sending.is_none());
         assert_eq!(main.ui.get_secrets().row_count(), 1);
         assert!(main.ui.get_send_status().contains("Kept on this PC"));
-        let kept = crate::secrets::load_secret(&folder, "github-token").unwrap();
-        assert_eq!(kept.unwrap().as_str(), "ghp_12345678");
-        main.remove_secret("github-token");
+        let kept = crate::secrets::load_secret(&folder, "calendar-link").unwrap();
+        assert_eq!(kept.unwrap().as_str(), "https://cal.example/a.ics");
+        main.remove_secret("calendar-link");
         assert_eq!(main.ui.get_secrets().row_count(), 0);
 
         main.ui.set_secrets(model(vec![SecretRow {
-            name: "github.token".into(),
+            name: "calendar-link-Work".into(),
             hint: "\u{2022}\u{2022}\u{2022}\u{2022}4f2a".into(),
         }]));
         for line in ["12:00:01 INFO started", "12:00:02 INFO phone connected"] {

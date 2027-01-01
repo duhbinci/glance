@@ -122,7 +122,7 @@ pub fn show_menu(hwnd: HWND, at: POINT, state: MenuState) -> u32 {
     ); 15] = [
         (cmd::OPEN, "Open Glance Helper", MF_STRING),
         (cmd::PAIR, "Pair a phone\u{2026}", MF_STRING),
-        (cmd::SEND, "Send secret\u{2026}", MF_STRING),
+        (cmd::SEND, "Send a calendar\u{2026}", MF_STRING),
         (cmd::SECRETS, "Stored secrets\u{2026}", MF_STRING),
         (0, "", MF_SEPARATOR),
         (cmd::USB, "USB (adb reverse)", MF_STRING | check(state.usb)),

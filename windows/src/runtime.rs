@@ -28,7 +28,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use glance_helper_core::modules::{
     AiActivityConfig, AiActivityModule, ClaudeUsageConfig, ClaudeUsageModule, CodexUsageConfig,
-    CodexUsageModule, MediaModule, WindowsSystemModule,
+    CodexUsageModule, GithubConfig, GithubModule, MediaModule, OpencodeUsageConfig,
+    OpencodeUsageModule, WindowsSystemModule,
 };
 use glance_helper_core::{
     Helper, HelperConfig, HelperHandle, Module, PairingHandle, PairingOutcome, ProvisionStatus,
@@ -1035,10 +1036,25 @@ fn build_modules(config: &Config) -> Vec<Box<dyn Module>> {
     let activity = AiActivityConfig {
         claude_dir: None,
         codex_dir: config.codex_sessions_dir.clone(),
+        opencode_dir: None,
     };
     match AiActivityModule::new(activity) {
         Ok(module) => list.push(Box::new(module)),
         Err(error) => tracing::warn!(module = "ai_activity", "module disabled: {error}"),
+    }
+    match OpencodeUsageModule::new(OpencodeUsageConfig::default()) {
+        Ok(module) => list.push(Box::new(module)),
+        Err(error) => tracing::warn!(module = "opencode_usage", "module disabled: {error}"),
+    }
+    if modules.github {
+        let github = GithubConfig {
+            token_file: None,
+            repos: Vec::new(),
+        };
+        match GithubModule::new(github) {
+            Ok(module) => list.push(Box::new(module)),
+            Err(error) => tracing::info!(module = "github", "module not started: {error}"),
+        }
     }
     list
 }
@@ -1070,6 +1086,7 @@ mod tests {
         config.modules = ModulesConfig {
             media: false,
             system: false,
+            github: false,
         };
         config
     }

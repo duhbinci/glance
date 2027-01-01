@@ -220,7 +220,7 @@ component Stat inherits Rectangle {
     }
 }
 
-/// What Claude Code and Codex did: today's totals, a bar per day, and the models' shares.
+/// What the coding tools did: today's totals, a bar per day, and the models' shares.
 component ActivityCard inherits UsageCard {
     in property <ActivityView> activity;
 
@@ -244,6 +244,7 @@ component ActivityCard inherits UsageCard {
     private property <length> bar-w: min(root.step * 0.62, 34px * root.s);
     private property <color> claude: #f09a72;
     private property <color> codex: #68d8c0;
+    private property <color> opencode: #b4a2ff;
 
     if !root.beside : Label {
         x: root.pad;
@@ -298,7 +299,8 @@ component ActivityCard inherits UsageCard {
 
         private property <length> claude-h: root.bars-h * bar.claude;
         private property <length> codex-h: root.bars-h * bar.codex;
-        private property <length> total-h: max(3px * root.s, self.claude-h + self.codex-h);
+        private property <length> opencode-h: root.bars-h * bar.opencode;
+        private property <length> total-h: max(3px * root.s, self.claude-h + self.codex-h + self.opencode-h);
         private property <length> left: (self.width - root.bar-w) / 2;
 
         Label {
@@ -322,11 +324,16 @@ component ActivityCard inherits UsageCard {
             background: #ffffff38;
             Rectangle {
                 y: 0;
+                height: day.opencode-h;
+                background: root.opencode;
+            }
+            Rectangle {
+                y: day.opencode-h;
                 height: day.codex-h;
                 background: root.codex;
             }
             Rectangle {
-                y: day.codex-h;
+                y: day.opencode-h + day.codex-h;
                 height: day.claude-h;
                 background: root.claude;
             }
@@ -644,7 +651,7 @@ export component UsagesPage inherits Rectangle {
         text: "AI Usages" + (root.portrait ? "" : root.running);
     }
     // Upright there is only room for the short form.
-    if root.portrait && root.running != "" : Label {
+    if root.portrait && root.running != "" && !root.pinned : Label {
         x: heading.x + heading.width + 10px * root.s;
         y: heading.y;
         width: root.wide - heading.width - root.refresh-size - 20px * root.s;
@@ -815,7 +822,8 @@ export component UsagesPage inherits Rectangle {
 
     private property <length> refresh-x: root.right - root.refresh-size;
     private property <length> pill-w: 92px * root.ui-s;
-    out property <length> pill-cx: root.refresh-x - 8px * root.s - root.pill-w / 2;
+    // Left of the Home button, which the app draws left of refresh.
+    out property <length> pill-cx: root.refresh-x - root.refresh-size - 16px * root.ui-s - root.pill-w / 2;
     out property <length> pill-cy: root.top + root.refresh-size / 2;
 
     // Shown while a tapped provider is pinned; a tap returns to the main one.

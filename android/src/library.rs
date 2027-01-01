@@ -581,14 +581,19 @@ pub fn preview(ui: &GlanceApp, now: Timestamp, quiet: bool) {
     server.upcoming_placeholder = String::new();
     if !quiet {
         server.download_rows = [
-            ("Frieren.S02E05.1080p.WEB.x265", 0.62, 4_300_000, Some(185)),
             (
-                "The.Long.Road.Home.2026.2160p.BluRay.REMUX",
+                "Lantern.Keepers.S02E05.1080p.WEB.x265",
+                0.62,
+                4_300_000,
+                Some(185),
+            ),
+            (
+                "Salt.and.Cedar.2026.2160p.BluRay.REMUX",
                 0.18,
                 900_000,
                 Some(7_800),
             ),
-            ("Severance.S03E01.1080p", 0.03, 0, None),
+            ("Night.Ferry.S03E01.1080p", 0.03, 0, None),
         ]
         .into_iter()
         .map(|(name, progress, down_bps, eta_sec)| DownloadViewRow {
@@ -608,37 +613,37 @@ pub fn preview(ui: &GlanceApp, now: Timestamp, quiet: bool) {
         .collect();
     }
     server.upcoming_items = vec![
+        item("Lantern Keepers", "S02E06", 5, "tv", true, false),
         item(
-            "Frieren: Beyond Journey's End",
-            "S02E06",
-            5,
+            "Cloud Harbor",
+            "S23E12 \u{b7} The Map",
+            30,
             "tv",
             true,
             false,
         ),
-        item("One Piece", "S23E12 \u{b7} The Dawn", 30, "tv", true, false),
-        item("The Rookie", "S09E01", 54, "tv", false, true),
-        item("Slow Horses", "S06E04", 80, "tv", false, false),
+        item("Second Shift", "S09E01", 54, "tv", false, true),
+        item("Quiet Signals", "S06E04", 80, "tv", false, false),
         item(
-            "Project Hail Mary",
+            "The Glass Orchard",
             "2026 \u{b7} Digital",
             120,
             "movie",
             false,
             false,
         ),
-        item("Severance", "S03E01", 24 * 20, "tv", false, true),
+        item("Night Ferry", "S03E01", 24 * 20, "tv", false, true),
         item(
-            "Dune: Part Three",
+            "A Long Way North",
             "2026 \u{b7} In cinemas",
             24 * 40,
             "movie",
             false,
             false,
         ),
-        item("Jujutsu Kaisen", "S04E01", 24 * 66, "tv", true, true),
+        item("Paper Foxes", "S04E01", 24 * 66, "tv", true, true),
         item(
-            "Spider-Man: Beyond the Spider-Verse",
+            "The Last Lighthouse",
             "2027 \u{b7} In cinemas",
             24 * 170,
             "movie",
@@ -647,16 +652,9 @@ pub fn preview(ui: &GlanceApp, now: Timestamp, quiet: bool) {
         ),
     ];
     server.activity_items = vec![
-        item(
-            "Frieren: Beyond Journey's End",
-            "S02E05",
-            -2,
-            "tv",
-            true,
-            false,
-        ),
-        item("Sinners", "2025", -26, "movie", false, false),
-        item("Pluribus", "S01E09", -50, "tv", false, false),
+        item("Lantern Keepers", "S02E05", -2, "tv", true, false),
+        item("Kite Season", "2025", -26, "movie", false, false),
+        item("Tin Rivers", "S01E09", -50, "tv", false, false),
     ];
     let zone = crate::sample::HOME_ZONE;
     LibraryView::build(&server, now, zone).apply(ui);

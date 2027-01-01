@@ -85,8 +85,6 @@ pub struct Overlays {
     pub server: bool,
     /// The calendar accounts overlay.
     pub calendar_accounts: bool,
-    /// The API keys overlay.
-    pub keys: bool,
     /// The secret-provision confirmation screen.
     pub provision: bool,
     /// The question about restoring kept settings.
@@ -110,8 +108,6 @@ pub enum BackAction {
     CloseServer,
     /// Close the calendar accounts overlay.
     CloseCalendarAccounts,
-    /// Close the API keys overlay.
-    CloseKeys,
     /// Decline the secret-provision confirmation screen.
     CloseProvision,
     /// Put off the question about restoring kept settings.
@@ -136,8 +132,6 @@ pub fn back_action(overlays: Overlays) -> BackAction {
         BackAction::CloseServer
     } else if overlays.calendar_accounts {
         BackAction::CloseCalendarAccounts
-    } else if overlays.keys {
-        BackAction::CloseKeys
     } else if overlays.config {
         BackAction::LeaveConfig
     } else {
@@ -162,7 +156,6 @@ fn overlays(ui: &GlanceApp) -> Overlays {
         pairing: ui.get_pairing_open(),
         server: ui.get_server_open(),
         calendar_accounts: ui.get_calendar_accounts_open(),
-        keys: ui.get_keys_open(),
         provision: ui.get_provision_open(),
         restore: ui.get_restore_open(),
         config: ui.get_config_open(),
@@ -240,11 +233,6 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> LaunchRuntime {
                     BackAction::ClosePairing => ui.set_pairing_open(false),
                     BackAction::CloseServer => ui.set_server_open(false),
                     BackAction::CloseCalendarAccounts => ui.set_calendar_accounts_open(false),
-                    BackAction::CloseKeys => {
-                        ui.set_keys_opencode_input("".into());
-                        ui.set_keys_github_input("".into());
-                        ui.set_keys_open(false);
-                    }
                     BackAction::CloseProvision => ui.invoke_provision_decline(),
                     // Not an answer: the computer asks again when it next connects.
                     BackAction::CloseRestore => ui.set_restore_open(false),
@@ -381,7 +369,6 @@ mod tests {
             pairing: true,
             server: true,
             calendar_accounts: true,
-            keys: true,
             provision: true,
             restore: false,
             config: true,
@@ -416,11 +403,6 @@ mod tests {
             calendar_accounts: false,
             ..rest
         };
-        assert_eq!(back_action(rest), BackAction::CloseKeys);
-        let rest = Overlays {
-            keys: false,
-            ..rest
-        };
         assert_eq!(back_action(rest), BackAction::LeaveConfig);
         let restore = Overlays {
             restore: true,
@@ -448,9 +430,6 @@ mod tests {
             BackAction::CloseCalendarAccounts
         );
         ui.set_calendar_accounts_open(false);
-        ui.set_keys_open(true);
-        assert_eq!(back_action(overlays(&ui)), BackAction::CloseKeys);
-        ui.set_keys_open(false);
         ui.set_permissions_open(true);
         assert_eq!(back_action(overlays(&ui)), BackAction::ClosePermissions);
         ui.set_permissions_open(false);

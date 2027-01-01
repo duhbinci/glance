@@ -17,6 +17,9 @@ pub struct ModulesConfig {
     /// System figures (CPU, memory, disks, network).
     #[serde(default = "default_true")]
     pub system: bool,
+    /// Pull requests and failed runs, read with the login of the GitHub CLI.
+    #[serde(default = "default_true")]
+    pub github: bool,
 }
 
 impl Default for ModulesConfig {
@@ -24,6 +27,7 @@ impl Default for ModulesConfig {
         Self {
             media: true,
             system: true,
+            github: true,
         }
     }
 }

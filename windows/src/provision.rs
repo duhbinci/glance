@@ -1,4 +1,4 @@
-//! In-process provisioning API for the tray app's "Send secret" window.
+//! In-process provisioning API for the window's "Send a calendar" page.
 //!
 //! The tray UI runs in the same process as the helper and calls these functions with the
 //! running [`HelperHandle`]. Values travel to the phone only over the helper's pinned TLS
@@ -14,7 +14,7 @@ use glance_helper_core::{
 use glance_protocol::{Ident, Permissions, ProvisionKind, SecretText};
 use zeroize::Zeroizing;
 
-/// A paired phone as shown in the Send secret window.
+/// A paired phone as shown on the Send a calendar page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeviceInfo {
     /// Phone id.

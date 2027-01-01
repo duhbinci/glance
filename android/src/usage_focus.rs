@@ -25,7 +25,7 @@ pub enum ProviderId {
     Claude,
     /// Codex, from the helper topic `ai.codex`.
     Codex,
-    /// OpenCode Go, fetched with the saved key.
+    /// OpenCode Go, from the helper topic `ai.opencode`.
     OpenCodeGo,
 }
 

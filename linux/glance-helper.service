@@ -13,6 +13,7 @@ RestartSec=5s
 LoadCredential=qbittorrent-password:/etc/glance-helper/secrets/qbittorrent-password
 LoadCredential=sonarr-api-key:/etc/glance-helper/secrets/sonarr-api-key
 LoadCredential=radarr-api-key:/etc/glance-helper/secrets/radarr-api-key
+LoadCredential=mediarium-api-key:/etc/glance-helper/secrets/mediarium-api-key
 LoadCredential=github-token:/etc/glance-helper/secrets/github-token
 ProtectSystem=strict
 ProtectHome=read-only

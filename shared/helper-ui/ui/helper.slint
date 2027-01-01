@@ -539,7 +539,7 @@ export component HelperWindow inherits Window {
                     }
                     NavItem { text: "Phones"; icon: Icons.phone; selected: root.page == 0; clicked => { root.open(0); } }
                     NavItem { text: "Pair a phone"; icon: Icons.pair; selected: root.page == 1; clicked => { root.open(1); } }
-                    if root.has-secrets : NavItem { text: "Send a secret"; icon: Icons.send; selected: root.page == 2; clicked => { root.open(2); } }
+                    if root.has-secrets : NavItem { text: "Send a calendar"; icon: Icons.send; selected: root.page == 2; clicked => { root.open(2); } }
                     if root.has-secrets : NavItem { text: "Stored secrets"; icon: Icons.lock; selected: root.page == 3; clicked => { root.open(3); } }
                     NavItem { text: "Settings"; icon: Icons.settings; selected: root.page == 4; clicked => { root.open(4); } }
                     NavItem { text: "Log"; icon: Icons.log; selected: root.page == 5; clicked => { root.open(5); } }
@@ -617,8 +617,8 @@ export component HelperWindow inherits Window {
                             checked <=> root.allow-actions;
                         }
                         if root.has-secrets : Switch {
-                            text: "Receive secrets";
-                            note: "Lets this PC send API keys and calendar links to the phone, which asks before it keeps them.";
+                            text: "Receive calendars";
+                            note: "Lets this PC send calendar links and logins to the phone, which asks before it keeps them.";
                             checked <=> root.allow-secrets;
                         }
                         if !root.has-music && !root.has-shortcuts : Label { text: "The phone can see the figures of this " + root.computer + "."; }
@@ -668,8 +668,8 @@ export component HelperWindow inherits Window {
 
                 if root.page == 2 : Page {
                     Heading {
-                        title: "Send a secret";
-                        note: "Send an API key, token or calendar link to a phone. It asks before it stores anything. Once it has, an encrypted copy stays on this PC.";
+                        title: "Send a calendar";
+                        note: "Send a calendar link or a CalDAV login to a phone. It asks before it stores anything. Once it has, an encrypted copy stays on this PC.";
                     }
                     Card {
                         HorizontalLayout {
@@ -683,20 +683,20 @@ export component HelperWindow inherits Window {
                                 ComboBox { model: root.send-kinds; current-index <=> root.send-kind; }
                             }
                         }
-                        if root.send-kind == 3 : HorizontalLayout {
+                        if root.send-kind == 1 : HorizontalLayout {
                             spacing: 14px;
                             Field { label: "Server"; LineEdit { text <=> root.send-server; placeholder-text: "https://"; } }
                             Field { label: "Username"; LineEdit { text <=> root.send-username; } }
                         }
                         Field {
-                            label: root.send-kind == 5 ? "Name, such as weather.api-key" : "Name shown on the phone (optional)";
+                            label: "Name shown on the phone (optional)";
                             LineEdit { text <=> root.send-name; }
                         }
                         Field {
-                            label: "Value";
+                            label: root.send-kind == 1 ? "Password" : "Link";
                             LineEdit { text <=> root.send-value; input-type: show.checked ? InputType.text : InputType.password; }
                         }
-                        show := Switch { text: "Show the value"; }
+                        show := Switch { text: root.send-kind == 1 ? "Show the password" : "Show the link"; }
                         Switch { text: "Replace an existing one"; checked <=> root.send-replace; }
                         HorizontalLayout {
                             spacing: 14px;
@@ -757,7 +757,7 @@ export component HelperWindow inherits Window {
                         }
                         if root.has-ai-switch : Switch {
                             text: "Share AI usage";
-                            note: "Claude and Codex plan limits and activity.";
+                            note: "Claude, Codex and OpenCode plan limits and activity.";
                             checked <=> root.set-ai;
                         }
                         if root.has-usb : Switch {

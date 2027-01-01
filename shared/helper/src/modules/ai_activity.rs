@@ -1,4 +1,4 @@
-//! How much Claude Code and Codex were used in the last days, shared by every OS.
+//! How much Claude Code, Codex and OpenCode were used in the last days, shared by every OS.
 //!
 //! Publishes topic `ai.activity`:
 //! `{"day":"2026-12-29","tools":[{"id":"claude","days":[[written,read,replies,sessions],…]}],
@@ -6,8 +6,10 @@
 //! computer's time zone, oldest first; the last one is `day`. `written` are output tokens, `read`
 //! are input tokens including cached ones.
 //!
-//! The figures come from the session transcripts both tools write. Transcripts are private: only
-//! counts and model ids leave this module.
+//! Each tool is a [`Source`]: it knows where the tool keeps its sessions and how to read the new
+//! answers from them. A tool that was not used, or is not installed, is left out. Claude Code and
+//! Codex write transcripts, OpenCode a database. Sessions are private: only counts and model ids
+//! leave this module.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
@@ -24,6 +26,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
+use super::opencode;
 use super::refresh::ChangeTracker;
 use crate::module::{ActionPermission, BoxFuture, Module, ModuleContext};
 
@@ -52,9 +55,12 @@ pub struct AiActivityConfig {
     pub claude_dir: Option<PathBuf>,
     /// Codex folder; the default is `$CODEX_HOME/sessions` or `~/.codex/sessions`.
     pub codex_dir: Option<PathBuf>,
+    /// OpenCode's data folder; the default is `$XDG_DATA_HOME/opencode` or
+    /// `~/.local/share/opencode`.
+    pub opencode_dir: Option<PathBuf>,
 }
 
-/// Claude Code and Codex activity module.
+/// Activity module for all the coding tools.
 pub struct AiActivityModule {
     config: AiActivityConfig,
     info: ModuleInfo,
@@ -77,10 +83,12 @@ impl AiActivityModule {
         let codex_dir = config
             .codex_dir
             .or_else(|| tool_dir("CODEX_HOME", ".codex", "sessions"));
+        let opencode_dir = config.opencode_dir.or_else(opencode::default_data_dir);
         Ok(Self {
             config: AiActivityConfig {
                 claude_dir,
                 codex_dir,
+                opencode_dir,
             },
             info,
             topic,
@@ -138,6 +146,7 @@ impl Module for AiActivityModule {
 enum Tool {
     Claude,
     Codex,
+    Opencode,
 }
 
 impl Tool {
@@ -145,6 +154,7 @@ impl Tool {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
+            Self::Opencode => "opencode",
         }
     }
 }
@@ -170,10 +180,131 @@ struct Progress {
     total: u64,
 }
 
-/// Reads what was added to the transcripts since the last scan.
-struct Scanner {
-    roots: Vec<(Tool, PathBuf)>,
+/// Where one tool keeps its sessions.
+trait Source: Send {
+    /// Calls `add` with every answer that is new or changed since the last call, by message.
+    /// Answers from before `oldest` may be left out.
+    fn read(&mut self, oldest: SystemTime, zone: &TimeZone, add: &mut dyn FnMut(u64, Reply));
+}
+
+/// Transcript files with one JSON value per line.
+struct Transcripts {
+    tool: Tool,
+    root: PathBuf,
     files: HashMap<PathBuf, Progress>,
+}
+
+impl Transcripts {
+    fn new(tool: Tool, root: PathBuf) -> Self {
+        Self {
+            tool,
+            root,
+            files: HashMap::new(),
+        }
+    }
+}
+
+impl Source for Transcripts {
+    fn read(&mut self, oldest: SystemTime, zone: &TimeZone, add: &mut dyn FnMut(u64, Reply)) {
+        let mut seen = HashSet::new();
+        for path in transcripts(&self.root, oldest) {
+            let progress = self.files.entry(path.clone()).or_default();
+            // A file that cannot be read now is tried again on the next scan.
+            let _ = read_new_lines(&path, progress, |line, progress| {
+                let found = match self.tool {
+                    Tool::Claude => claude_reply(line, zone),
+                    Tool::Codex => codex_reply(line, progress, hash(&path), zone),
+                    Tool::Opencode => None,
+                };
+                if let Some((key, reply)) = found {
+                    add(key, reply);
+                }
+            });
+            seen.insert(path);
+        }
+        self.files.retain(|path, _| seen.contains(path));
+    }
+}
+
+/// OpenCode's database.
+struct OpencodeDatabase {
+    path: PathBuf,
+    /// When the newest row read so far was written, in Unix milliseconds.
+    read_until: i64,
+}
+
+impl OpencodeDatabase {
+    /// Rows are read in time order, so after an error the rest follows on the next scan.
+    fn read_new(
+        &mut self,
+        oldest_ms: i64,
+        zone: &TimeZone,
+        add: &mut dyn FnMut(u64, Reply),
+    ) -> rusqlite::Result<()> {
+        let connection = opencode::open(&self.path)?;
+        // Rows of the same millisecond are read again; they count once by their id.
+        let mut statement = connection.prepare(
+            "SELECT id, session_id, time_created, time_updated, \
+             json_extract(data, '$.model.id'), \
+             json_extract(data, '$.tokens.output'), json_extract(data, '$.tokens.reasoning'), \
+             json_extract(data, '$.tokens.input'), json_extract(data, '$.tokens.cache.read'), \
+             json_extract(data, '$.tokens.cache.write') \
+             FROM session_message WHERE type = 'assistant' AND time_created >= ?1 \
+             AND time_updated >= ?2 AND json_valid(data) ORDER BY time_updated",
+        )?;
+        let mut rows = statement.query((oldest_ms, self.read_until))?;
+        while let Some(row) = rows.next()? {
+            let (id, session): (String, String) = (row.get(0)?, row.get(1)?);
+            self.read_until = row.get(3)?;
+            let tokens = |column: usize| -> u64 {
+                let count = row.get::<_, Option<i64>>(column).ok().flatten();
+                count.map_or(0, |count| u64::try_from(count).unwrap_or(0))
+            };
+            let written = tokens(5).saturating_add(tokens(6));
+            let read = tokens(7)
+                .saturating_add(tokens(8))
+                .saturating_add(tokens(9));
+            // Not finished yet, or failed.
+            if written == 0 && read == 0 {
+                continue;
+            }
+            let Ok(at) = Timestamp::from_millisecond(row.get(2)?) else {
+                continue;
+            };
+            let model: Option<String> = row.get(4).unwrap_or_default();
+            // Some providers put the maker first: `qwen/qwen3`.
+            let model = model.as_deref().and_then(|model| model.rsplit('/').next());
+            let reply = Reply {
+                day: zone.to_datetime(at).date(),
+                tool: Tool::Opencode,
+                session: hash(session),
+                model: model_id(model.unwrap_or_default()),
+                written,
+                read,
+            };
+            add(hash((Tool::Opencode, id)), reply);
+        }
+        Ok(())
+    }
+}
+
+impl Source for OpencodeDatabase {
+    fn read(&mut self, oldest: SystemTime, zone: &TimeZone, add: &mut dyn FnMut(u64, Reply)) {
+        if !self.path.is_file() {
+            return;
+        }
+        let oldest = oldest.duration_since(UNIX_EPOCH).unwrap_or_default();
+        let oldest_ms = i64::try_from(oldest.as_millis()).unwrap_or(i64::MAX);
+        if let Err(error) = self.read_new(oldest_ms, zone, add) {
+            // Busy, or a version of OpenCode with other tables.
+            tracing::debug!(module = "ai_activity", "OpenCode's database: {error}");
+        }
+    }
+}
+
+/// Collects what was added to the sessions since the last scan.
+struct Scanner {
+    sources: Vec<Box<dyn Source>>,
     /// By message, as a resumed session repeats its history in a new file.
     replies: HashMap<u64, Reply>,
 }
@@ -186,11 +317,23 @@ fn hash(value: impl Hash) -> u64 {
 
 impl Scanner {
     fn new(config: &AiActivityConfig) -> Self {
-        let claude = config.claude_dir.clone().map(|dir| (Tool::Claude, dir));
-        let codex = config.codex_dir.clone().map(|dir| (Tool::Codex, dir));
+        let mut sources: Vec<Box<dyn Source>> = Vec::new();
+        for (tool, dir) in [
+            (Tool::Claude, &config.claude_dir),
+            (Tool::Codex, &config.codex_dir),
+        ] {
+            if let Some(dir) = dir {
+                sources.push(Box::new(Transcripts::new(tool, dir.clone())));
+            }
+        }
+        if let Some(dir) = &config.opencode_dir {
+            sources.push(Box::new(OpencodeDatabase {
+                path: opencode::database(dir),
+                read_until: 0,
+            }));
+        }
         Self {
-            roots: claude.into_iter().chain(codex).collect(),
-            files: HashMap::new(),
+            sources,
             replies: HashMap::new(),
         }
     }
@@ -205,35 +348,22 @@ impl Scanner {
         let oldest = UNIX_EPOCH
             .checked_add(Duration::from_secs(u64::try_from(now.as_second()).ok()?))?
             .checked_sub(MAX_FILE_AGE)?;
-        let mut seen = HashSet::new();
-        for (tool, root) in self.roots.clone() {
-            for path in transcripts(&root, oldest) {
-                let progress = self.files.entry(path.clone()).or_default();
-                // A file that cannot be read now is tried again on the next scan.
-                let _ = read_new_lines(&path, progress, |line, progress| {
-                    let found = match tool {
-                        Tool::Claude => claude_reply(line, zone),
-                        Tool::Codex => codex_reply(line, progress, hash(&path), zone),
-                    };
-                    let Some((key, reply)) = found else {
-                        return;
-                    };
-                    if reply.day < first || reply.day > today || self.replies.len() >= MAX_REPLIES {
-                        return;
-                    }
-                    // Claude Code writes one line per part of a message; the last has the total.
-                    self.replies
-                        .entry(key)
-                        .and_modify(|known| {
-                            known.written = known.written.max(reply.written);
-                            known.read = known.read.max(reply.read);
-                        })
-                        .or_insert(reply);
-                });
-                seen.insert(path);
-            }
+        let replies = &mut self.replies;
+        for source in &mut self.sources {
+            source.read(oldest, zone, &mut |key, reply| {
+                if reply.day < first || reply.day > today || replies.len() >= MAX_REPLIES {
+                    return;
+                }
+                // A message is written more than once; the last time has the total.
+                replies
+                    .entry(key)
+                    .and_modify(|known| {
+                        known.written = known.written.max(reply.written);
+                        known.read = known.read.max(reply.read);
+                    })
+                    .or_insert(reply);
+            });
         }
-        self.files.retain(|path, _| seen.contains(path));
         summary(self.replies.values(), today)
     }
 }
@@ -494,6 +624,7 @@ mod tests {
             Scanner::new(&AiActivityConfig {
                 claude_dir: Some(self.0.join("claude")),
                 codex_dir: Some(self.0.join("codex")),
+                opencode_dir: Some(self.0.join("opencode")),
             })
         }
     }
@@ -617,6 +748,55 @@ mod tests {
         assert_eq!(value["tools"][0]["id"], "codex");
         assert_eq!(value["tools"][0]["days"][6], json!([20, 70, 2, 1]));
         assert_eq!(value["models"][0]["id"], "gpt-5.6-sol");
+    }
+
+    #[test]
+    fn opencode_answers_are_read_from_its_database_as_they_change() {
+        let dir = TempDir::new();
+        let now = today_at(12);
+        let mut scanner = dir.scanner();
+        assert!(scanner.scan(now, &TimeZone::UTC).is_none());
+        std::fs::create_dir_all(dir.0.join("opencode")).unwrap();
+        let database = rusqlite::Connection::open(dir.0.join("opencode/opencode.db")).unwrap();
+        database
+            .execute_batch(
+                "PRAGMA journal_mode = WAL; CREATE TABLE session_message (id TEXT PRIMARY KEY, \
+                 session_id TEXT, type TEXT, time_created INTEGER, time_updated INTEGER, data TEXT)",
+            )
+            .unwrap();
+        let add = |id: &str, kind: &str, at: Timestamp, updated: i64, data: &str| {
+            let at = at.as_millisecond();
+            database
+                .execute(
+                    "INSERT OR REPLACE INTO session_message VALUES (?1, 's', ?2, ?3, ?4, ?5)",
+                    (id, kind, at, at + updated, data),
+                )
+                .unwrap();
+        };
+        let answer = |written: u64| {
+            json!({
+                "model": {"id": "maker/model-1", "providerID": "x"},
+                "content": [{"type": "text", "text": "SECRET TEXT"}],
+                "tokens": {"input": 1, "output": written, "reasoning": 5,
+                    "cache": {"read": 100, "write": 10}},
+            })
+            .to_string()
+        };
+        add("m1", "assistant", now, 0, &answer(10));
+        add("m2", "user", now, 1, &answer(999));
+        add("m3", "assistant", now, 2, "{broken");
+        add("m4", "assistant", now, 3, "{}");
+        add("m5", "assistant", now - 240.hours(), 0, &answer(999));
+        let value = scanner.scan(now, &TimeZone::UTC).unwrap();
+        assert_eq!(value["tools"][0]["id"], "opencode");
+        assert_eq!(value["tools"][0]["days"][6], json!([15, 111, 1, 1]));
+        assert_eq!(value["models"], json!([{"id": "model-1", "written": 15}]));
+        assert!(!value.to_string().contains("SECRET"));
+        // An answer that was still being written, and a finished one that grew.
+        add("m4", "assistant", now, 50, &answer(1));
+        add("m1", "assistant", now, 60, &answer(20));
+        let value = scanner.scan(now, &TimeZone::UTC).unwrap();
+        assert_eq!(value["tools"][0]["days"][6], json!([31, 222, 2, 1]));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Helper modules. Common: Claude usage, Codex usage and GitHub. Linux: system figures, Docker
+//! Helper modules. Common: usage of Claude, Codex and OpenCode, and GitHub. Linux: system figures, Docker
 //! container summary, downloads, media library and custom values; the Mac helper uses these too,
 //! with its own system and media modules. Windows: system
 //! figures and the media session (now playing, transport and volume).
@@ -11,6 +11,10 @@ pub mod claude_usage;
 pub mod codex_usage;
 #[cfg(feature = "modules-common")]
 pub mod github;
+#[cfg(feature = "modules-common")]
+mod http;
+#[cfg(feature = "modules-common")]
+pub mod opencode;
 #[cfg(feature = "modules-common")]
 mod refresh;
 
@@ -46,6 +50,8 @@ pub use claude_usage::{ClaudeUsageConfig, ClaudeUsageModule};
 pub use codex_usage::{CodexUsageConfig, CodexUsageModule};
 #[cfg(feature = "modules-common")]
 pub use github::{GithubConfig, GithubModule};
+#[cfg(feature = "modules-common")]
+pub use opencode::{OpencodeUsageConfig, OpencodeUsageModule};
 
 #[cfg(feature = "modules-linux")]
 pub use custom::{CustomConfig, CustomModule};

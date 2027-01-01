@@ -135,6 +135,13 @@ pub fn apply(text: &str, form: &Form) -> Result<String, String> {
     if (module_on(&doc, "claude_usage") || module_on(&doc, "codex_usage")) != form.ai {
         switch(&mut doc, "claude_usage", form.ai);
         switch(&mut doc, "codex_usage", form.ai);
+        // OpenCode follows these two, unless it has a section of its own.
+        if doc
+            .get("modules")
+            .is_some_and(|modules| modules.get("opencode_usage").is_some())
+        {
+            switch(&mut doc, "opencode_usage", form.ai);
+        }
     }
     Ok(doc.to_string())
 }
@@ -149,7 +156,8 @@ pub fn first(name: &str, data_dir: &str) -> String {
     listen.push(format!("0.0.0.0:{DEFAULT_PORT}"));
     doc["listen"] = value(listen);
     let modules = "\n[modules.system]\ndisks = [{ label = \"root\", path = \"/\" }]\n\n\
-                   [modules.claude_usage]\n\n[modules.codex_usage]\n";
+                   [modules.claude_usage]\n\n[modules.codex_usage]\n\n\
+                   [modules.github]\n";
     format!("# Glance Helper settings.\n{doc}{modules}")
 }
 

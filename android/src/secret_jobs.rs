@@ -112,14 +112,6 @@ pub(crate) fn settle() {
     }
 }
 
-/// Tests that publish key masks into the process-wide snapshot take this so they cannot
-/// overwrite each other's.
-#[cfg(test)]
-pub(crate) fn snapshot_test_lock() -> std::sync::MutexGuard<'static, ()> {
-    static LOCK: Mutex<()> = Mutex::new(());
-    LOCK.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {

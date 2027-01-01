@@ -1,5 +1,5 @@
-// Provision confirmation: a paired PC wants to save a key, token or calendar login on the phone.
-// Same frosted tvOS look as API keys and Calendar accounts. The secret itself never reaches this
+// Provision confirmation: a paired PC wants to add a calendar to the phone.
+// Same frosted tvOS look as Calendar accounts. The secret itself never reaches this
 // file: only the helper name, what kind of item it is, and how long the value is.
 
 import { Tokens } from "tokens.slint";
@@ -90,7 +90,7 @@ export component ProvisionPage inherits Rectangle {
     in property <string> phase: "day";
 
     // The same page also asks whether to take back settings the PC kept.
-    in property <string> title: "Save a secret?";
+    in property <string> title: "Add a calendar?";
     in property <string> accept: "Save";
     in property <string> refuse: "Decline";
     in property <string> note-title: "IF YOU SAVE";
@@ -98,7 +98,7 @@ export component ProvisionPage inherits Rectangle {
 
     // Name of the PC that sent it.
     in property <string> helper;
-    // "OpenCode Go API key", "GitHub token", "Calendar link", "CalDAV account", ...
+    // "Calendar link" or "CalDAV account"
     in property <string> kind;
     // Optional name, and server and user for CalDAV, one per line.
     in property <string> detail;

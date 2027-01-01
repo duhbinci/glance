@@ -9,7 +9,6 @@ import { HomePage } from "home.slint";
 import { WorldPage } from "world.slint";
 import { FocusPage } from "focus.slint";
 import { UsagesPage } from "usages.slint";
-import { KeysPage } from "keys.slint";
 import { ProvisionPage } from "provision.slint";
 import { ShipPage } from "ship.slint";
 import { LibraryPage } from "library.slint";
@@ -409,18 +408,7 @@ export component GlanceApp inherits Window {
     in property <color> world-scene-accent: #7A8CA8;
     in-out property <bool> server-open: false;
     in-out property <bool> pairing-open: false;
-    in-out property <bool> keys-open: false;
-    in property <string> keys-opencode-status: "No key saved.";
-    in property <bool> keys-opencode-saved: false;
-    in property <string> keys-github-status: "No token saved.";
-    in property <bool> keys-github-saved: false;
-    in property <string> keys-message: "";
-    in-out property <string> keys-opencode-input;
-    in-out property <string> keys-github-input;
-    callback keys-save(string, string);
-    callback keys-remove(string);
-    callback keys-opened();
-    // Secret sent from a paired PC, waiting for Save or Decline. Never carries the value.
+    // Calendar sent from a paired PC, waiting for Save or Decline. Never carries the value.
     in-out property <bool> provision-open: false;
     in property <string> provision-helper;
     in property <string> provision-kind;
@@ -1077,8 +1065,6 @@ export component GlanceApp inherits Window {
         sources: root.config-sources;
         computers: root.config-computers;
         pick-source(use, computer) => { root.config-pick-source(use, computer); }
-        github-saved: root.keys-github-saved;
-        opencode-saved: root.keys-opencode-saved;
         calendar-summary: root.accounts.length == 0 ? "" : root.accounts.length + (root.accounts.length == 1 ? " account" : " accounts");
         toggle-night => { root.config-toggle-night(); }
         toggle-cycle => { root.config-toggle-cycle(); }
@@ -1121,7 +1107,6 @@ export component GlanceApp inherits Window {
         open-permissions => { root.permissions-open = true; root.config-open-permissions(); }
         open-logs => { root.logs-open = true; root.logs-opened(); }
         open-calendars => { root.calendar-accounts-open = true; }
-        open-keys => { root.keys-open = true; root.keys-opened(); }
         open-server => { root.server-open = true; }
         open-pairing => { root.pairing-open = true; }
         check-updates => { root.settings-check-updates(); }
@@ -1308,33 +1293,6 @@ export component GlanceApp inherits Window {
         close-requested => { root.logs-open = false; }
     }
 
-    KeysPage {
-        phase: root.home-phase;
-        visible: root.keys-open;
-        x: 0;
-        y: 0;
-        width: 100%;
-        height: 100%;
-        inset-left: root.safe-l;
-        inset-top: root.safe-t;
-        inset-right: root.safe-r;
-        inset-bottom: root.safe-b;
-        opencode-status: root.keys-opencode-status;
-        opencode-saved: root.keys-opencode-saved;
-        github-status: root.keys-github-status;
-        github-saved: root.keys-github-saved;
-        message: root.keys-message;
-        opencode-input <=> root.keys-opencode-input;
-        github-input <=> root.keys-github-input;
-        close-requested => {
-            root.keys-opencode-input = "";
-            root.keys-github-input = "";
-            root.keys-open = false;
-        }
-        save-key(kind, value) => { root.keys-save(kind, value); }
-        remove-key(kind) => { root.keys-remove(kind); }
-    }
-
     ProvisionPage {
         phase: root.home-phase;
         visible: root.restore-open;
@@ -1350,7 +1308,7 @@ export component GlanceApp inherits Window {
         accept: "Restore";
         refuse: "Keep current";
         note-title: "IF YOU RESTORE";
-        footnote: "API keys, calendar accounts and other computers are not kept there. Add them again in Settings.";
+        footnote: "Calendar accounts and other computers are not kept there. Add them again in Settings.";
         helper: root.restore-helper;
         kind: "Settings of this phone";
         detail: root.restore-saved;

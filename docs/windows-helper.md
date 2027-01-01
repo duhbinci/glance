@@ -165,7 +165,7 @@ A click opens the window. The right-click menu:
 | --- | --- |
 | **Open Glance Helper** (default) | Opens the window |
 | Pair a phone… | Opens the Pair a phone page |
-| Send secret… | Opens the Send a secret page |
+| Send a calendar… | Opens the Send a calendar page |
 | USB (adb reverse), check item | Turns the `adb reverse` loop on or off (saved in the config) |
 | Phone: connected via USB / not connected | Status line (disabled) |
 | Pause sharing, check item | Stops listening and drops phone connections until unchecked (saved in the config) |
@@ -187,10 +187,9 @@ writes a picture of every page to that folder.
   alias on this PC only (`aliases.json`); an empty name brings back the phone's own. **Unpair** asks first,
   then removes the phone and drops its connections.
 - **Pair a phone.** See the pairing flow below.
-- **Send a secret.** Choose the target (all phones that receive secrets, or one of them) and the
-  kind: OpenCode Go API key, GitHub token, Calendar link (ICS), CalDAV account (adds Server and
-  Username), Claude key, or Other (Name is then the identifier, for example `weather.api-key`).
-  Otherwise Name is an optional label shown on the phone. The value is masked unless shown, and is
+- **Send a calendar.** Choose the target (all phones that receive calendars, or one of them) and the
+  kind: Calendar link (ICS) or CalDAV account (adds Server and Username). Name is an optional label
+  shown on the phone. The link or password is masked unless shown, and is
   cleared as soon as it is sent; **Send** stays off until every phone has answered (up to two
   minutes). Each phone's answer is listed.
 - **Stored secrets.** Names with the last four characters. Showing one asks Windows Hello.
@@ -205,8 +204,7 @@ writes a picture of every page to that folder.
 
 1. Connect the phone with a USB cable. The side bar shows "1 phone on USB".
 2. Open **Pair a phone** and choose what the phone may do: Music, Shortcuts, and **Receive
-   secrets** (off by default), which lets this PC send API keys, tokens, calendar links and CalDAV
-   logins; the phone still asks before storing each one. The phone can always view figures. To
+   calendars** (off by default), which lets this PC send calendar links and CalDAV logins; the phone still asks before storing each one. The phone can always view figures. To
    change these later, unpair the phone and pair again.
 3. Click **Show pairing code**. The page shows a QR code, the code, the address
    `127.0.0.1:<port>` and a countdown to expiry. Scan the QR in Glance on the phone, or type the
@@ -245,13 +243,13 @@ close the connection on it.
   and model, leaving out other phones that are connected, or without `settings` when it has none.
 - After every pairing the phone asks first and sends nothing until the user chose **Restore** or
   **Keep current**, so a new install cannot replace what was kept.
-- Never included: API keys, calendar accounts, pairings, the phone's position and the address
+- Never included: calendar accounts, pairings, the phone's position and the address
   updates come from. The phone ignores the last two in an offer as well.
 
-## Provisioning secrets to the phone (provision)
+## Sending calendars to the phone (provision)
 
-The user, at the PC, sends an API key, token, calendar URL or CalDAV login to a paired phone from
-the tray app's **Send secret** window. The value travels only over the existing helper→phone
+The user, at the PC, sends a calendar URL or CalDAV login to a paired phone from the window's
+**Send a calendar** page. The value travels only over the existing helper→phone
 WebSocket, which is TLS with the helper certificate pinned at pairing; nothing new is opened and
 nothing goes through a third party.
 
@@ -261,7 +259,7 @@ nothing goes through a third party.
   still compile and parse): stored per phone as `provision: true` in `helper.json` (missing means
   false, so existing pairings never receive secrets).
 - Granted only at pairing: `HelperHandle::open_pairing_with(permissions, provision: true, ..)`
-  (the Pair tab's "Can receive secrets" check box).
+  (the "Receive calendars" switch on the Pair a phone page).
   To change it, revoke and pair again.
 - The helper never sends a `provision` message to a connection whose phone lacks the grant; such
   phones are reported as `NotPermitted`.
@@ -279,7 +277,8 @@ Helper → phone:
 - `item.kind`: `opencode_api_key`, `github_token`, `claude_api_key`, `calendar_ics_url`,
   `caldav` (+ `server` ≤ 2048 bytes, `username` ≤ 256 bytes; `value` is the password),
   `generic` (+ `name`, an identifier like `weather.api-key`). Unknown kinds decode as
-  `ProvisionKind::Unknown`; the phone should refuse them.
+  `ProvisionKind::Unknown`. The window offers only the two calendar kinds and the phone answers
+  `unsupported item` to all others; they stay in the protocol for older versions.
 - `schema`: item schema version (`PROVISION_SCHEMA` = 1), so items can grow without a protocol bump.
 - `value`: 1 to 8192 bytes (`MAX_PROVISION_VALUE_BYTES`). Calendar URLs are treated as secrets.
 - `name`: optional display label (1 to 64 characters, no control characters).

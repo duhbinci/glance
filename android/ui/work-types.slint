@@ -28,6 +28,7 @@ export struct ActivityBarView {
     value: string,
     claude: float,
     codex: float,
+    opencode: float,
     today: bool,
 }
 
@@ -44,7 +45,7 @@ export struct ActivityView {
     read: string,
     replies: string,
     sessions: string,
-    // Claude Code and Codex were both used.
+    // More than one tool was used.
     both: bool,
     bars: [ActivityBarView],
     models: [ActivityModelView],

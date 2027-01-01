@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use glance_helper_core::modules::{
     ClaudeUsageConfig, CodexUsageConfig, CustomConfig, DiskConfig, DockerConfig, DownloadsConfig,
-    GithubConfig, MediaLibraryConfig, SystemConfig,
+    GithubConfig, MediaLibraryConfig, OpencodeUsageConfig, SystemConfig,
 };
 use glance_protocol::{Ident, PairingCode, PairingOffer};
 use serde::Deserialize;
@@ -40,6 +40,9 @@ pub struct Config {
     pub claude_usage: Option<ClaudeUsageConfig>,
     /// Codex usage module config when its section exists.
     pub codex_usage: Option<CodexUsageConfig>,
+    /// OpenCode usage module config when its section exists. Without one it runs with the
+    /// Claude or the Codex module.
+    pub opencode_usage: Option<OpencodeUsageConfig>,
     /// GitHub module config when its section exists.
     pub github: Option<GithubConfig>,
 }
@@ -90,7 +93,8 @@ pub fn first_config(computer: Option<&str>) -> String {
          [modules.system]\n\n\
          [modules.media]\n\n\
          [modules.claude_usage]\n\n\
-         [modules.codex_usage]\n",
+         [modules.codex_usage]\n\n\
+         [modules.github]\n",
         toml::Value::String(name.to_owned())
     )
 }
@@ -128,6 +132,8 @@ struct RawModules {
     claude_usage: Option<RawClaudeUsage>,
     #[serde(default)]
     codex_usage: Option<RawCodexUsage>,
+    #[serde(default)]
+    opencode_usage: Option<RawOpencodeUsage>,
     #[serde(default)]
     github: Option<RawGithub>,
 }
@@ -196,6 +202,10 @@ struct RawMediaLibrary {
     radarr_url: Option<String>,
     #[serde(default)]
     radarr_api_key_file: Option<String>,
+    #[serde(default)]
+    mediarium_url: Option<String>,
+    #[serde(default)]
+    mediarium_api_key_file: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -220,8 +230,20 @@ struct RawCodexUsage {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct RawOpencodeUsage {
+    #[serde(default)]
+    enabled: Option<bool>,
+    #[serde(default)]
+    data_dir: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawGithub {
-    token_file: String,
+    #[serde(default)]
+    enabled: Option<bool>,
+    #[serde(default)]
+    token_file: Option<String>,
     #[serde(default)]
     repos: Vec<String>,
 }
@@ -296,7 +318,17 @@ pub fn parse_config(text: &str) -> Result<Config, String> {
         .filter(|raw| on(raw.enabled))
         .map(parse_codex_usage)
         .transpose()?;
-    let github = raw.modules.github.map(parse_github).transpose()?;
+    let opencode_usage = match raw.modules.opencode_usage {
+        Some(raw) if on(raw.enabled) => Some(parse_opencode_usage(raw)?),
+        Some(_) => None,
+        None => (claude_usage.is_some() || codex_usage.is_some()).then(Default::default),
+    };
+    let github = raw
+        .modules
+        .github
+        .filter(|raw| on(raw.enabled))
+        .map(parse_github)
+        .transpose()?;
 
     Ok(Config {
         name: raw.name,
@@ -311,6 +343,7 @@ pub fn parse_config(text: &str) -> Result<Config, String> {
         media_library,
         claude_usage,
         codex_usage,
+        opencode_usage,
         github,
     })
 }
@@ -409,7 +442,10 @@ fn parse_downloads(raw: RawDownloads) -> Result<DownloadsConfig, String> {
 }
 
 fn parse_media_library(raw: RawMediaLibrary) -> Result<MediaLibraryConfig, String> {
-    for url in [&raw.sonarr_url, &raw.radarr_url].into_iter().flatten() {
+    for url in [&raw.sonarr_url, &raw.radarr_url, &raw.mediarium_url]
+        .into_iter()
+        .flatten()
+    {
         validate_http_url(url, "media_library")?;
     }
     if let Some(file) = &raw.sonarr_api_key_file {
@@ -418,11 +454,16 @@ fn parse_media_library(raw: RawMediaLibrary) -> Result<MediaLibraryConfig, Strin
     if let Some(file) = &raw.radarr_api_key_file {
         validate_path(file, "media_library", "radarr_api_key_file")?;
     }
+    if let Some(file) = &raw.mediarium_api_key_file {
+        validate_path(file, "media_library", "mediarium_api_key_file")?;
+    }
     Ok(MediaLibraryConfig {
         sonarr_url: raw.sonarr_url,
         sonarr_key_file: raw.sonarr_api_key_file.map(PathBuf::from),
         radarr_url: raw.radarr_url,
         radarr_key_file: raw.radarr_api_key_file.map(PathBuf::from),
+        mediarium_url: raw.mediarium_url,
+        mediarium_key_file: raw.mediarium_api_key_file.map(PathBuf::from),
     })
 }
 
@@ -453,10 +494,21 @@ fn parse_codex_usage(raw: RawCodexUsage) -> Result<CodexUsageConfig, String> {
     Ok(config)
 }
 
+fn parse_opencode_usage(raw: RawOpencodeUsage) -> Result<OpencodeUsageConfig, String> {
+    if let Some(data_dir) = &raw.data_dir {
+        validate_path(data_dir, "opencode_usage", "data_dir")?;
+    }
+    Ok(OpencodeUsageConfig {
+        data_dir: raw.data_dir.map(PathBuf::from),
+    })
+}
+
 fn parse_github(raw: RawGithub) -> Result<GithubConfig, String> {
-    validate_path(&raw.token_file, "github", "token_file")?;
+    if let Some(token_file) = &raw.token_file {
+        validate_path(token_file, "github", "token_file")?;
+    }
     Ok(GithubConfig {
-        token_file: PathBuf::from(raw.token_file),
+        token_file: raw.token_file.map(PathBuf::from),
         repos: raw.repos,
     })
 }
@@ -543,6 +595,7 @@ mod tests {
             let config = parse_config(&first_config(name)).unwrap();
             assert!(config.media && config.system.is_some());
             assert!(config.claude_usage.is_some() && config.codex_usage.is_some());
+            assert!(config.opencode_usage.is_some() && config.github.is_some());
             assert_eq!(config.listen[0].port(), 47_800);
         }
         let named = parse_config(&first_config(Some("Kay's \"Mac\""))).unwrap();
@@ -584,6 +637,14 @@ mod tests {
             media.radarr_key_file,
             Some(PathBuf::from("/run/secrets/radarr-api-key"))
         );
+        assert_eq!(
+            media.mediarium_url.as_deref(),
+            Some("http://127.0.0.1:8264")
+        );
+        assert_eq!(
+            media.mediarium_key_file,
+            Some(PathBuf::from("/run/secrets/mediarium-api-key"))
+        );
         let claude = config.claude_usage.unwrap();
         assert_eq!(
             claude.tap_file,
@@ -593,7 +654,7 @@ mod tests {
         let github = config.github.unwrap();
         assert_eq!(
             github.token_file,
-            PathBuf::from("/run/secrets/github-token")
+            Some(PathBuf::from("/run/secrets/github-token"))
         );
         assert!(github.repos.is_empty());
         assert!(config.custom.is_none());
@@ -630,8 +691,28 @@ mod tests {
         .unwrap()
         .github
         .unwrap();
-        assert_eq!(github.token_file, PathBuf::from("/run/secrets/gh"));
+        assert_eq!(github.token_file, Some(PathBuf::from("/run/secrets/gh")));
         assert_eq!(github.repos, vec!["o/r".to_string()]);
+        // Without a file, the login of the GitHub CLI is used.
+        let github = parse_config("name = \"Test helper\"\n[modules.github]\n").unwrap();
+        assert_eq!(github.github.unwrap().token_file, None);
+
+        let opencode = |modules: &str| {
+            let text = format!("name = \"Test helper\"\n{modules}");
+            parse_config(&text).unwrap().opencode_usage
+        };
+        assert_eq!(opencode(""), None);
+        assert!(opencode("[modules.codex_usage]\n").is_some());
+        assert_eq!(
+            opencode("[modules.codex_usage]\n[modules.opencode_usage]\nenabled = false\n"),
+            None
+        );
+        assert_eq!(
+            opencode("[modules.opencode_usage]\ndata_dir = \"/opencode\"\n")
+                .unwrap()
+                .data_dir,
+            Some(PathBuf::from("/opencode"))
+        );
 
         let claude = parse_config("name = \"Test helper\"\n[modules.claude_usage]\n").unwrap();
         assert_eq!(claude.claude_usage.unwrap().tap_file, None);
@@ -696,6 +777,10 @@ mod tests {
                 "module codex_usage label is invalid",
             ),
             (
+                "name = \"Test helper\"\n[modules.opencode_usage]\ndata_dir = \"\"\n",
+                "module opencode_usage data_dir must not be empty or contain control characters",
+            ),
+            (
                 "name = \"Test helper\"\n[modules.github]\ntoken_file = \"\\t\"\n",
                 "module github token_file must not be empty or contain control characters",
             ),
@@ -732,6 +817,7 @@ mod tests {
         assert!(config.media_library.is_none());
         assert!(config.claude_usage.is_none());
         assert!(config.codex_usage.is_none());
+        assert!(config.opencode_usage.is_none());
         assert!(config.github.is_none());
     }
 

@@ -1,11 +1,14 @@
-//! Media library module for Linux (Sonarr/Radarr v3).
+//! Media library module for Linux (Sonarr/Radarr v3, or Mediarium in their place).
 //!
 //! WP-B2 publishes topics `activity` and `upcoming`, both shaped as
-//! `{"items":[{"title":"","sub":"","at":0,"kind":"tv|movie|err","source":"sonarr|radarr"}],
+//! `{"items":[{"title":"","sub":"","at":0,"kind":"tv|movie|err",
+//! "source":"sonarr|radarr|mediarium"}],
 //! "error":null}`. `activity` lists imported history entries, newest first; `upcoming`
 //! lists calendar entries for the next seven days, soonest first. Both servers are
-//! optional. A server that cannot be reached contributes no items and a short error
-//! message that never contains its URL or API key.
+//! optional. Mediarium answers the same API under `/sonarr` and `/radarr`; when it is
+//! configured, it is asked on each refresh where Sonarr or Radarr does not answer. A server
+//! that cannot be reached contributes no items and a short error message that never contains
+//! its URL or API key.
 
 use std::cmp::Reverse;
 use std::collections::HashSet;
@@ -41,8 +44,9 @@ const RADARR_DAYS: i64 = 365;
 const SONARR_STEP_DAYS: i64 = 30;
 const MAX_UPCOMING: usize = 40;
 const DAY_MS: i64 = 86_400_000;
+const MEDIARIUM: &str = "mediarium";
 
-/// Configuration for the media library module. Both servers are optional.
+/// Configuration for the media library module. Every server is optional.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MediaLibraryConfig {
     /// Sonarr base URL, such as `http://127.0.0.1:8989`.
@@ -53,10 +57,16 @@ pub struct MediaLibraryConfig {
     pub radarr_url: Option<String>,
     /// File holding the Radarr API key.
     pub radarr_key_file: Option<PathBuf>,
+    /// Mediarium base URL, such as `http://127.0.0.1:8264`. Used where Sonarr or Radarr is
+    /// not configured or does not answer.
+    pub mediarium_url: Option<String>,
+    /// File holding an administrator's Mediarium API key; a read-only key is enough.
+    pub mediarium_key_file: Option<PathBuf>,
 }
 
-/// Linux Sonarr/Radarr media library module.
+/// Linux Sonarr/Radarr/Mediarium media library module.
 pub struct MediaLibraryModule {
+    /// In order of preference for each service.
     servers: Vec<ArrServer>,
     info: ModuleInfo,
     activity: Topic,
@@ -87,6 +97,14 @@ impl MediaLibraryModule {
             "radarr_api_key",
         ) {
             servers.push(server);
+        }
+        if let Some(server) = server_from_config(
+            Service::Sonarr,
+            config.mediarium_url.as_deref(),
+            config.mediarium_key_file.as_deref(),
+            "mediarium_api_key",
+        ) {
+            servers.extend(mediarium_servers(&server.base_url, &server.api_key));
         }
         let info = ModuleInfo {
             id,
@@ -137,9 +155,11 @@ impl Module for MediaLibraryModule {
     }
 }
 
-/// One configured Sonarr or Radarr server. The API key is never logged or formatted.
+/// One server speaking the Sonarr or Radarr API. The API key is never logged or formatted.
 struct ArrServer {
     service: Service,
+    /// Name of the app behind the API: `sonarr`, `radarr` or `mediarium`.
+    source: &'static str,
     base_url: String,
     api_key: String,
 }
@@ -202,8 +222,19 @@ fn server_from_config(
     }
     Some(ArrServer {
         service,
+        source: service.source(),
         base_url: url.to_string(),
         api_key,
+    })
+}
+
+/// Mediarium's stand-ins for Sonarr and Radarr, which live under paths of their own.
+fn mediarium_servers(base_url: &str, api_key: &str) -> [ArrServer; 2] {
+    [Service::Sonarr, Service::Radarr].map(|service| ArrServer {
+        service,
+        source: MEDIARIUM,
+        base_url: format!("{}/{}", base_url.trim_end_matches('/'), service.source()),
+        api_key: api_key.to_string(),
     })
 }
 
@@ -213,27 +244,43 @@ enum TopicKind {
     Upcoming,
 }
 
+/// Asks the servers of each service in order and keeps the first answer, so a server that is
+/// not running is passed over for one that is.
 async fn collect(servers: &[ArrServer], kind: TopicKind) -> Value {
     let mut items = Vec::new();
     let mut error = None;
-    for server in servers {
-        let fetched = match kind {
-            TopicKind::Activity => fetch_history(server).await,
-            TopicKind::Upcoming => fetch_calendar(server).await,
-        };
-        match fetched {
-            Ok(mut fetched) => items.append(&mut fetched),
-            Err(fetch_error) => {
-                tracing::warn!(
-                    module = "media_library",
-                    source = server.service.source(),
-                    error = %fetch_error,
-                    "media server unavailable"
-                );
-                if error.is_none() {
-                    error = Some(format!("{} unavailable", server.service.source()));
+    for service in [Service::Sonarr, Service::Radarr] {
+        let mut failures = Vec::new();
+        for server in servers.iter().filter(|server| server.service == service) {
+            let fetched = match kind {
+                TopicKind::Activity => fetch_history(server).await,
+                TopicKind::Upcoming => fetch_calendar(server).await,
+            };
+            match fetched {
+                Ok(fetched) => {
+                    items.extend(fetched.into_iter().map(|item| MediaItem {
+                        source: server.source,
+                        ..item
+                    }));
+                    failures.clear();
+                    break;
                 }
+                Err(fetch_error) => failures.push((server.source, fetch_error)),
             }
+        }
+        for (source, fetch_error) in &failures {
+            tracing::warn!(
+                module = "media_library",
+                service = service.source(),
+                source,
+                error = %fetch_error,
+                "media server unavailable"
+            );
+        }
+        if let Some((source, _)) = failures.last()
+            && error.is_none()
+        {
+            error = Some(format!("{source} unavailable"));
         }
     }
     match kind {
@@ -1015,6 +1062,7 @@ mod tests {
         });
         let server = ArrServer {
             service: Service::Sonarr,
+            source: "sonarr",
             base_url: format!("http://{addr}"),
             api_key: "test-key".to_string(),
         };
@@ -1096,6 +1144,7 @@ mod tests {
     async fn unreachable_server_contributes_an_error() {
         let server = ArrServer {
             service: Service::Sonarr,
+            source: "sonarr",
             base_url: "http://127.0.0.1:1".to_string(),
             api_key: "k".to_string(),
         };
@@ -1110,6 +1159,7 @@ mod tests {
     async fn non_http_urls_fail_before_connecting() {
         let server = ArrServer {
             service: Service::Radarr,
+            source: "radarr",
             base_url: "https://127.0.0.1:1".to_string(),
             api_key: "k".to_string(),
         };
@@ -1155,6 +1205,7 @@ mod tests {
         });
         let server = ArrServer {
             service: Service::Radarr,
+            source: "radarr",
             base_url: format!("http://{addr}"),
             api_key: "k".to_string(),
         };
@@ -1165,5 +1216,103 @@ mod tests {
         let request = task.await.unwrap();
         assert!(request.contains("/api/v3/history?"), "{request}");
         assert!(request.contains("includeMovie=true"));
+    }
+
+    /// Answers every request with `body` and returns the paths asked for so far.
+    async fn arr_stub(
+        body: &'static str,
+    ) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let paths = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = paths.clone();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut request = Vec::new();
+                let mut buffer = [0u8; 512];
+                while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    let read = stream.read(&mut buffer).await.unwrap();
+                    if read == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buffer[..read]);
+                }
+                let text = String::from_utf8(request).unwrap();
+                let path = text.split(' ').nth(1).unwrap_or_default();
+                let path = path.split('?').next().unwrap_or_default().to_string();
+                seen.lock().unwrap().push(path);
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(reply.as_bytes()).await.unwrap();
+            }
+        });
+        (url, paths)
+    }
+
+    fn direct(service: Service, base_url: &str) -> ArrServer {
+        ArrServer {
+            service,
+            source: service.source(),
+            base_url: base_url.to_string(),
+            api_key: "k".to_string(),
+        }
+    }
+
+    const BOTH_HISTORIES: &str = r#"{"records":[{"date":"2024-01-02T03:04:05Z",
+        "series":{"title":"Show"},"episode":{"seasonNumber":1,"episodeNumber":2},
+        "movie":{"title":"Movie","year":2022}}]}"#;
+
+    #[tokio::test]
+    async fn mediarium_answers_when_the_arr_apps_do_not() {
+        let (url, paths) = arr_stub(BOTH_HISTORIES).await;
+        let mut servers = vec![
+            direct(Service::Sonarr, "http://127.0.0.1:1"),
+            direct(Service::Radarr, "http://127.0.0.1:1"),
+        ];
+        servers.extend(mediarium_servers(&format!("{url}/"), "k"));
+        let value = collect(&servers, TopicKind::Activity).await;
+        assert_eq!(value["error"], Value::Null);
+        let items = value["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        assert!(items.iter().all(|item| item["source"] == "mediarium"));
+        assert!(items.iter().any(|item| item["kind"] == "tv"));
+        assert!(items.iter().any(|item| item["kind"] == "movie"));
+        assert_eq!(
+            *paths.lock().unwrap(),
+            ["/sonarr/api/v3/history", "/radarr/api/v3/history"]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_running_arr_app_is_preferred_to_mediarium() {
+        let (sonarr, _) = arr_stub(BOTH_HISTORIES).await;
+        let (mediarium, paths) = arr_stub(BOTH_HISTORIES).await;
+        let mut servers = vec![direct(Service::Sonarr, &sonarr)];
+        servers.extend(mediarium_servers(&mediarium, "k"));
+        let value = collect(&servers, TopicKind::Activity).await;
+        let items = value["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        for item in items {
+            let source = if item["kind"] == "tv" {
+                "sonarr"
+            } else {
+                "mediarium"
+            };
+            assert_eq!(item["source"], source);
+        }
+        assert_eq!(*paths.lock().unwrap(), ["/radarr/api/v3/history"]);
+    }
+
+    #[tokio::test]
+    async fn error_names_the_last_server_when_none_answers() {
+        let mut servers = vec![direct(Service::Sonarr, "http://127.0.0.1:1")];
+        servers.extend(mediarium_servers("http://127.0.0.1:1", "k"));
+        let value = collect(&servers, TopicKind::Activity).await;
+        assert_eq!(
+            value,
+            json!({"items": [], "error": "mediarium unavailable"})
+        );
     }
 }

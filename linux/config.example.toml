@@ -26,6 +26,9 @@ sonarr_url = "http://127.0.0.1:8989"
 sonarr_api_key_file = "/run/secrets/sonarr-api-key"
 radarr_url = "http://127.0.0.1:7878"
 radarr_api_key_file = "/run/secrets/radarr-api-key"
+# Asked where Sonarr or Radarr is left out or does not answer.
+mediarium_url = "http://127.0.0.1:8264"
+mediarium_api_key_file = "/run/secrets/mediarium-api-key"
 
 [modules.claude_usage]
 tap_file = "/tap/claude-usage.json"
@@ -34,5 +37,10 @@ tap_file = "/tap/claude-usage.json"
 sessions_dir = "/codex/sessions"
 # label = "Codex"
 
+# Runs along with the two above. Reads OpenCode's own data and login; no key is needed.
+# [modules.opencode_usage]
+# data_dir = "/opencode"
+
+# Without token_file, the login of the GitHub CLI (`gh auth login`) is used.
 [modules.github]
 token_file = "/run/secrets/github-token"

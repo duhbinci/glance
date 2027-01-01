@@ -9,33 +9,25 @@
 //!   "ci":"pass|fail|pending|none"}],"myPrs":[{"title":"","repo":"","number":0,
 //!   "review":"approved|changes|pending","ci":"pass|fail|pending|none"}],"error":null}}`
 //!
-//! The token is read once from `token_file` at startup and never logged. The
+//! The token comes from `token_file`, read once at startup, or from the GitHub
+//! CLI's own login (`gh auth token`), asked before each fetch and not kept. It
+//! is never logged and never sent anywhere but to GitHub. The
 //! queries are the ones the phone uses when it talks to GitHub directly: one
 //! GraphQL search for review requests, my open pull requests and merged pull
 //! requests, then the Actions runs endpoint per repository for failed runs.
-//!
-//! `rustls` is built without bundled roots in this crate, so the trust anchors
-//! come from [`ca_bundle_paths`]: `SSL_CERT_FILE` / `CURL_CA_BUNDLE`, then the
-//! platform PEM bundle. When no bundle can be read the module reports a TLS
-//! error instead of connecting insecurely.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::process::Stdio;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use glance_protocol::{Ident, Module as ModuleInfo, Topic};
-use http_body_util::{BodyExt, Full};
-use hyper::body::Bytes;
-use hyper::{HeaderMap, Request};
-use hyper_util::rt::TokioIo;
-use rustls::pki_types::{CertificateDer, ServerName};
-use rustls::{ClientConfig, RootCertStore};
+use hyper::HeaderMap;
 use serde::Serialize;
 use serde_json::Value;
-use tokio::net::TcpStream;
-use tokio_rustls::TlsConnector;
 use zeroize::{Zeroize, Zeroizing};
 
+use super::http::{self, HttpError, Reply, header};
 use crate::module::{ActionPermission, BoxFuture, Module, ModuleContext};
 
 const GITHUB_TOPICS: [&str; 2] = ["ship", "work"];
@@ -43,10 +35,8 @@ const GITHUB_TOPICS: [&str; 2] = ["ship", "work"];
 const POLL_INTERVAL: Duration = Duration::from_secs(120);
 /// How long the phone keeps a published value.
 const TOPIC_TTL: Duration = Duration::from_secs(600);
-/// Whole request limit, covering connect, TLS and the body.
-const HTTP_TIMEOUT: Duration = Duration::from_secs(20);
-/// Largest response body accepted from GitHub.
-const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
+/// How long `gh` may take to give its token.
+const GH_TIMEOUT: Duration = Duration::from_secs(10);
 const GITHUB_API: &str = "https://api.github.com";
 const GITHUB_GRAPHQL_URL: &str = "https://api.github.com/graphql";
 const MAX_TEXT_CHARS: usize = 140;
@@ -65,8 +55,9 @@ commits(last:1){nodes{commit{statusCheckRollup{state}}}}}";
 /// Configuration for the GitHub module.
 #[derive(Clone, Debug)]
 pub struct GithubConfig {
-    /// File holding the GitHub token. Read once at startup; never logged.
-    pub token_file: PathBuf,
+    /// File holding the GitHub token, read once at startup. `None` uses the login of the
+    /// GitHub CLI (`gh`) on this computer.
+    pub token_file: Option<PathBuf>,
     /// Optional `owner/name` repositories to check for failed Actions runs.
     pub repos: Vec<String>,
 }
@@ -80,7 +71,8 @@ pub struct GithubModule {
 }
 
 impl GithubModule {
-    /// Creates the module, reading the token from `config.token_file`.
+    /// Creates the module. Fails when the token file is unusable, or when there is neither a
+    /// token file nor the GitHub CLI.
     pub fn new(config: GithubConfig) -> Result<Self, &'static str> {
         let mut repos = Vec::with_capacity(config.repos.len());
         for repo in config.repos {
@@ -92,7 +84,10 @@ impl GithubModule {
                 repos.push(repo);
             }
         }
-        let token = read_token(&config.token_file)?;
+        let token = match &config.token_file {
+            Some(path) => TokenSource::File(Arc::new(read_token(path)?)),
+            None => TokenSource::Cli(find_gh().ok_or("the GitHub CLI (gh) is not installed")?),
+        };
         let id = Ident::parse("github").map_err(|_| "invalid github module id")?;
         let ship = Topic::parse(GITHUB_TOPICS[0]).map_err(|_| "invalid github topic")?;
         let work = Topic::parse(GITHUB_TOPICS[1]).map_err(|_| "invalid github topic")?;
@@ -105,12 +100,72 @@ impl GithubModule {
             info,
             ship,
             work,
-            client: GithubClient {
-                token: Arc::new(token),
-                repos,
-            },
+            client: GithubClient { token, repos },
         })
     }
+}
+
+/// Where the token comes from.
+#[derive(Clone)]
+enum TokenSource {
+    File(Arc<Zeroizing<String>>),
+    /// The `gh` program.
+    Cli(PathBuf),
+}
+
+impl TokenSource {
+    async fn read(&self) -> Result<Arc<Zeroizing<String>>, GithubError> {
+        match self {
+            Self::File(token) => Ok(Arc::clone(token)),
+            Self::Cli(program) => cli_token(program).await.map(Arc::new),
+        }
+    }
+}
+
+/// The GitHub CLI: its usual places first, as an app started at login may have a short `PATH`.
+fn find_gh() -> Option<PathBuf> {
+    let name = if cfg!(windows) { "gh.exe" } else { "gh" };
+    let mut folders: Vec<PathBuf> = Vec::new();
+    if cfg!(windows) {
+        if let Some(programs) = std::env::var_os("ProgramFiles") {
+            folders.push(PathBuf::from(programs).join("GitHub CLI"));
+        }
+    } else {
+        folders.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].map(PathBuf::from));
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        // A relative entry would depend on the folder the helper was started in.
+        folders.extend(std::env::split_paths(&path).filter(|folder| folder.is_absolute()));
+    }
+    folders
+        .into_iter()
+        .map(|folder| folder.join(name))
+        .find(|program| program.is_file())
+}
+
+async fn cli_token(program: &Path) -> Result<Zeroizing<String>, GithubError> {
+    let mut command = tokio::process::Command::new(program);
+    command
+        .args(["auth", "token", "--hostname", "github.com"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let output = tokio::time::timeout(GH_TIMEOUT, command.output())
+        .await
+        .map_err(|_| GithubError::SignedOut)?
+        .map_err(|_| GithubError::SignedOut)?;
+    let bytes = Zeroizing::new(output.stdout);
+    let token = std::str::from_utf8(&bytes).unwrap_or_default().trim();
+    let usable = !token.is_empty() && token.bytes().all(|byte| byte.is_ascii_graphic());
+    if !output.status.success() || !usable {
+        return Err(GithubError::SignedOut);
+    }
+    Ok(Zeroizing::new(token.to_owned()))
 }
 
 fn read_token(path: &Path) -> Result<Zeroizing<String>, &'static str> {
@@ -189,7 +244,7 @@ fn publish(ctx: &ModuleContext, ship: &Topic, work: &Topic, summary: &Summary) {
 
 #[derive(Clone)]
 struct GithubClient {
-    token: Arc<Zeroizing<String>>,
+    token: TokenSource,
     repos: Vec<String>,
 }
 
@@ -270,109 +325,15 @@ impl GithubClient {
         accept: &str,
         body: Option<Vec<u8>>,
     ) -> Result<Reply, GithubError> {
-        match tokio::time::timeout(HTTP_TIMEOUT, self.send_inner(method, url, accept, body)).await {
-            Ok(result) => result,
-            Err(_) => Err(GithubError::Unreachable),
-        }
+        let token = self.token.read().await?;
+        let authorization = Zeroizing::new(format!("Bearer {}", token.as_str()));
+        let headers = [
+            ("Accept", accept),
+            ("X-GitHub-Api-Version", "2022-11-28"),
+            ("Authorization", authorization.as_str()),
+        ];
+        Ok(http::send(method, url, &headers, body).await?)
     }
-
-    async fn send_inner(
-        &self,
-        method: &str,
-        url: &str,
-        accept: &str,
-        body: Option<Vec<u8>>,
-    ) -> Result<Reply, GithubError> {
-        let uri: hyper::Uri = url.parse().map_err(|_| GithubError::InvalidUrl)?;
-        if uri.scheme_str() != Some("https") {
-            return Err(GithubError::InvalidUrl);
-        }
-        let authority = uri.authority().ok_or(GithubError::InvalidUrl)?;
-        let host = authority.host();
-        let port = authority.port_u16().unwrap_or(443);
-        let host_header = authority.as_str().to_owned();
-        let connect_host = host.trim_start_matches('[').trim_end_matches(']');
-
-        let tcp = TcpStream::connect((connect_host, port))
-            .await
-            .map_err(|_| GithubError::Unreachable)?;
-        let server_name =
-            ServerName::try_from(connect_host.to_owned()).map_err(|_| GithubError::InvalidUrl)?;
-        let connector = TlsConnector::from(tls_config()?);
-        let tls = connector
-            .connect(server_name, tcp)
-            .await
-            .map_err(|_| GithubError::Tls)?;
-        let io = TokioIo::new(tls);
-        let (mut sender, connection) = hyper::client::conn::http1::handshake(io)
-            .await
-            .map_err(|_| GithubError::Unreachable)?;
-        let task = tokio::spawn(async move {
-            let _ = connection.await;
-        });
-        let result = async {
-            let path = uri
-                .path_and_query()
-                .map(|value| value.as_str())
-                .unwrap_or("/");
-            let payload = body.map_or_else(Bytes::new, Bytes::from);
-            let mut builder = Request::builder()
-                .method(method)
-                .uri(path)
-                .header("Host", host_header)
-                .header("User-Agent", "Glance-Helper")
-                .header("Accept", accept)
-                .header("X-GitHub-Api-Version", "2022-11-28")
-                .header("Authorization", format!("Bearer {}", self.token.as_str()));
-            if !payload.is_empty() {
-                builder = builder.header("Content-Type", "application/json");
-            }
-            let request = builder
-                .body(Full::new(payload))
-                .map_err(|_| GithubError::InvalidUrl)?;
-            let response = sender
-                .send_request(request)
-                .await
-                .map_err(|_| GithubError::Unreachable)?;
-            let status = response.status().as_u16();
-            let headers = response.headers().clone();
-            if let Some(length) = header(&headers, "content-length")
-                .and_then(|text| text.trim().parse::<usize>().ok())
-                && length > MAX_BODY_BYTES
-            {
-                return Err(GithubError::TooLarge);
-            }
-            let mut incoming = response.into_body();
-            let mut bytes = Vec::new();
-            while let Some(frame) = incoming.frame().await {
-                let frame = frame.map_err(|_| GithubError::Unreachable)?;
-                if let Some(data) = frame.data_ref() {
-                    if bytes.len().saturating_add(data.len()) > MAX_BODY_BYTES {
-                        return Err(GithubError::TooLarge);
-                    }
-                    bytes.extend_from_slice(data);
-                }
-            }
-            Ok(Reply {
-                status,
-                headers,
-                body: bytes,
-            })
-        }
-        .await;
-        task.abort();
-        result
-    }
-}
-
-struct Reply {
-    status: u16,
-    headers: HeaderMap,
-    body: Vec<u8>,
-}
-
-fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
-    headers.get(name).and_then(|value| value.to_str().ok())
 }
 
 fn check(reply: &Reply) -> Result<(), GithubError> {
@@ -413,6 +374,9 @@ fn retry_after(headers: &HeaderMap, now_secs: i64) -> Option<u64> {
 /// Error talking to GitHub. Messages never contain the token.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum GithubError {
+    /// The GitHub CLI has no login to use.
+    #[error("run `gh auth login` on the computer")]
+    SignedOut,
     /// HTTP 401.
     #[error("token rejected")]
     Rejected,
@@ -443,9 +407,20 @@ pub enum GithubError {
     /// The configured URL or host was invalid.
     #[error("GitHub URL is invalid")]
     InvalidUrl,
-    /// No trusted TLS roots are available on this machine.
-    #[error("no trusted TLS roots available")]
+    /// The secure connection failed.
+    #[error("secure connection to GitHub failed")]
     Tls,
+}
+
+impl From<HttpError> for GithubError {
+    fn from(error: HttpError) -> Self {
+        match error {
+            HttpError::Unreachable => Self::Unreachable,
+            HttpError::TooLarge => Self::TooLarge,
+            HttpError::InvalidUrl => Self::InvalidUrl,
+            HttpError::Tls => Self::Tls,
+        }
+    }
 }
 
 impl GithubError {
@@ -453,133 +428,6 @@ impl GithubError {
     fn message(&self) -> String {
         self.to_string()
     }
-}
-
-// ----------------------------------------------------------------------- TLS
-
-fn tls_config() -> Result<Arc<ClientConfig>, GithubError> {
-    static CONFIG: OnceLock<Arc<ClientConfig>> = OnceLock::new();
-    if let Some(config) = CONFIG.get() {
-        return Ok(Arc::clone(config));
-    }
-    let config = build_tls_config()?;
-    // Cache only a successful build: a transient CA bundle failure must not stick for the
-    // process lifetime. A concurrent first call may also win the set; both results are valid.
-    let _ = CONFIG.set(Arc::clone(&config));
-    Ok(config)
-}
-
-#[allow(deprecated)] // The ring provider is the only crypto backend enabled in this workspace.
-fn build_tls_config() -> Result<Arc<ClientConfig>, GithubError> {
-    let roots = root_store()?;
-    let config =
-        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions()
-            .map_err(|_| GithubError::Tls)?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
-    Ok(Arc::new(config))
-}
-
-fn root_store() -> Result<RootCertStore, GithubError> {
-    let mut roots = RootCertStore::empty();
-    for path in ca_bundle_paths() {
-        let Ok(text) = std::fs::read_to_string(path) else {
-            continue;
-        };
-        for der in pem_certificates(&text) {
-            let _ = roots.add(der);
-        }
-    }
-    if roots.is_empty() {
-        Err(GithubError::Tls)
-    } else {
-        Ok(roots)
-    }
-}
-
-/// PEM bundles tried in order. Environment variables come first so a machine
-/// without a system bundle can point at one.
-fn ca_bundle_paths() -> Vec<PathBuf> {
-    let mut paths = Vec::new();
-    for key in ["SSL_CERT_FILE", "CURL_CA_BUNDLE"] {
-        if let Some(value) = std::env::var_os(key) {
-            paths.push(PathBuf::from(value));
-        }
-    }
-    #[cfg(target_os = "linux")]
-    {
-        for path in [
-            "/etc/ssl/certs/ca-certificates.crt",
-            "/etc/pki/tls/certs/ca-bundle.crt",
-            "/etc/ssl/cert.pem",
-        ] {
-            paths.push(PathBuf::from(path));
-        }
-    }
-    #[cfg(target_os = "macos")]
-    {
-        paths.push(PathBuf::from("/etc/ssl/cert.pem"));
-    }
-    #[cfg(windows)]
-    {
-        for key in ["ProgramFiles", "ProgramFiles(x86)"] {
-            if let Some(dir) = std::env::var_os(key) {
-                let dir = PathBuf::from(dir);
-                paths.push(dir.join("Git/mingw64/etc/ssl/certs/ca-bundle.crt"));
-                paths.push(dir.join("Git/usr/ssl/certs/ca-bundle.crt"));
-            }
-        }
-    }
-    paths
-}
-
-/// Certificate blocks from a PEM bundle, decoded to DER.
-fn pem_certificates(text: &str) -> Vec<CertificateDer<'static>> {
-    const BEGIN: &str = "-----BEGIN CERTIFICATE-----";
-    const END: &str = "-----END CERTIFICATE-----";
-    let mut out = Vec::new();
-    let mut rest = text;
-    while let Some(start) = rest.find(BEGIN) {
-        let after = &rest[start + BEGIN.len()..];
-        let Some(end) = after.find(END) else {
-            break;
-        };
-        if let Some(der) = base64_decode(&after[..end])
-            && !der.is_empty()
-        {
-            out.push(CertificateDer::from(der));
-        }
-        rest = &after[end + END.len()..];
-    }
-    out
-}
-
-/// Standard base64 with padding; whitespace is ignored.
-fn base64_decode(text: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity(text.len() * 3 / 4);
-    let mut buffer = 0u32;
-    let mut bits = 0u32;
-    for byte in text.bytes() {
-        let value = match byte {
-            b'A'..=b'Z' => byte - b'A',
-            b'a'..=b'z' => byte - b'a' + 26,
-            b'0'..=b'9' => byte - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            b'=' => break,
-            b' ' | b'\t' | b'\r' | b'\n' => continue,
-            _ => return None,
-        };
-        buffer = (buffer << 6) | u32::from(value);
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((buffer >> bits) as u8);
-            buffer &= (1 << bits) - 1;
-        }
-    }
-    Some(out)
 }
 
 // -------------------------------------------------------------------- GitHub
@@ -1259,18 +1107,6 @@ mod tests {
     }
 
     #[test]
-    fn base64_and_pem_decoding() {
-        assert_eq!(base64_decode("aGVsbG8="), Some(b"hello".to_vec()));
-        assert_eq!(base64_decode("aG Vs\nbG8="), Some(b"hello".to_vec()));
-        assert_eq!(base64_decode("!!"), None);
-        let pem = "-----BEGIN CERTIFICATE-----\naGVsbG8=\n-----END CERTIFICATE-----\n";
-        let certs = pem_certificates(pem);
-        assert_eq!(certs.len(), 1);
-        assert_eq!(certs[0].as_ref(), b"hello");
-        assert!(pem_certificates("nothing here").is_empty());
-    }
-
-    #[test]
     fn repo_paths_are_checked() {
         assert!(valid_repo_path("me/glance.rs"));
         assert!(!valid_repo_path("me/.."));
@@ -1307,7 +1143,7 @@ mod tests {
         let file = temp_file("token");
         std::fs::write(&file, "  ghp_secret \n").unwrap();
         let module = GithubModule::new(GithubConfig {
-            token_file: file.clone(),
+            token_file: Some(file.clone()),
             repos: vec![
                 " me/glance ".to_string(),
                 "me/glance".to_string(),
@@ -1315,7 +1151,9 @@ mod tests {
             ],
         })
         .unwrap();
-        assert_eq!(module.client.token.as_str(), "ghp_secret");
+        assert!(
+            matches!(&module.client.token, TokenSource::File(token) if token.as_str() == "ghp_secret")
+        );
         assert_eq!(
             module.client.repos,
             vec!["me/glance".to_string(), "o/r".to_string()]
@@ -1330,7 +1168,7 @@ mod tests {
 
         assert!(
             GithubModule::new(GithubConfig {
-                token_file: file.clone(),
+                token_file: Some(file.clone()),
                 repos: vec!["not a repo".to_string()],
             })
             .is_err()
@@ -1338,7 +1176,7 @@ mod tests {
         std::fs::write(&file, " \n\t ").unwrap();
         assert!(
             GithubModule::new(GithubConfig {
-                token_file: file.clone(),
+                token_file: Some(file.clone()),
                 repos: Vec::new(),
             })
             .is_err()
@@ -1346,10 +1184,41 @@ mod tests {
         std::fs::remove_file(&file).unwrap();
         assert!(
             GithubModule::new(GithubConfig {
-                token_file: file,
+                token_file: Some(file),
                 repos: Vec::new(),
             })
             .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_cli_that_gives_no_token_reads_as_signed_out() {
+        // This test program knows no `auth` argument and fails, like `gh` without a login.
+        let program = std::env::current_exe().unwrap();
+        let error = cli_token(&program).await.unwrap_err();
+        assert_eq!(error, GithubError::SignedOut);
+        assert!(error.message().contains("gh auth login"));
+        let missing = temp_file("no-gh");
+        assert!(cli_token(&missing).await.is_err());
+    }
+
+    /// Uses this computer's `gh` login: `cargo test … real_login -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore = "asks GitHub with this computer's login"]
+    async fn real_login() {
+        let module = GithubModule::new(GithubConfig {
+            token_file: None,
+            repos: Vec::new(),
+        })
+        .unwrap();
+        let fetched = module.client.fetch(now_ms()).await.unwrap();
+        println!(
+            "{} merged, {} open, {} to review, {} failed runs, error {:?}",
+            fetched.pulls.shipped.len(),
+            fetched.pulls.work.my_prs.len(),
+            fetched.pulls.work.review_requests.len(),
+            fetched.failed.len(),
+            fetched.error
         );
     }
 
@@ -1358,7 +1227,7 @@ mod tests {
         let file = temp_file("publish-token");
         std::fs::write(&file, "token").unwrap();
         let module = GithubModule::new(GithubConfig {
-            token_file: file.clone(),
+            token_file: Some(file.clone()),
             repos: Vec::new(),
         })
         .unwrap();
@@ -1489,29 +1358,6 @@ mod tests {
         }
         assert_eq!(date_only(-86_400), "1969-12-31");
         assert_eq!(iso8601_seconds(-1), "1969-12-31T23:59:59Z");
-    }
-
-    #[test]
-    fn base64_decoding_edge_cases() {
-        assert_eq!(base64_decode(""), Some(Vec::new()));
-        assert_eq!(base64_decode("aGVsbG8"), Some(b"hello".to_vec()));
-        assert_eq!(base64_decode("aGVsbG8=extra"), Some(b"hello".to_vec()));
-        assert_eq!(base64_decode("="), Some(Vec::new()));
-        assert_eq!(base64_decode("a"), Some(Vec::new()));
-        assert_eq!(base64_decode("é"), None);
-    }
-
-    #[test]
-    fn header_values_must_be_utf8() {
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            "x-bin",
-            hyper::header::HeaderValue::from_bytes(b"\xff").unwrap(),
-        );
-        assert!(header(&headers, "x-bin").is_none());
-        assert!(header(&headers, "missing").is_none());
-        headers.insert("x-ok", "yes".parse().unwrap());
-        assert_eq!(header(&headers, "x-ok"), Some("yes"));
     }
 
     #[test]

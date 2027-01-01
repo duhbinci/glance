@@ -29,7 +29,7 @@ ids and topics, and the config parser accepts every section shown below.
 | `system` | `modules-linux` | `system` | `/proc`, `/sys` |
 | `docker` | `modules-linux` | `docker` | read-only Docker socket proxy |
 | `downloads` | `modules-linux` | `downloads` | qBittorrent WebUI API v2 |
-| `media_library` | `modules-linux` | `activity`, `upcoming` | Sonarr/Radarr v3 |
+| `media_library` | `modules-linux` | `activity`, `upcoming` | Sonarr/Radarr v3, or Mediarium |
 | `claude_usage` | `modules-common` | `ai.claude` | Claude status-line tap file |
 | `codex_usage` | `modules-common` | `ai.codex` | Codex CLI session transcripts |
 | `ai_activity` | `modules-common` | `ai.activity` | Claude Code and Codex session transcripts |
@@ -49,7 +49,7 @@ Fields are camelCase, times are Unix milliseconds, and an unknown value is null.
 // downloads
 {"configured":true,"downBps":0,"upBps":0,"active":[{"name":"","progress":0.5,"downBps":0,"etaSec":null,"state":"downloading"}],"error":null}
 // activity / upcoming
-{"items":[{"title":"","sub":"","at":0,"kind":"tv|movie|err","source":"sonarr|radarr","anime":false,"premiere":false}]}
+{"items":[{"title":"","sub":"","at":0,"kind":"tv|movie|err","source":"sonarr|radarr|mediarium","anime":false,"premiere":false}]}
 // ai.claude
 {"label":"server","at":0,"fiveHour":{"pct":23.5,"resetsAt":0},"weekly":{"pct":40,"resetsAt":0}}
 // ai.codex
@@ -85,6 +85,12 @@ season, specials excluded. A movie is listed at its next release date with "In c
 or "Disc" in `sub`; movies that are already in the library are left out. Sonarr is asked for 30
 days at a time, because it sends the whole series with every episode.
 
+[Mediarium](https://github.com/rdborg/Mediarium) answers the same API under `/sonarr` and `/radarr`.
+With `mediarium_url` set, each refresh asks Sonarr for shows and Radarr for movies first and turns to
+Mediarium for the one that is not configured or does not answer, so no restart is needed after
+switching between them. Its key must belong to an administrator; a read-only key is enough. Mediarium
+knows one release date per movie, which is shown as "In cinemas".
+
 ### `ai.claude` (WP-B3)
 
 Id `claude_usage`, topic `ai.claude`, no actions. Read the status-line tap file every 5 s while
@@ -108,11 +114,22 @@ minutes so that it does not expire. Only these fields leave the module; `auth.js
 `sessions_dir` defaults to `$CODEX_HOME/sessions`, else `~/.codex/sessions`; set it when the
 helper runs in Docker or systemd, and mount it read-only. `label` defaults to `Codex`.
 
+### `ai.opencode`
+
+Id `opencode_usage`, topic `ai.opencode`, no actions. Every 2 minutes while wanted, TTL 600 s. Asks
+`https://opencode.ai/inference/go/v1/usage` with the login OpenCode saved in `opencode.db`, which is
+opened read-only, or with `OPENCODE_API_KEY`. The login is never renewed or sent anywhere else.
+`meters` has one entry per window: `minutes`, `pct`, `resetsAt` (Unix ms or null) and `limited`.
+After a failure nothing is published and the phone keeps the old figures with their age.
+
+Without `[modules.opencode_usage]` it is on when `claude_usage` or `codex_usage` is. `data_dir`
+defaults to OpenCode's own data folder; `enabled = false` turns it off.
+
 ### `ai.activity`
 
 Id `ai_activity`, topic `ai.activity`, no actions; on when `claude_usage` or `codex_usage` is. Every
 30 s while wanted, TTL 600 s. Counts from the transcripts in `~/.claude/projects` (or
-`$CLAUDE_CONFIG_DIR/projects`) and the Codex `sessions_dir`. `days` has 7 entries in the computer's
+`$CLAUDE_CONFIG_DIR/projects`) the Codex `sessions_dir`, and OpenCode's `opencode.db`. `days` has 7 entries in the computer's
 time zone, oldest first, the last being `day`: `[written, read, replies, sessions]`, where `written`
 is output tokens and `read` is input tokens including cached ones. `models` lists up to 4 models by
 tokens written in those days. Each transcript is read once and then only from where it ended; a
@@ -121,7 +138,8 @@ file names or project names. Without use in the last 7 days nothing is published
 
 ### `ship` and `work` (WP-B4)
 
-Id `github`, topics `ship` and `work`, no actions. Poll GitHub every 60 s while wanted, TTL
+Id `github`, topics `ship` and `work`, no actions. Uses the login of the GitHub CLI
+(`gh auth token`, asked before every fetch), or `token_file` where there is none, as on a server. Poll GitHub every 60 s while wanted, TTL
 180 s. `ship` lists recently shipped pull requests with their deploy state (`none`, `running`,
 `ok`, `failed`) and failed builds; `work` lists review requests and my open pull requests with
 their CI and review state. `sessions` is reserved for the helper's session list and is `[]` until
@@ -163,6 +181,9 @@ sonarr_url = "http://127.0.0.1:8989"
 sonarr_api_key_file = "/run/secrets/sonarr-api-key"
 radarr_url = "http://127.0.0.1:7878"
 radarr_api_key_file = "/run/secrets/radarr-api-key"
+# Asked where Sonarr or Radarr is left out or does not answer.
+mediarium_url = "http://127.0.0.1:8264"
+mediarium_api_key_file = "/run/secrets/mediarium-api-key"
 
 [modules.claude_usage]
 tap_file = "/tap/claude-usage.json"
@@ -172,6 +193,7 @@ sessions_dir = "/codex/sessions"
 # label = "Codex"
 
 [modules.github]
+# Leave out token_file to use the login of `gh auth login`.
 token_file = "/run/secrets/github-token"
 ```
 
@@ -182,7 +204,8 @@ Secrets:
 | `modules.downloads.password_file` | qBittorrent password |
 | `modules.media_library.sonarr_api_key_file` | Sonarr API key |
 | `modules.media_library.radarr_api_key_file` | Radarr API key |
-| `modules.github.token_file` | GitHub token |
+| `modules.media_library.mediarium_api_key_file` | Mediarium API key (administrator, read-only) |
+| `modules.github.token_file` | GitHub token (optional) |
 
 - Secrets are never written into the TOML; it only names a `*_file` path. The file is read once at
   startup, with trailing whitespace trimmed.
@@ -209,6 +232,7 @@ services:
       - qbittorrent-password
       - sonarr-api-key
       - radarr-api-key
+      - mediarium-api-key
       - github-token
     volumes:
       # ... the existing mounts ...
@@ -221,6 +245,8 @@ secrets:
     file: ./secrets/sonarr-api-key
   radarr-api-key:
     file: ./secrets/radarr-api-key
+  mediarium-api-key:
+    file: ./secrets/mediarium-api-key
   github-token:
     file: ./secrets/github-token
 ```
@@ -252,6 +278,7 @@ RestartSec=5s
 LoadCredential=qbittorrent-password:/etc/glance-helper/secrets/qbittorrent-password
 LoadCredential=sonarr-api-key:/etc/glance-helper/secrets/sonarr-api-key
 LoadCredential=radarr-api-key:/etc/glance-helper/secrets/radarr-api-key
+LoadCredential=mediarium-api-key:/etc/glance-helper/secrets/mediarium-api-key
 LoadCredential=github-token:/etc/glance-helper/secrets/github-token
 ProtectSystem=strict
 ProtectHome=read-only

@@ -1,8 +1,7 @@
 //! Views and empty states for the AI Usages and Ship pages.
 //!
-//! OpenCode Go usage and GitHub data come from [`crate::remote`] when the user
-//! has saved a key in Settings; Claude and Codex usage, AI sessions and GitHub
-//! work come from the helper. Sample builders are only for tests and previews.
+//! Everything here comes from the helper, which reads it with the logins already on the
+//! computer. Sample builders are only for tests and previews.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -12,7 +11,6 @@ use glance_core::clock::{ClockModel, ClockOptions};
 use slint::{Color, ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::GlanceApp;
-use crate::remote::{GoUsage, RemoteSnapshot, SourceState};
 use crate::sample::HOME_ZONE;
 use crate::ui::{
     ActivityBarView, ActivityModelView, ActivityView, InsightRowData, UsageColumnView,
@@ -418,13 +416,13 @@ pub fn sample_work(now: Timestamp) -> WorkData {
                 since: Some(offset(now, -4 * 60)),
             },
             AiSession {
-                title: "phonebox-config".to_owned(),
+                title: "tidepool-web".to_owned(),
                 tool: "claude".to_owned(),
                 status: "waiting".to_owned(),
                 since: Some(offset(now, -12 * 60)),
             },
             AiSession {
-                title: "nust-hostel".to_owned(),
+                title: "paper-boats".to_owned(),
                 tool: "claude".to_owned(),
                 status: "busy".to_owned(),
                 since: Some(offset(now, -27 * 60)),
@@ -440,13 +438,13 @@ pub fn sample_work(now: Timestamp) -> WorkData {
             review_requests: vec![
                 ReviewRequest {
                     title: "Add swipe-up home gesture".to_owned(),
-                    repo: "phonebox-config".to_owned(),
+                    repo: "tidepool-web".to_owned(),
                     number: 214,
                     ci: "SUCCESS".to_owned(),
                 },
                 ReviewRequest {
                     title: "Polish landscape weather icons".to_owned(),
-                    repo: "phonebox-config".to_owned(),
+                    repo: "tidepool-web".to_owned(),
                     number: 218,
                     ci: "PENDING".to_owned(),
                 },
@@ -597,7 +595,7 @@ pub fn sample_ship(now: Timestamp) -> ShipData {
             },
             ShippedPullRequest {
                 title: "Update screenshots".to_owned(),
-                repo: "phonebox-config".to_owned(),
+                repo: "tidepool-web".to_owned(),
                 number: 205,
                 at: offset(now, -30 * 3600),
                 deploy: "success".to_owned(),
@@ -619,7 +617,7 @@ pub fn sample_ship(now: Timestamp) -> ShipData {
             },
             FailedAction {
                 name: "Deploy screens".to_owned(),
-                repo: "phonebox-config".to_owned(),
+                repo: "tidepool-web".to_owned(),
                 branch: "main".to_owned(),
                 at: offset(now, -5 * 3600),
             },
@@ -643,38 +641,11 @@ pub struct UsagesView {
 }
 
 /// Empty state when no provider has any data.
-pub const USAGES_EMPTY: &str =
-    "Use Claude Code or Codex on your PC, or add an OpenCode Go key in Settings.";
+pub const USAGES_EMPTY: &str = "Use Claude Code, Codex or OpenCode on a connected computer.";
+/// Ship and the GitHub queue when no helper sends them.
+pub const GITHUB_EMPTY: &str = "Connect a computer where the GitHub CLI is signed in.";
 /// Meters at or above this percentage use the warning colour.
 const WARN_PCT: f64 = 80.0;
-
-/// The fetched OpenCode Go figures as a provider; `None` without data.
-pub fn opencode_provider(source: &SourceState<GoUsage>) -> Option<UsageProvider> {
-    let (usage, at) = source.data()?;
-    let meters: Vec<UsageMeter> = [
-        ("rolling", "5-hour"),
-        ("weekly", "Weekly"),
-        ("monthly", "Monthly"),
-    ]
-    .into_iter()
-    .filter_map(|(key, label)| {
-        let meter = usage.meters.iter().find(|meter| meter.key == key)?;
-        Some(UsageMeter {
-            label: label.to_owned(),
-            pct: meter.percent.clamp(0.0, 100.0),
-            resets_at: meter.resets_at,
-            limited: meter.limited,
-        })
-    })
-    .collect();
-    (!meters.is_empty()).then(|| UsageProvider {
-        id: ProviderId::OpenCodeGo,
-        name: ProviderId::OpenCodeGo.name().to_owned(),
-        at,
-        meters,
-        error: source.error().map(str::to_owned),
-    })
-}
 
 /// Percent to show now: a passed reset is 0, a reached limit is 100.
 fn shown_pct(meter: &UsageMeter, now: Timestamp) -> f64 {
@@ -830,6 +801,7 @@ pub fn build_activity_view(
                 }),
                 claude: part(ProviderId::Claude, index),
                 codex: part(ProviderId::Codex, index),
+                opencode: part(ProviderId::OpenCodeGo, index),
                 today: index == now,
             }
         })
@@ -941,11 +913,7 @@ fn tile_view(provider: &UsageProvider, now: Timestamp) -> UsageTileView {
 }
 
 /// Builds the AI Usages page from what the tracker knows.
-pub fn build_usages_view(
-    focus: &UsageFocus,
-    opencode: &SourceState<GoUsage>,
-    now: Timestamp,
-) -> UsagesView {
+pub fn build_usages_view(focus: &UsageFocus, now: Timestamp) -> UsagesView {
     let ids = focus.featured(now);
     let include_span = ids.len() < 3;
     let mut featured = Vec::new();
@@ -958,11 +926,10 @@ pub fn build_usages_view(
         }
     }
     let key: Vec<&str> = ids.iter().map(|id| id.key()).collect();
-    let empty = match opencode {
-        _ if !featured.is_empty() => String::new(),
-        SourceState::Loading => "Checking OpenCode Go usage\u{2026}".to_owned(),
-        SourceState::Failed(message, None) => format!("OpenCode Go: {message}"),
-        _ => USAGES_EMPTY.to_owned(),
+    let empty = if featured.is_empty() {
+        USAGES_EMPTY
+    } else {
+        ""
     };
     UsagesView {
         featured,
@@ -973,32 +940,18 @@ pub fn build_usages_view(
     }
 }
 
-/// Feeds the latest helper and OpenCode figures into the tracker. Helper figures
-/// stay with their age once the helper stops sending them.
-pub fn observe_usages(
-    focus: &mut UsageFocus,
-    helper: &[UsageProvider],
-    opencode: &SourceState<GoUsage>,
-    now: Timestamp,
-) {
+/// Feeds the latest figures into the tracker. They stay, with their age, once the helper stops
+/// sending them.
+pub fn observe_usages(focus: &mut UsageFocus, helper: &[UsageProvider], now: Timestamp) {
     for provider in helper {
         focus.observe(provider, now);
-    }
-    match opencode_provider(opencode) {
-        Some(provider) => focus.observe(&provider, now),
-        None => focus.forget(ProviderId::OpenCodeGo),
     }
 }
 
 /// Copies the tracker's current page into the UI.
-pub fn render_usages(
-    ui: &GlanceApp,
-    focus: &mut UsageFocus,
-    opencode: &SourceState<GoUsage>,
-    now: Timestamp,
-) {
+pub fn render_usages(ui: &GlanceApp, focus: &mut UsageFocus, now: Timestamp) {
     focus.expire(now);
-    let view = build_usages_view(focus, opencode, now);
+    let view = build_usages_view(focus, now);
     ui.set_usage_featured(ModelRc::new(VecModel::from(view.featured)));
     ui.set_usage_tiles(ModelRc::new(VecModel::from(view.tiles)));
     ui.set_usage_pinned(view.pinned);
@@ -1023,10 +976,9 @@ pub fn bind_usages(
                 && let Some(id) = ProviderId::from_key(&id)
             {
                 let now = now();
-                let opencode = crate::remote::snapshot().opencode;
                 let mut focus = focus.borrow_mut();
                 focus.pin(id, now);
-                render_usages(&ui, &mut focus, &opencode, now);
+                render_usages(&ui, &mut focus, now);
             }
         });
     }
@@ -1034,105 +986,35 @@ pub fn bind_usages(
     let focus = focus.clone();
     ui.on_usage_auto(move || {
         if let Some(ui) = weak.upgrade() {
-            let opencode = crate::remote::snapshot().opencode;
             let mut focus = focus.borrow_mut();
             focus.unpin();
-            render_usages(&ui, &mut focus, &opencode, now());
+            render_usages(&ui, &mut focus, now());
         }
     });
 }
 
-fn github_work_data(github: &SourceState<crate::remote::GithubSnapshot>) -> Option<WorkData> {
-    let github_work = match github {
-        SourceState::NoKey => return None,
-        SourceState::Loading => GithubWork {
-            review_requests: Vec::new(),
-            my_prs: Vec::new(),
-            error: Some("Loading GitHub\u{2026}".to_owned()),
-        },
-        state => match state.data() {
-            Some((snap, _)) => {
-                let mut work = snap.work.clone();
-                if let Some(error) = state.error() {
-                    work.error = Some(error.to_owned());
-                }
-                work
-            }
-            None => GithubWork {
-                review_requests: Vec::new(),
-                my_prs: Vec::new(),
-                error: state.error().map(str::to_owned),
-            },
-        },
-    };
-    Some(WorkData {
-        sessions: Vec::new(),
-        github: Some(github_work),
-    })
-}
-
-/// Sessions view built from the remote snapshot. AI sessions are not reported yet.
-pub fn sessions_from_remote(snapshot: &RemoteSnapshot, now: Timestamp) -> SessionsView {
-    let data = github_work_data(&snapshot.github);
-    let mut view = build_sessions_view(data.as_ref(), now);
-    if data.is_some() {
-        view.working = SharedString::from("\u{2013}");
-        view.list_empty = SharedString::from("No AI sessions reported.");
-    } else {
-        view.github_empty = SharedString::from("Add a GitHub token in Settings.");
-    }
-    view
-}
-
-/// Ship view built from the remote snapshot.
-pub fn ship_from_remote(snapshot: &RemoteSnapshot, now: Timestamp) -> ShipView {
-    match &snapshot.github {
-        SourceState::NoKey => {
-            let mut view = build_ship_view(None, now);
-            view.shipped_empty = SharedString::from("Add a GitHub token in Settings.");
-            view.failed_empty = SharedString::from("Add a GitHub token in Settings.");
-            view
-        }
-        state => match state.data() {
-            Some((snap, _)) => {
-                let mut view = build_ship_view(Some(&snap.ship), now);
-                if let Some(error) = state.error() {
-                    view.failed_empty = SharedString::from(error);
-                } else if let Some(error) = &snap.work.error {
-                    view.failed_empty = SharedString::from(error.as_str());
-                }
-                view
-            }
-            None => {
-                let mut view = build_ship_view(None, now);
-                let text = state.error().unwrap_or("Loading GitHub\u{2026}");
-                view.shipped_empty = SharedString::from(text);
-                view.failed_empty = SharedString::from(text);
-                view
-            }
-        },
-    }
-}
-
 /// Sample OpenCode Go figures for previews and tests.
-fn sample_go(now: Timestamp) -> SourceState<GoUsage> {
-    let meter = |key: &str, percent: f64, seconds: i64| crate::remote::GoMeter {
-        key: key.to_owned(),
-        percent,
-        limited: false,
+fn sample_go(now: Timestamp) -> UsageProvider {
+    let meter = |label: &str, pct: f64, seconds: i64| UsageMeter {
+        label: label.to_owned(),
+        pct,
         resets_at: Some(offset(now, seconds)),
+        limited: false,
     };
-    let usage = GoUsage {
+    UsageProvider {
+        id: ProviderId::OpenCodeGo,
+        name: ProviderId::OpenCodeGo.name().to_owned(),
+        at: offset(now, -180),
         meters: vec![
-            meter("rolling", 34.0, 2 * 3600 + 900),
-            meter("weekly", 58.0, 3 * 86_400),
-            meter("monthly", 21.0, 12 * 86_400),
+            meter("5-hour", 34.0, 2 * 3600 + 900),
+            meter("Weekly", 58.0, 3 * 86_400),
+            meter("Monthly", 21.0, 12 * 86_400),
         ],
-    };
-    SourceState::Ready(usage, offset(now, -180))
+        error: None,
+    }
 }
 
-/// Sample helper providers: Claude and Codex.
+/// Sample providers.
 fn sample_helper_usage(now: Timestamp) -> Vec<UsageProvider> {
     let provider = |id: ProviderId, age: i64, five: f64, weekly: f64| UsageProvider {
         id,
@@ -1155,10 +1037,11 @@ fn sample_helper_usage(now: Timestamp) -> Vec<UsageProvider> {
     vec![
         provider(ProviderId::Claude, 120, 38.0, 61.0),
         provider(ProviderId::Codex, 540, 86.0, 27.0),
+        sample_go(now),
     ]
 }
 
-/// Sample week of Claude Code and Codex use.
+/// Sample week of use.
 fn sample_activity(now: Timestamp) -> AiActivity {
     let days = |written: [u64; ACTIVITY_DAYS]| {
         written.map(|written| DayActivity {
@@ -1178,6 +1061,10 @@ fn sample_activity(now: Timestamp) -> AiActivity {
             (
                 ProviderId::Codex,
                 days([64_000, 0, 121_000, 0, 88_000, 42_000, 57_000]),
+            ),
+            (
+                ProviderId::OpenCodeGo,
+                days([0, 47_000, 0, 0, 73_000, 118_000, 36_000]),
             ),
         ],
         models: vec![
@@ -1206,9 +1093,7 @@ fn sample_month(now: Timestamp) -> UsageProvider {
 
 /// Sample tracker where the given providers changed a minute ago.
 fn sample_focus(now: Timestamp, in_use: &[ProviderId]) -> UsageFocus {
-    let go = sample_go(now);
-    let mut providers = sample_helper_usage(now);
-    providers.extend(opencode_provider(&go));
+    let providers = sample_helper_usage(now);
     let mut focus = UsageFocus::default();
     for provider in &providers {
         let mut before = provider.clone();
@@ -1228,7 +1113,6 @@ fn sample_focus(now: Timestamp, in_use: &[ProviderId]) -> UsageFocus {
 /// Preview-only: shows one of the `usages-*` sample states, or `opencode` alone.
 pub fn apply_preview_usages(ui: &GlanceApp, state: &str, now: Timestamp) {
     use ProviderId::{Claude, Codex, OpenCodeGo};
-    let go = sample_go(now);
     let mut focus = match state {
         "usages-one" => sample_focus(now, &[Claude]),
         // Codex as a plan with one monthly window reports it.
@@ -1250,9 +1134,8 @@ pub fn apply_preview_usages(ui: &GlanceApp, state: &str, now: Timestamp) {
             focus
         }
         _ => {
-            crate::remote::set_preview_opencode(go.clone());
             let mut focus = UsageFocus::default();
-            observe_usages(&mut focus, &[], &go, now);
+            observe_usages(&mut focus, &[sample_go(now)], now);
             focus
         }
     };
@@ -1262,12 +1145,12 @@ pub fn apply_preview_usages(ui: &GlanceApp, state: &str, now: Timestamp) {
     if state != "usages-one" {
         focus.activity = Some(sample_activity(now));
     }
-    render_usages(ui, &mut focus, &go, now);
+    render_usages(ui, &mut focus, now);
 }
 
 /// Preview-only: shows the given figures on the AI Usages page.
 pub fn show_usages(ui: &GlanceApp, mut focus: UsageFocus, now: Timestamp) {
-    render_usages(ui, &mut focus, &sample_go(now), now);
+    render_usages(ui, &mut focus, now);
 }
 
 /// Preview-only: shows sample AI sessions and GitHub queue on the Sessions page.
@@ -1325,23 +1208,27 @@ fn ship_from_helper(data: &ShipData, now: Timestamp) -> ShipView {
     view
 }
 
-fn sessions_with_helper(
-    snapshot: &RemoteSnapshot,
-    helper_work: Option<&WorkData>,
-    now: Timestamp,
-) -> SessionsView {
-    let Some(helper_work) = helper_work else {
-        return sessions_from_remote(snapshot, now);
-    };
-    let mut data = helper_work.clone();
-    if data.github.is_none() {
-        data.github = github_work_data(&snapshot.github).and_then(|work| work.github);
+fn sessions_view(work: Option<&WorkData>, now: Timestamp) -> SessionsView {
+    let mut view = build_sessions_view(work, now);
+    if work.is_none_or(|work| work.github.is_none()) {
+        view.github_empty = SharedString::from(GITHUB_EMPTY);
     }
-    build_sessions_view(Some(&data), now)
+    view
 }
 
-/// Applies AI Usages and Ship values to the UI from the remote
-/// snapshot, preferring fresh helper topics where present.
+fn ship_view(ship: Option<&ShipData>, now: Timestamp) -> ShipView {
+    match ship {
+        Some(ship) => ship_from_helper(ship, now),
+        None => {
+            let mut view = build_ship_view(None, now);
+            view.shipped_empty = SharedString::from(GITHUB_EMPTY);
+            view.failed_empty = SharedString::from(GITHUB_EMPTY);
+            view
+        }
+    }
+}
+
+/// Applies AI Usages and Ship values from the helper to the UI.
 pub fn apply_to_ui(
     ui: &GlanceApp,
     now: Timestamp,
@@ -1349,22 +1236,18 @@ pub fn apply_to_ui(
     helper: &HelperWork,
     focus: &mut UsageFocus,
 ) {
-    let snapshot = crate::remote::snapshot();
-    observe_usages(focus, &helper.usage, &snapshot.opencode, now);
+    observe_usages(focus, &helper.usage, now);
     if helper.activity.is_some() {
         focus.activity.clone_from(&helper.activity);
     }
-    render_usages(ui, focus, &snapshot.opencode, now);
+    render_usages(ui, focus, now);
 
-    let sessions = sessions_with_helper(&snapshot, helper.work.as_ref(), now);
+    let sessions = sessions_view(helper.work.as_ref(), now);
     ui.set_sessions_working(sessions.working);
     ui.set_sessions_reviews(sessions.reviews);
     ui.set_sessions_github(ModelRc::new(VecModel::from(sessions.github)));
 
-    let ship = match &helper.ship {
-        Some(ship) => ship_from_helper(ship, now),
-        None => ship_from_remote(&snapshot, now),
-    };
+    let ship = ship_view(helper.ship.as_ref(), now);
     ui.set_ship_merged_today(ship.merged_today);
     ui.set_ship_failed_runs(ship.failed_runs);
     ui.set_ship_shipped(ModelRc::new(VecModel::from(ship.shipped)));
@@ -1406,7 +1289,7 @@ mod tests {
         assert_eq!(view.github[0].dot.as_str(), "ok");
         assert_eq!(
             view.github[0].subtitle.as_str(),
-            "Review \u{00b7} phonebox-config #214"
+            "Review \u{00b7} tidepool-web #214"
         );
         assert_eq!(view.github[1].dot.as_str(), "run");
         assert_eq!(
@@ -1536,62 +1419,29 @@ mod tests {
         assert_eq!(age_compact(3 * 86_400_000), "3d");
     }
 
-    fn go_usage(now: Timestamp) -> GoUsage {
-        use crate::remote::GoMeter;
-        GoUsage {
-            meters: vec![
-                GoMeter {
-                    key: "rolling".to_owned(),
-                    percent: 12.0,
-                    limited: false,
-                    resets_at: Some(offset(now, 3600)),
-                },
-                GoMeter {
-                    key: "weekly".to_owned(),
-                    percent: 40.4,
-                    limited: false,
-                    resets_at: Some(offset(now, 3 * 86_400)),
-                },
-                GoMeter {
-                    key: "monthly".to_owned(),
-                    percent: 100.0,
-                    limited: true,
-                    resets_at: Some(offset(now, 10 * 86_400)),
-                },
-            ],
-        }
-    }
-
-    #[test]
-    fn usages_empty_states_follow_the_opencode_source() {
-        let now = at("2026-12-19T12:00:00Z");
-        let focus = UsageFocus::default();
-        let none = build_usages_view(&focus, &SourceState::NoKey, now);
-        assert!(none.featured.is_empty() && none.tiles.is_empty());
-        assert_eq!(none.empty.as_str(), USAGES_EMPTY);
-        let loading = build_usages_view(&focus, &SourceState::Loading, now);
-        assert!(loading.empty.contains("Checking"));
-        let failed = SourceState::Failed("Key rejected".to_owned(), None);
-        let rejected = build_usages_view(&focus, &failed, now);
-        assert_eq!(rejected.empty.as_str(), "OpenCode Go: Key rejected");
-    }
-
     #[test]
     fn opencode_alone_is_featured_with_every_meter() {
         let now = at("2026-12-19T12:00:00Z");
-        let state = SourceState::Ready(go_usage(now), offset(now, -120));
         let mut focus = UsageFocus::default();
-        observe_usages(&mut focus, &[], &state, now);
-        let view = build_usages_view(&focus, &state, now);
+        let none = build_usages_view(&focus, now);
+        assert!(none.featured.is_empty() && none.tiles.is_empty());
+        assert_eq!(none.empty.as_str(), USAGES_EMPTY);
+
+        let mut go = sample_go(now);
+        go.meters[2].limited = true;
+        observe_usages(&mut focus, &[go], now);
+        // Figures stay when the helper stops sending them.
+        observe_usages(&mut focus, &[], now);
+        let view = build_usages_view(&focus, now);
         assert_eq!(view.featured.len(), 1);
         assert!(view.tiles.is_empty() && view.empty.is_empty());
         let go = &view.featured[0];
         assert_eq!(go.name.as_str(), "OpenCode Go");
         assert_eq!(go.hero.label.as_str(), "5-hour");
-        assert_eq!(go.hero.pct.as_str(), "12");
-        assert_eq!(go.age.as_str(), "2m ago");
+        assert_eq!(go.hero.pct.as_str(), "34");
+        assert_eq!(go.age.as_str(), "3m ago");
         let rest: Vec<UsageMeterView> = go.rest.iter().collect();
-        assert_eq!(rest[0].pct.as_str(), "40");
+        assert_eq!(rest[0].pct.as_str(), "58");
         assert_eq!(rest[1].label.as_str(), "Monthly");
         assert!(rest[1].warn);
         assert!(rest[1].reset.starts_with("Limit reached"));
@@ -1601,12 +1451,11 @@ mod tests {
     fn claude_code_leads_and_the_rest_are_tiles() {
         use ProviderId::{Claude, Codex, OpenCodeGo};
         let now = at("2026-12-19T12:00:00Z");
-        let go = sample_go(now);
         let ids = |view: &UsagesView| -> Vec<String> {
             view.featured.iter().map(|c| c.id.to_string()).collect()
         };
 
-        let one = build_usages_view(&sample_focus(now, &[Claude]), &go, now);
+        let one = build_usages_view(&sample_focus(now, &[Claude]), now);
         assert_eq!(ids(&one), ["claude"]);
         assert_eq!(one.tiles.len(), 2);
         // The tile shows the highest meter.
@@ -1617,9 +1466,9 @@ mod tests {
 
         // Without Claude Code figures the ones in use share the page.
         let mut focus = sample_focus(now, &[Codex, OpenCodeGo]);
-        assert_eq!(ids(&build_usages_view(&focus, &go, now)), ["claude"]);
+        assert_eq!(ids(&build_usages_view(&focus, now)), ["claude"]);
         focus.forget(Claude);
-        let two = build_usages_view(&focus, &go, now);
+        let two = build_usages_view(&focus, now);
         assert_eq!(ids(&two), ["codex", "opencode"]);
         assert!(two.tiles.is_empty());
         assert_eq!(two.key.as_str(), "codex,opencode");
@@ -1679,12 +1528,16 @@ mod tests {
         let today = activity.day;
         let view = build_activity_view(Some(&activity), today);
         assert!(view.known && view.both);
-        assert_eq!(view.written.as_str(), "286K");
+        assert_eq!(view.written.as_str(), "322K");
         assert_eq!(view.bars.row_count(), ACTIVITY_DAYS);
         let bar = view.bars.row_data(6).unwrap();
         assert!(bar.today);
         assert_eq!(bar.label.as_str(), "Today");
-        assert!((view.bars.row_data(5).unwrap().claude - 646.0 / 688.0).abs() < 1e-6);
+        // The parts of the busiest day fill its bar.
+        let busiest = view.bars.row_data(5).unwrap();
+        assert!((busiest.claude - 646.0 / 806.0).abs() < 1e-6);
+        assert!((busiest.opencode - 118.0 / 806.0).abs() < 1e-6);
+        assert!((busiest.claude + busiest.codex + busiest.opencode - 1.0).abs() < 1e-6);
         assert_eq!(view.models.row_data(0).unwrap().name.as_str(), "Opus 5.6");
         assert_eq!(view.models.row_data(0).unwrap().pct.as_str(), "50%");
 
@@ -1692,10 +1545,10 @@ mod tests {
         let tomorrow = today.tomorrow().unwrap();
         let later = build_activity_view(Some(&activity), tomorrow);
         assert_eq!(later.written.as_str(), "0");
-        assert_eq!(later.bars.row_data(5).unwrap().value.as_str(), "286K");
+        assert_eq!(later.bars.row_data(5).unwrap().value.as_str(), "322K");
         // A PC in a time zone ahead of the phone.
         let ahead = build_activity_view(Some(&activity), today.yesterday().unwrap());
-        assert_eq!(ahead.written.as_str(), "286K");
+        assert_eq!(ahead.written.as_str(), "322K");
 
         activity.day = today.saturating_sub(jiff::Span::new().days(30));
         assert!(!build_activity_view(Some(&activity), today).known);
@@ -1706,16 +1559,11 @@ mod tests {
     fn helper_figures_stay_when_the_helper_stops_and_a_reset_reads_zero() {
         let now = at("2026-12-19T12:00:00Z");
         let mut focus = UsageFocus::default();
-        observe_usages(
-            &mut focus,
-            &sample_helper_usage(now),
-            &SourceState::NoKey,
-            now,
-        );
+        observe_usages(&mut focus, &sample_helper_usage(now), now);
         let later = offset(now, 4 * 3600);
-        observe_usages(&mut focus, &[], &SourceState::NoKey, later);
-        let view = build_usages_view(&focus, &SourceState::NoKey, later);
-        assert_eq!(view.featured.len() + view.tiles.len(), 2);
+        observe_usages(&mut focus, &[], later);
+        let view = build_usages_view(&focus, later);
+        assert_eq!(view.featured.len() + view.tiles.len(), 3);
         assert_eq!(view.featured[0].age.as_str(), "4h ago");
         assert_eq!(view.featured[0].hero.pct.as_str(), "0");
         assert_eq!(view.featured[0].hero.reset.as_str(), "Reset");
@@ -1726,7 +1574,7 @@ mod tests {
         let now = at("2026-12-19T12:00:00Z");
         let mut focus = UsageFocus::default();
         focus.observe(&sample_month(now), now);
-        let view = build_usages_view(&focus, &SourceState::NoKey, now);
+        let view = build_usages_view(&focus, now);
         let codex = &view.featured[0];
         assert_eq!(codex.hero.label.as_str(), "Monthly");
         assert_eq!(codex.rest.row_count(), 0);
@@ -1735,25 +1583,6 @@ mod tests {
             codex.hero.reset.starts_with("Resets Jan 17"),
             "{}",
             codex.hero.reset
-        );
-    }
-
-    #[test]
-    fn opencode_failure_keeps_old_figures_and_a_removed_key_drops_them() {
-        let now = at("2026-12-19T12:00:00Z");
-        let state = SourceState::Failed(
-            "Key rejected".to_owned(),
-            Some((go_usage(now), offset(now, -600))),
-        );
-        let mut focus = UsageFocus::default();
-        observe_usages(&mut focus, &[], &state, now);
-        let view = build_usages_view(&focus, &state, now);
-        assert!(view.featured[0].age.starts_with("Key rejected"));
-        observe_usages(&mut focus, &[], &SourceState::NoKey, now);
-        assert!(
-            build_usages_view(&focus, &SourceState::NoKey, now)
-                .featured
-                .is_empty()
         );
     }
 
@@ -1772,7 +1601,7 @@ mod tests {
         let swipes = Rc::new(std::cell::Cell::new(0));
         let counter = swipes.clone();
         ui.on_pointer_down(move |_, _| counter.set(counter.get() + 1));
-        render_usages(&ui, &mut focus.borrow_mut(), &SourceState::NoKey, now);
+        render_usages(&ui, &mut focus.borrow_mut(), now);
         slint::platform::update_timers_and_animations();
 
         let pointer = |kind: u8, x: f32, y: f32| {
@@ -1812,44 +1641,28 @@ mod tests {
     }
 
     #[test]
-    fn helper_work_prefers_helper_sessions_and_keeps_github_fallback() {
+    fn without_github_from_a_helper_the_pages_say_what_to_do() {
         let now = at("2026-12-19T12:00:00Z");
-        let helper = sample_work(now);
-        let empty = RemoteSnapshot::default();
-        let view = sessions_with_helper(&empty, Some(&helper), now);
+        let work = sample_work(now);
+        let view = sessions_view(Some(&work), now);
         assert_eq!(view.working.as_str(), "2");
-        assert_eq!(view.reviews.as_str(), "2");
-        assert_eq!(view.sessions.len(), 4);
         assert_eq!(view.github.len(), 4);
+        assert_eq!(view.github_empty.as_str(), "Nothing waiting on GitHub.");
 
         let sessions_only = WorkData {
-            sessions: helper.sessions.clone(),
             github: None,
+            ..work
         };
-        let fallback = sessions_with_helper(&empty, Some(&sessions_only), now);
-        assert_eq!(fallback.sessions.len(), 4);
-        assert_eq!(fallback.github_empty.as_str(), "GitHub not connected.");
+        let view = sessions_view(Some(&sessions_only), now);
+        assert_eq!(view.sessions.len(), 4);
+        assert_eq!(view.github_empty.as_str(), GITHUB_EMPTY);
+        assert_eq!(sessions_view(None, now).github_empty.as_str(), GITHUB_EMPTY);
 
-        let ready = RemoteSnapshot {
-            github: SourceState::Ready(
-                crate::remote::GithubSnapshot {
-                    work: sample_work(now).github.unwrap(),
-                    ship: sample_ship(now),
-                },
-                now,
-            ),
-            ..RemoteSnapshot::default()
-        };
-        let merged = sessions_with_helper(&ready, Some(&sessions_only), now);
-        assert_eq!(merged.github.len(), 4);
-        assert_eq!(merged.github_empty.as_str(), "Nothing waiting on GitHub.");
-
-        let none = sessions_with_helper(&empty, None, now);
-        assert_eq!(none.working.as_str(), "\u{2013}");
-        assert_eq!(
-            none.github_empty.as_str(),
-            "Add a GitHub token in Settings."
-        );
+        let ship = ship_view(Some(&sample_ship(now)), now);
+        assert_eq!(ship.failed_runs.as_str(), "2");
+        let ship = ship_view(None, now);
+        assert_eq!(ship.shipped_empty.as_str(), GITHUB_EMPTY);
+        assert_eq!(ship.failed_empty.as_str(), GITHUB_EMPTY);
     }
 
     #[test]
@@ -1872,46 +1685,5 @@ mod tests {
         assert_eq!(view.failed_empty.as_str(), "token rejected");
         assert_eq!(view.merged_today.as_str(), "0");
         assert_eq!(view.failed_runs.as_str(), "0");
-    }
-
-    #[test]
-    fn github_snapshot_drives_sessions_and_ship() {
-        use crate::remote::GithubSnapshot;
-        let now = at("2026-12-19T12:00:00Z");
-        let empty = RemoteSnapshot::default();
-        assert_eq!(
-            sessions_from_remote(&empty, now).github_empty.as_str(),
-            "Add a GitHub token in Settings."
-        );
-        assert_eq!(
-            ship_from_remote(&empty, now).shipped_empty.as_str(),
-            "Add a GitHub token in Settings."
-        );
-        let work = sample_work(now).github.unwrap();
-        let snap = GithubSnapshot {
-            work,
-            ship: sample_ship(now),
-        };
-        let ready = RemoteSnapshot {
-            github: SourceState::Ready(snap.clone(), now),
-            ..RemoteSnapshot::default()
-        };
-        let sessions = sessions_from_remote(&ready, now);
-        assert_eq!(sessions.reviews.as_str(), "2");
-        assert_eq!(sessions.github.len(), 4);
-        let ship = ship_from_remote(&ready, now);
-        assert_eq!(ship.failed_runs.as_str(), "2");
-        let failed = RemoteSnapshot {
-            github: SourceState::Failed("Token rejected".to_owned(), None),
-            ..RemoteSnapshot::default()
-        };
-        assert_eq!(
-            sessions_from_remote(&failed, now).github_empty.as_str(),
-            "Token rejected"
-        );
-        assert_eq!(
-            ship_from_remote(&failed, now).failed_empty.as_str(),
-            "Token rejected"
-        );
     }
 }

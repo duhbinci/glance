@@ -404,8 +404,6 @@ export component ConfigScreen inherits Rectangle {
     in property <[string]> computers: [];
     // Which use, and the computer or -1 for automatic.
     callback pick-source(int, int);
-    in property <bool> github-saved;
-    in property <bool> opencode-saved;
     in property <string> calendar-summary;
     callback toggle-night();
     callback toggle-cycle();
@@ -452,7 +450,6 @@ export component ConfigScreen inherits Rectangle {
     callback open-permissions();
     callback open-logs();
     callback open-calendars();
-    callback open-keys();
     callback open-server();
     callback open-pairing();
     callback check-updates();
@@ -942,8 +939,6 @@ export component ConfigScreen inherits Rectangle {
             Card {
                 s: root.s;
                 Row { s: root.s; first: true; name: "Calendars"; note: "Google, iCloud, CalDAV, a calendar link, or this phone's own"; value: root.calendar-summary; arrow: true; clicked => { root.open-calendars(); } }
-                Row { s: root.s; name: "GitHub"; note: "For the Ship page"; value: root.github-saved ? "Connected" : "Not set"; arrow: true; clicked => { root.open-keys(); } }
-                Row { s: root.s; name: "OpenCode Go"; note: "For AI usage"; value: root.opencode-saved ? "Connected" : "Not set"; arrow: true; clicked => { root.open-keys(); } }
             }
         }
 

@@ -1,4 +1,5 @@
-//! Confirmation screen and storage for secrets the helper sends to this phone (GL-8).
+//! Confirmation screen for calendars the helper sends to this phone (GL-8): a secret link or a
+//! CalDAV login. Anything else a helper may send is refused.
 //!
 //! The helper manager hands over each `provision` message as a [`ProvisionRequest`]. One request
 //! is shown at a time on top of whatever page is open; the rest wait in a queue. Nothing is
@@ -10,7 +11,6 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
-use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -21,8 +21,6 @@ use slint::{ComponentHandle, SharedString};
 use crate::GlanceApp;
 use crate::accounts::{AccountRuntime, ProvisionedAccount, provision_account, provision_matches};
 use crate::helper_manager::{ManagerHandle, PROVISION_STALE_AFTER, ProvisionRequest};
-use crate::remote::{KeyKind, KeyStore, RemoteWorker};
-use crate::secret_store::named_secret_store;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
 
@@ -37,66 +35,7 @@ pub const TIMED_OUT: &str = "timed out";
 /// The secret store failed.
 pub const NOT_SAVED: &str = "Could not save the secret securely.";
 
-/// Where a provisioned value goes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Target {
-    /// The API keys page store for the OpenCode Go key (`opencode-go-key`).
-    OpenCodeKey,
-    /// The API keys page store for the GitHub token (`github-token`).
-    GithubToken,
-    /// A named secret file (`<stem>.bin` on the phone) that nothing reads yet.
-    Named(String),
-    /// A calendar ICS link account.
-    IcsAccount,
-    /// A CalDAV calendar account.
-    CalDavAccount,
-}
-
-/// Keeps `[a-z0-9._-]` and turns everything else into `_`, so a display name can never reach
-/// outside the data folder. Empty results become `default`.
-pub fn file_part(text: &str) -> String {
-    let cleaned: String = text
-        .trim()
-        .chars()
-        .take(64)
-        .map(|c| {
-            let c = c.to_ascii_lowercase();
-            if c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_') {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    if cleaned.is_empty() {
-        "default".to_owned()
-    } else {
-        cleaned
-    }
-}
-
-/// Chooses the store for an item. `None` means the phone cannot take it.
-pub fn route(item: &ProvisionKind, name: Option<&str>) -> Option<Target> {
-    match item {
-        ProvisionKind::OpencodeApiKey => Some(Target::OpenCodeKey),
-        ProvisionKind::GithubToken => Some(Target::GithubToken),
-        ProvisionKind::CalendarIcsUrl => Some(Target::IcsAccount),
-        ProvisionKind::Caldav { .. } => Some(Target::CalDavAccount),
-        ProvisionKind::ClaudeApiKey => Some(Target::Named(format!(
-            "{}-{}",
-            item.label(),
-            file_part(name.unwrap_or_default())
-        ))),
-        ProvisionKind::Generic { name: generic } => Some(Target::Named(format!(
-            "{}-{}",
-            item.label(),
-            file_part(generic)
-        ))),
-        ProvisionKind::Unknown => None,
-    }
-}
-
-/// What to do once the target is known.
+/// What to do with an item this phone takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Decision {
     /// Ask the user. `replacing` shows the "Replace existing" note.
@@ -117,15 +56,11 @@ pub fn decide(replace: bool, exists: bool) -> Decision {
 }
 
 /// Friendly name shown on the confirmation screen.
-pub fn kind_label(item: &ProvisionKind) -> String {
+pub fn kind_label(item: &ProvisionKind) -> &'static str {
     match item {
-        ProvisionKind::OpencodeApiKey => "OpenCode Go API key".to_owned(),
-        ProvisionKind::GithubToken => "GitHub token".to_owned(),
-        ProvisionKind::ClaudeApiKey => "Claude key".to_owned(),
-        ProvisionKind::CalendarIcsUrl => "Calendar link".to_owned(),
-        ProvisionKind::Caldav { .. } => "CalDAV account".to_owned(),
-        ProvisionKind::Generic { name } => name.clone(),
-        ProvisionKind::Unknown => "Unknown item".to_owned(),
+        ProvisionKind::CalendarIcsUrl => "Calendar link",
+        ProvisionKind::Caldav { .. } => "CalDAV account",
+        _ => "Unknown item",
     }
 }
 
@@ -145,91 +80,15 @@ pub fn detail_lines(item: &ProvisionKind, name: Option<&str>) -> Vec<String> {
 /// One sentence on what saving does.
 pub fn note_for(item: &ProvisionKind) -> &'static str {
     match item {
-        ProvisionKind::OpencodeApiKey => {
-            "Saved like a key typed on the API keys page. AI Usages will use it right away."
-        }
-        ProvisionKind::GithubToken => {
-            "Saved like a token typed on the API keys page. Ship will use it right away."
-        }
         ProvisionKind::CalendarIcsUrl => "Adds a calendar link account. The link stays hidden.",
         ProvisionKind::Caldav { .. } => {
             "Signs in to the server and adds a calendar account. The password stays hidden."
         }
-        ProvisionKind::ClaudeApiKey | ProvisionKind::Generic { .. } => {
-            "Saved privately on this phone. Nothing in Glance uses it yet."
-        }
-        ProvisionKind::Unknown => "",
+        _ => "",
     }
 }
 
-fn key_kind(target: &Target) -> Option<KeyKind> {
-    match target {
-        Target::OpenCodeKey => Some(KeyKind::OpenCodeGo),
-        Target::GithubToken => Some(KeyKind::Github),
-        Target::Named(_) | Target::IcsAccount | Target::CalDavAccount => None,
-    }
-}
-
-/// Calendar accounts are settings plus a vault entry; every other target is only a secret file.
-fn is_secret_file(target: &Target) -> bool {
-    !matches!(target, Target::IcsAccount | Target::CalDavAccount)
-}
-
-fn secret_exists(dir: Option<&Path>, target: &Target) -> bool {
-    if let Some(kind) = key_kind(target) {
-        return KeyStore::new(dir).load(kind).is_some();
-    }
-    match target {
-        Target::Named(stem) => {
-            dir.is_some_and(|dir| matches!(named_secret_store(dir, stem).load(), Ok(Some(_))))
-        }
-        _ => false,
-    }
-}
-
-/// Writes a key or named secret; a saved key is masked and fetched at once.
-fn secret_write(
-    dir: Option<&Path>,
-    worker: Option<&RemoteWorker>,
-    target: &Target,
-    value: &str,
-) -> Result<(), String> {
-    if let Some(kind) = key_kind(target) {
-        let keys = KeyStore::new(dir);
-        keys.save(kind, value)?;
-        crate::remote::refresh_masks(&keys);
-        if let Some(worker) = worker {
-            worker.wake();
-        }
-        return Ok(());
-    }
-    let Target::Named(stem) = target else {
-        return Err(UNSUPPORTED.to_owned());
-    };
-    let dir = dir.ok_or_else(|| "No private storage on this device.".to_owned())?;
-    named_secret_store(dir, stem)
-        .save(value)
-        .map_err(|_| NOT_SAVED.to_owned())
-}
-
-/// The Save tap for a key or named secret, run on the secret thread. It may have waited behind
-/// other store work, so the age is checked again here.
-fn commit_secret(
-    dir: Option<&Path>,
-    worker: Option<&RemoteWorker>,
-    target: &Target,
-    event: &ProvisionEvent,
-    received: Instant,
-) -> Result<(), String> {
-    if received.elapsed() >= PROVISION_STALE_AFTER {
-        return Err(TIMED_OUT.to_owned());
-    }
-    match decide(event.replace, secret_exists(dir, target)) {
-        Decision::AlreadySet => Err(ALREADY_SET.to_owned()),
-        Decision::Show { .. } => secret_write(dir, worker, target, event.value.expose()),
-    }
-}
-
+/// The account an item becomes. `None` means the phone does not take it.
 fn calendar_item(item: &ProvisionKind) -> Option<ProvisionedAccount<'_>> {
     match item {
         ProvisionKind::CalendarIcsUrl => Some(ProvisionedAccount::Ics),
@@ -252,8 +111,8 @@ fn calendar_exists(
     })
 }
 
-/// The Save tap for a calendar account, run on the secret thread like [`commit_secret`]. The
-/// `calendars` are the ones a CalDAV login found.
+/// The Save tap for a calendar account, run on the secret thread. It may have waited behind
+/// other store work, so the age is checked again here. The `calendars` are the ones a CalDAV login found.
 fn commit_calendar(
     settings: &mut AppSettings,
     vault: &mut dyn CredentialVault,
@@ -307,9 +166,7 @@ struct PendingSave {
 }
 
 struct Shared {
-    dir: Option<PathBuf>,
     accounts: AccountRuntime,
-    worker: Option<RemoteWorker>,
     manager: Option<ManagerHandle>,
     queue: RefCell<Queue>,
     pending_save: RefCell<Option<PendingSave>>,
@@ -358,45 +215,29 @@ fn advance(ui: &GlanceApp, shared: &Rc<Shared>) {
             request.reply.answer(Err(TIMED_OUT));
             continue;
         }
-        let Some(target) = route(&request.event.item, request.event.name.as_deref()) else {
+        if calendar_item(&request.event.item).is_none() {
             request.reply.answer(Err(UNSUPPORTED));
             continue;
-        };
-        check_existing(ui, shared, request, target);
+        }
+        check_existing(ui, shared, request);
         return;
     }
 }
 
-/// Holds the request off screen while the secret thread looks for an existing value.
-fn check_existing(ui: &GlanceApp, shared: &Rc<Shared>, request: ProvisionRequest, target: Target) {
+/// Holds the request off screen while the secret thread looks for an existing account.
+fn check_existing(ui: &GlanceApp, shared: &Rc<Shared>, request: ProvisionRequest) {
     ui.set_provision_open(false);
-    let event = (!is_secret_file(&target)).then(|| request.event.clone());
+    let event = request.event.clone();
     shared.queue.borrow_mut().current = Some(Current {
         request,
         stage: Stage::Checking,
     });
     let done_shared = shared.clone();
-    if let Some(event) = event {
-        shared.accounts.with_vault(
-            ui,
-            move |settings, vault| calendar_exists(settings, vault, &event),
-            move |ui, exists| checked(ui, &done_shared, exists),
-        );
-        return;
-    }
-    let dir = shared.dir.clone();
-    let weak = ui.as_weak();
-    let queued = crate::secret_jobs::submit(
-        move || secret_exists(dir.as_deref(), &target),
-        move |exists| {
-            if let Some(ui) = weak.upgrade() {
-                checked(&ui, &done_shared, exists);
-            }
-        },
+    shared.accounts.with_vault(
+        ui,
+        move |settings, vault| calendar_exists(settings, vault, &event),
+        move |ui, exists| checked(ui, &done_shared, exists),
     );
-    if queued.is_err() {
-        checked(ui, shared, None);
-    }
 }
 
 /// Shows the checked request, or answers it when the user need not be asked.
@@ -488,33 +329,6 @@ fn save_calendar(ui: &GlanceApp, shared: &Rc<Shared>, calendars: Vec<CalendarInf
     );
 }
 
-/// Saves a key or named secret off the UI thread and answers when it is done.
-fn save_secret(ui: &GlanceApp, shared: &Rc<Shared>, target: Target) {
-    let (event, received) = {
-        let queue = shared.queue.borrow();
-        let Some(current) = queue.current.as_ref() else {
-            return;
-        };
-        // The copy's value is wiped when the job drops it.
-        (current.request.event.clone(), current.request.received)
-    };
-    let dir = shared.dir.clone();
-    let worker = shared.worker.clone();
-    let done_shared = shared.clone();
-    let weak = ui.as_weak();
-    let queued = crate::secret_jobs::submit(
-        move || commit_secret(dir.as_deref(), worker.as_ref(), &target, &event, received),
-        move |result| {
-            if let Some(ui) = weak.upgrade() {
-                saved(&ui, &done_shared, result);
-            }
-        },
-    );
-    if queued.is_err() {
-        saved(ui, shared, None);
-    }
-}
-
 /// Checks a CalDAV login on a thread of its own; [`poll_pending_save`] picks up the answer.
 fn check_login(shared: &Rc<Shared>, server: String, username: String, password: String) {
     let password = glance_calendar::SecretString::new(password);
@@ -539,7 +353,7 @@ fn check_login(shared: &Rc<Shared>, server: String, username: String, password: 
 
 /// The Save tap: starts saving the request on screen, or answers it when it is already dead.
 fn save_current(ui: &GlanceApp, shared: &Rc<Shared>) {
-    let (target, item, value) = {
+    let (alive, item, value) = {
         let mut queue = shared.queue.borrow_mut();
         let Some(current) = queue.current.as_mut() else {
             return;
@@ -550,20 +364,18 @@ fn save_current(ui: &GlanceApp, shared: &Rc<Shared>) {
         current.stage = Stage::Saving;
         let request = &current.request;
         let alive = request.reply.is_open() && request.received.elapsed() < PROVISION_STALE_AFTER;
-        let target = route(&request.event.item, request.event.name.as_deref());
         (
-            target.filter(|_| alive),
+            alive,
             request.event.item.clone(),
             request.event.value.clone(),
         )
     };
-    match (target, item) {
-        (None, _) => saved(ui, shared, Some(Err(TIMED_OUT.to_owned()))),
-        (Some(_), ProvisionKind::Caldav { server, username }) => {
+    match item {
+        _ if !alive => saved(ui, shared, Some(Err(TIMED_OUT.to_owned()))),
+        ProvisionKind::Caldav { server, username } => {
             check_login(shared, server, username, value.expose().to_owned());
         }
-        (Some(Target::IcsAccount), _) => save_calendar(ui, shared, Vec::new()),
-        (Some(target), _) => save_secret(ui, shared, target),
+        _ => save_calendar(ui, shared, Vec::new()),
     }
 }
 
@@ -586,14 +398,10 @@ fn saved(ui: &GlanceApp, shared: &Rc<Shared>, result: Option<Result<(), String>>
 pub fn attach(
     ui: &GlanceApp,
     manager: Option<ManagerHandle>,
-    dir: Option<&Path>,
     accounts: AccountRuntime,
-    worker: Option<RemoteWorker>,
 ) -> ProvisionRuntime {
     let shared = Rc::new(Shared {
-        dir: dir.map(Path::to_path_buf),
         accounts,
-        worker,
         manager,
         queue: RefCell::new(Queue::default()),
         pending_save: RefCell::new(None),
@@ -665,6 +473,7 @@ pub fn preview(ui: &GlanceApp) {
 mod tests {
     use super::*;
     use glance_client::SecretText;
+    use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use crate::cli::Options;
@@ -692,12 +501,6 @@ mod tests {
         }
     }
 
-    /// Saves like a tap on Save would.
-    fn commit(dir: Option<&Path>, event: &ProvisionEvent) -> Result<(), String> {
-        let target = route(&event.item, event.name.as_deref()).unwrap();
-        commit_secret(dir, None, &target, event, Instant::now())
-    }
-
     fn event(
         item: ProvisionKind,
         name: Option<&str>,
@@ -715,63 +518,27 @@ mod tests {
         }
     }
 
-    fn files(dir: &Path) -> Vec<String> {
-        let mut names: Vec<String> = std::fs::read_dir(dir)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
-        names.sort();
-        names
+    fn link(url: &str, replace: bool) -> ProvisionEvent {
+        event(ProvisionKind::CalendarIcsUrl, None, url, replace)
     }
 
     #[test]
-    fn routes_each_kind_to_its_store() {
-        assert_eq!(
-            route(&ProvisionKind::OpencodeApiKey, None),
-            Some(Target::OpenCodeKey)
-        );
-        assert_eq!(
-            route(&ProvisionKind::GithubToken, Some("x")),
-            Some(Target::GithubToken)
-        );
-        assert_eq!(
-            route(&ProvisionKind::CalendarIcsUrl, None),
-            Some(Target::IcsAccount)
-        );
-        assert_eq!(
-            route(
-                &ProvisionKind::Caldav {
-                    server: "https://dav.example/".into(),
-                    username: "me".into()
-                },
-                None
-            ),
-            Some(Target::CalDavAccount)
-        );
-        assert_eq!(
-            route(&ProvisionKind::ClaudeApiKey, None),
-            Some(Target::Named("claude_api_key-default".into()))
-        );
-        assert_eq!(
-            route(
-                &ProvisionKind::Generic {
-                    name: "weather.api-key".into()
-                },
-                Some("ignored")
-            ),
-            Some(Target::Named("generic-weather_api-key".into()))
-        );
-        assert_eq!(route(&ProvisionKind::Unknown, None), None);
-    }
-
-    #[test]
-    fn display_names_cannot_escape_the_data_folder() {
-        assert_eq!(file_part("../../etc/passwd"), "______etc_passwd");
-        assert_eq!(file_part("Work Key"), "work_key");
-        assert_eq!(file_part("  "), "default");
-        assert!(!file_part("a/b\\c:d").contains(['/', '\\', ':', '.']));
-        let target = route(&ProvisionKind::ClaudeApiKey, Some("../x")).unwrap();
-        assert_eq!(target, Target::Named("claude_api_key-___x".into()));
+    fn only_calendars_are_taken() {
+        assert!(calendar_item(&ProvisionKind::CalendarIcsUrl).is_some());
+        let caldav = ProvisionKind::Caldav {
+            server: "https://dav.example/".into(),
+            username: "me".into(),
+        };
+        assert!(calendar_item(&caldav).is_some());
+        for item in [
+            ProvisionKind::OpencodeApiKey,
+            ProvisionKind::GithubToken,
+            ProvisionKind::ClaudeApiKey,
+            ProvisionKind::Generic { name: "x".into() },
+            ProvisionKind::Unknown,
+        ] {
+            assert!(calendar_item(&item).is_none());
+        }
     }
 
     #[test]
@@ -784,19 +551,7 @@ mod tests {
 
     #[test]
     fn friendly_labels_and_details() {
-        assert_eq!(
-            kind_label(&ProvisionKind::OpencodeApiKey),
-            "OpenCode Go API key"
-        );
-        assert_eq!(kind_label(&ProvisionKind::GithubToken), "GitHub token");
         assert_eq!(kind_label(&ProvisionKind::CalendarIcsUrl), "Calendar link");
-        assert_eq!(kind_label(&ProvisionKind::ClaudeApiKey), "Claude key");
-        assert_eq!(
-            kind_label(&ProvisionKind::Generic {
-                name: "weather.api-key".into()
-            }),
-            "weather.api-key"
-        );
         let caldav = ProvisionKind::Caldav {
             server: "https://dav.example/".into(),
             username: "me".into(),
@@ -806,117 +561,7 @@ mod tests {
             detail_lines(&caldav, Some("Work")),
             vec!["Name: Work", "Server: https://dav.example/", "User: me"]
         );
-        assert!(detail_lines(&ProvisionKind::GithubToken, None).is_empty());
-        assert!(note_for(&ProvisionKind::ClaudeApiKey).contains("Nothing in Glance uses it yet"));
-    }
-
-    #[test]
-    fn api_keys_go_to_the_api_keys_page_stores() {
-        let _snapshot = crate::secret_jobs::snapshot_test_lock();
-        let dir = TempDir::new();
-        commit(
-            Some(&dir.0),
-            &event(
-                ProvisionKind::OpencodeApiKey,
-                None,
-                "sk-opencode-1234",
-                false,
-            ),
-        )
-        .unwrap();
-        commit(
-            Some(&dir.0),
-            &event(ProvisionKind::GithubToken, None, "ghp_token5678", false),
-        )
-        .unwrap();
-        let keys = KeyStore::new(Some(&dir.0));
-        assert_eq!(
-            keys.load(KeyKind::OpenCodeGo).unwrap().as_str(),
-            "sk-opencode-1234"
-        );
-        assert_eq!(
-            keys.load(KeyKind::Github).unwrap().as_str(),
-            "ghp_token5678"
-        );
-        assert_eq!(
-            files(&dir.0),
-            vec!["github-token.txt", "opencode-go-key.txt"]
-        );
-    }
-
-    #[test]
-    fn named_secrets_use_their_own_files() {
-        let dir = TempDir::new();
-        commit(
-            Some(&dir.0),
-            &event(ProvisionKind::ClaudeApiKey, Some("Work"), "sk-ant-1", false),
-        )
-        .unwrap();
-        commit(
-            Some(&dir.0),
-            &event(
-                ProvisionKind::Generic {
-                    name: "weather.api-key".into(),
-                },
-                None,
-                "w-1",
-                false,
-            ),
-        )
-        .unwrap();
-        assert_eq!(
-            files(&dir.0),
-            vec!["claude_api_key-work.txt", "generic-weather_api-key.txt"]
-        );
-        assert!(
-            KeyStore::new(Some(&dir.0))
-                .load(KeyKind::OpenCodeGo)
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn existing_values_need_replace() {
-        let _snapshot = crate::secret_jobs::snapshot_test_lock();
-        let dir = TempDir::new();
-        commit(
-            Some(&dir.0),
-            &event(ProvisionKind::GithubToken, None, "ghp_old11111", false),
-        )
-        .unwrap();
-        let again = commit(
-            Some(&dir.0),
-            &event(ProvisionKind::GithubToken, None, "ghp_new22222", false),
-        );
-        assert_eq!(again, Err(ALREADY_SET.to_owned()));
-        assert_eq!(
-            KeyStore::new(Some(&dir.0))
-                .load(KeyKind::Github)
-                .unwrap()
-                .as_str(),
-            "ghp_old11111"
-        );
-        commit(
-            Some(&dir.0),
-            &event(ProvisionKind::GithubToken, None, "ghp_new22222", true),
-        )
-        .unwrap();
-        assert_eq!(
-            KeyStore::new(Some(&dir.0))
-                .load(KeyKind::Github)
-                .unwrap()
-                .as_str(),
-            "ghp_new22222"
-        );
-        // Named secrets follow the same rule.
-        let claude =
-            |value: &str, replace| event(ProvisionKind::ClaudeApiKey, None, value, replace);
-        commit(Some(&dir.0), &claude("one", false)).unwrap();
-        assert_eq!(
-            commit(Some(&dir.0), &claude("two", false)),
-            Err(ALREADY_SET.to_owned())
-        );
-        commit(Some(&dir.0), &claude("two", true)).unwrap();
+        assert!(detail_lines(&ProvisionKind::CalendarIcsUrl, None).is_empty());
     }
 
     #[test]
@@ -973,40 +618,13 @@ mod tests {
         assert_eq!(secrets, ["https://cal.example/a.ics", "app-password"]);
     }
 
-    #[test]
-    fn missing_storage_and_bad_keys_are_refused_without_the_value() {
-        let _snapshot = crate::secret_jobs::snapshot_test_lock();
-        let error = commit(
-            None,
-            &event(ProvisionKind::GithubToken, None, "SECRET-VALUE", true),
-        )
-        .unwrap_err();
-        assert!(!error.contains("SECRET-VALUE"));
-        // A rejected key is explained without echoing it.
-        let dir = TempDir::new();
-        let error = commit(
-            Some(&dir.0),
-            &event(
-                ProvisionKind::GithubToken,
-                None,
-                "SECRET VALUE with spaces",
-                true,
-            ),
-        )
-        .unwrap_err();
-        assert!(!error.contains("SECRET"));
-        assert!(files(&dir.0).is_empty());
-    }
-
     fn queue_shared(dir: &Path, ui: &GlanceApp) -> Rc<Shared> {
         let options = Options {
             data_dir: Some(dir.to_path_buf()),
             ..Options::default()
         };
         let shared = Rc::new(Shared {
-            dir: Some(dir.to_path_buf()),
             accounts: crate::accounts::attach(ui, &options),
-            worker: None,
             manager: None,
             queue: RefCell::new(Queue::default()),
             pending_save: RefCell::new(None),
@@ -1017,15 +635,14 @@ mod tests {
 
     #[test]
     fn advance_shows_one_request_and_decline_answers_it() {
-        let _snapshot = crate::secret_jobs::snapshot_test_lock();
         let dir = TempDir::new();
         let ui = test_ui();
         let shared = queue_shared(&dir.0, &ui);
         let (request, mut answers) = ProvisionRequest::test_request(
             event(
-                ProvisionKind::OpencodeApiKey,
+                ProvisionKind::CalendarIcsUrl,
                 Some("Work"),
-                "sk-1234",
+                "https://cal.example/a.ics",
                 false,
             ),
             "Alex's PC",
@@ -1035,9 +652,9 @@ mod tests {
         settle();
         assert!(ui.get_provision_open());
         assert_eq!(ui.get_provision_helper().as_str(), "Alex's PC");
-        assert_eq!(ui.get_provision_kind().as_str(), "OpenCode Go API key");
+        assert_eq!(ui.get_provision_kind().as_str(), "Calendar link");
         assert_eq!(ui.get_provision_detail().as_str(), "Name: Work");
-        assert_eq!(ui.get_provision_size().as_str(), "7 characters, hidden");
+        assert_eq!(ui.get_provision_size().as_str(), "25 characters, hidden");
         assert!(!ui.get_provision_replace());
         assert_eq!(ui.get_provision_waiting(), 0);
 
@@ -1048,33 +665,30 @@ mod tests {
 
     #[test]
     fn advance_answers_requests_that_need_no_user() {
-        let _snapshot = crate::secret_jobs::snapshot_test_lock();
         let dir = TempDir::new();
-        KeyStore::new(Some(&dir.0))
-            .save(KeyKind::Github, "ghp_old")
-            .unwrap();
         let ui = test_ui();
         let shared = queue_shared(&dir.0, &ui);
-        let (already, mut already_answers) = ProvisionRequest::test_request(
-            event(ProvisionKind::GithubToken, None, "ghp_new", false),
+        let url = "https://cal.example/a.ics";
+        let (first, mut first_answers) = ProvisionRequest::test_request(link(url, false), "pc");
+        shared.queue.borrow_mut().waiting.push_back(first);
+        advance(&ui, &shared);
+        settle();
+        ui.invoke_provision_save();
+        settle();
+        assert_eq!(first_answers.try_recv().unwrap(), (1, Ok(())));
+        let (already, mut already_answers) = ProvisionRequest::test_request(link(url, false), "pc");
+        let (unsupported, mut unsupported_answers) = ProvisionRequest::test_request(
+            event(ProvisionKind::GithubToken, None, "x", false),
             "pc",
         );
-        let (unsupported, mut unsupported_answers) =
-            ProvisionRequest::test_request(event(ProvisionKind::Unknown, None, "x", false), "pc");
-        let (mut stale, mut stale_answers) = ProvisionRequest::test_request(
-            event(ProvisionKind::OpencodeApiKey, None, "x", false),
-            "pc",
-        );
+        let (mut stale, mut stale_answers) =
+            ProvisionRequest::test_request(link("https://cal.example/b.ics", false), "pc");
         stale.received = Instant::now() - PROVISION_STALE_AFTER;
-        let (closed, closed_answers) = ProvisionRequest::test_request(
-            event(ProvisionKind::OpencodeApiKey, None, "x", false),
-            "pc",
-        );
+        let (closed, closed_answers) =
+            ProvisionRequest::test_request(link("https://cal.example/b.ics", false), "pc");
         drop(closed_answers);
-        let (shown, _shown_answers) = ProvisionRequest::test_request(
-            event(ProvisionKind::OpencodeApiKey, None, "x", false),
-            "pc",
-        );
+        let (shown, _shown_answers) =
+            ProvisionRequest::test_request(link("https://cal.example/b.ics", false), "pc");
         shared
             .queue
             .borrow_mut()
@@ -1098,88 +712,6 @@ mod tests {
     }
 
     #[test]
-    fn save_stores_the_value_and_answers_ok() {
-        let _snapshot = crate::secret_jobs::snapshot_test_lock();
-        let dir = TempDir::new();
-        let ui = test_ui();
-        let shared = queue_shared(&dir.0, &ui);
-        let (request, mut answers) = ProvisionRequest::test_request(
-            event(
-                ProvisionKind::OpencodeApiKey,
-                None,
-                "sk-opencode-1234",
-                false,
-            ),
-            "pc",
-        );
-        shared.queue.borrow_mut().waiting.push_back(request);
-        advance(&ui, &shared);
-        settle();
-        ui.invoke_provision_save();
-        // Stored is not reported until the store has answered; a second tap and Decline are
-        // ignored meanwhile.
-        assert!(answers.try_recv().is_err());
-        ui.invoke_provision_save();
-        ui.invoke_provision_decline();
-        assert!(answers.try_recv().is_err());
-        settle();
-        assert_eq!(answers.try_recv().unwrap(), (1, Ok(())));
-        assert!(answers.try_recv().is_err());
-        assert_eq!(
-            KeyStore::new(Some(&dir.0))
-                .load(KeyKind::OpenCodeGo)
-                .unwrap()
-                .as_str(),
-            "sk-opencode-1234"
-        );
-        assert!(!ui.get_provision_open());
-    }
-
-    #[test]
-    fn queued_saves_recheck_age_and_replace_rules() {
-        let _snapshot = crate::secret_jobs::snapshot_test_lock();
-        let dir = TempDir::new();
-        let commit = |value: &str, replace, received| {
-            commit_secret(
-                Some(&dir.0),
-                None,
-                &Target::GithubToken,
-                &event(ProvisionKind::GithubToken, None, value, replace),
-                received,
-            )
-        };
-        let stale = Instant::now() - PROVISION_STALE_AFTER;
-        assert_eq!(commit("ghp_late", false, stale), Err(TIMED_OUT.to_owned()));
-        assert!(files(&dir.0).is_empty());
-        assert_eq!(commit("ghp_first", false, Instant::now()), Ok(()));
-        assert_eq!(
-            commit("ghp_second", false, Instant::now()),
-            Err(ALREADY_SET.to_owned())
-        );
-    }
-
-    #[test]
-    fn a_failed_save_is_answered_as_an_error() {
-        let _snapshot = crate::secret_jobs::snapshot_test_lock();
-        let dir = TempDir::new();
-        // A folder where the secret file belongs makes the write fail.
-        std::fs::create_dir_all(dir.0.join("claude_api_key-default.txt")).unwrap();
-        let ui = test_ui();
-        let shared = queue_shared(&dir.0, &ui);
-        let (request, mut answers) = ProvisionRequest::test_request(
-            event(ProvisionKind::ClaudeApiKey, None, "SECRET-VALUE", true),
-            "pc",
-        );
-        shared.queue.borrow_mut().waiting.push_back(request);
-        advance(&ui, &shared);
-        settle();
-        ui.invoke_provision_save();
-        settle();
-        assert_eq!(answers.try_recv().unwrap(), (1, Err(NOT_SAVED.to_owned())));
-        assert!(!ui.get_provision_open());
-    }
-
-    #[test]
     fn save_adds_a_calendar_account_and_answers_ok() {
         let dir = TempDir::new();
         let ui = test_ui();
@@ -1198,8 +730,9 @@ mod tests {
         settle();
         assert!(ui.get_provision_open());
         ui.invoke_provision_save();
-        // Not reported until the vault has it; a second tap adds nothing.
+        // Not reported until the vault has it; a second tap and Decline are ignored.
         ui.invoke_provision_save();
+        ui.invoke_provision_decline();
         assert!(answers.try_recv().is_err());
         settle();
         assert_eq!(answers.try_recv().unwrap(), (1, Ok(())));
@@ -1212,20 +745,15 @@ mod tests {
 
     #[test]
     fn poll_advances_the_queue_and_keeps_the_waiting_count() {
-        let _snapshot = crate::secret_jobs::snapshot_test_lock();
         let dir = TempDir::new();
         let ui = test_ui();
         let shared = queue_shared(&dir.0, &ui);
         poll(&ui, &shared);
         assert!(!ui.get_provision_open());
-        let (first, _first_answers) = ProvisionRequest::test_request(
-            event(ProvisionKind::OpencodeApiKey, None, "a", false),
-            "pc",
-        );
-        let (second, _second_answers) = ProvisionRequest::test_request(
-            event(ProvisionKind::OpencodeApiKey, None, "b", false),
-            "pc",
-        );
+        let (first, _first_answers) =
+            ProvisionRequest::test_request(link("https://cal.example/a.ics", false), "pc");
+        let (second, _second_answers) =
+            ProvisionRequest::test_request(link("https://cal.example/b.ics", false), "pc");
         shared.queue.borrow_mut().waiting.extend([first, second]);
         poll(&ui, &shared);
         // Buttons do nothing while the existing value is still being looked up.
@@ -1246,7 +774,7 @@ mod tests {
             ..Options::default()
         };
         let accounts = crate::accounts::attach(&ui, &options);
-        let runtime = attach(&ui, None, Some(&dir.0), accounts, None);
+        let runtime = attach(&ui, None, accounts);
         // Nothing is queued, so both buttons are safe no-ops.
         ui.invoke_provision_save();
         ui.invoke_provision_decline();
