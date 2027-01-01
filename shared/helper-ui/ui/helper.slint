@@ -462,6 +462,7 @@ export component HelperWindow inherits Window {
     in property <string> reveal-status;
     in property <bool> reveal-busy;
     callback reveal(string);
+    callback remove-secret(string);
 
     in-out property <string> set-name;
     in-out property <string> set-port;
@@ -668,7 +669,7 @@ export component HelperWindow inherits Window {
                 if root.page == 2 : Page {
                     Heading {
                         title: "Send a secret";
-                        note: "Send an API key, token or calendar link to a phone. It asks before it stores anything.";
+                        note: "Send an API key, token or calendar link to a phone. It asks before it stores anything. Once it has, an encrypted copy stays on this PC.";
                     }
                     Card {
                         HorizontalLayout {
@@ -731,6 +732,7 @@ export component HelperWindow inherits Window {
                             Label { text: secret.name; font-weight: 600; horizontal-stretch: 1; overflow: elide; }
                             if root.revealed-name != secret.name : Label { text: secret.hint; color: Look.soft; }
                             Button { text: "Show"; enabled: !root.reveal-busy; clicked => { root.reveal(secret.name); } }
+                            Button { text: "Remove"; enabled: !root.reveal-busy; clicked => { root.remove-secret(secret.name); } }
                         }
                         if root.revealed-name == secret.name && root.revealed-value != "" : LineEdit {
                             text: root.revealed-value;

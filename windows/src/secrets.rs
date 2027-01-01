@@ -4,8 +4,6 @@
 //! `CryptProtectData` for the current Windows user. Another user (or another machine) cannot
 //! decrypt it. Values are never logged, and plaintext buffers are zeroized.
 
-// The UI is the caller; until it lands these are only used by tests.
-#![allow(dead_code)]
 // DPAPI is a C API.
 #![allow(unsafe_code)]
 

@@ -13,7 +13,9 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use windows::Win32::Foundation::HWND;
 use zeroize::Zeroizing;
 
-use super::forms::{FormValues, KIND_LABELS, Status, build_kind, grants_text, status_label};
+use super::forms::{
+    FormValues, KIND_LABELS, Status, build_kind, grants_text, status_label, stored_name,
+};
 use super::stored_secrets::{ConsentOutcome, hint_for, request_consent, take_consent};
 use super::{App, Runtime, defer, run_deferred, win, with_app};
 use crate::config::Config;
@@ -38,6 +40,8 @@ pub struct MainWindow {
     owner: HWND,
     data_dir: PathBuf,
     targets: Vec<Ident>,
+    /// The secret on its way to a phone, kept on this PC once a phone has stored it.
+    sending: Option<(String, Zeroizing<String>)>,
     log: std::rc::Rc<VecModel<SharedString>>,
     countdown: slint::Timer,
     expires_at: Option<u64>,
@@ -94,6 +98,7 @@ impl MainWindow {
             owner,
             data_dir,
             targets: Vec::new(),
+            sending: None,
             log,
             countdown: slint::Timer::default(),
             expires_at: None,
@@ -130,6 +135,7 @@ impl MainWindow {
                 }
             });
         });
+        ui.on_remove_secret(|name| act(|app| app.main.remove_secret(&name)));
         ui.on_open_pairing(|| act(|app| app.main.open_pairing(&app.runtime)));
         ui.on_cancel_pairing(|| {
             act(|app| {
@@ -364,6 +370,7 @@ impl MainWindow {
             .ok()
             .and_then(|index| index.checked_sub(1))
             .and_then(|index| self.targets.get(index).cloned());
+        let copy = (stored_name(&kind, name.as_deref()), value.clone());
         let sent = runtime.send(RuntimeCommand::SendSecret {
             kind,
             name,
@@ -371,6 +378,7 @@ impl MainWindow {
             replace: self.ui.get_send_replace(),
             device,
         });
+        self.sending = sent.then_some(copy);
         self.ui.set_send_value("".into());
         self.ui.set_send_results(ModelRc::default());
         self.ui.set_send_busy(sent);
@@ -381,14 +389,37 @@ impl MainWindow {
         });
     }
 
-    pub fn on_sent(&self, results: &[SecretOutcome], error: Option<&str>) {
+    /// Keeps the secret that was just sent, if a phone took it. Gives what to add to the status.
+    fn keep_sent(&mut self, results: &[SecretOutcome]) -> String {
+        let Some((name, value)) = self.sending.take() else {
+            return String::new();
+        };
+        if !results
+            .iter()
+            .any(|outcome| outcome.status == SecretStatus::Stored)
+        {
+            return String::new();
+        }
+        let saved = crate::secrets::save_secret(&self.data_dir, &name, &value);
+        self.list_secrets();
+        match saved {
+            Ok(()) => format!(" Kept on this PC as {name}."),
+            Err(error) => {
+                tracing::error!(error, "could not keep a secret on this PC");
+                format!(" Not kept on this PC: {error}.")
+            }
+        }
+    }
+
+    pub fn on_sent(&mut self, results: &[SecretOutcome], error: Option<&str>) {
         let stored = |outcome: &&SecretOutcome| outcome.status == SecretStatus::Stored;
+        let kept = self.keep_sent(results);
         self.ui.set_send_busy(false);
         self.ui.set_send_status(
             match error {
                 Some(error) => format!("Nothing was sent: {error}"),
                 None => format!(
-                    "Stored on {} of {} phones.",
+                    "Stored on {} of {} phones.{kept}",
                     results.iter().filter(stored).count(),
                     results.len()
                 ),
@@ -420,6 +451,18 @@ impl MainWindow {
                 }
             });
         self.ui.set_secrets(model(rows.collect()));
+    }
+
+    fn remove_secret(&self, name: &str) {
+        self.hide_value();
+        self.ui.set_reveal_status(
+            match crate::secrets::delete_secret(&self.data_dir, name) {
+                Ok(_) => format!("{name} was removed from this PC. Phones keep theirs."),
+                Err(error) => format!("{name} was not removed: {error}."),
+            }
+            .into(),
+        );
+        self.list_secrets();
     }
 
     fn hide_value(&self) {
@@ -638,6 +681,33 @@ mod tests {
             Path::new("helper.toml"),
         );
         assert_eq!(main.settings_values().port, "47801");
+        // A secret is kept once a phone has stored it, and only then.
+        let answer = |status| {
+            [SecretOutcome {
+                device_id: Ident::parse("phone-1").unwrap(),
+                device_name: "Desk phone".to_string(),
+                status,
+            }]
+        };
+        let sending = || {
+            Some((
+                "github-token".to_string(),
+                Zeroizing::new("ghp_12345678".to_string()),
+            ))
+        };
+        main.sending = sending();
+        main.on_sent(&answer(SecretStatus::NoAnswer), None);
+        assert!(crate::secrets::list_secrets(&folder).is_empty());
+        main.sending = sending();
+        main.on_sent(&answer(SecretStatus::Stored), None);
+        assert!(main.sending.is_none());
+        assert_eq!(main.ui.get_secrets().row_count(), 1);
+        assert!(main.ui.get_send_status().contains("Kept on this PC"));
+        let kept = crate::secrets::load_secret(&folder, "github-token").unwrap();
+        assert_eq!(kept.unwrap().as_str(), "ghp_12345678");
+        main.remove_secret("github-token");
+        assert_eq!(main.ui.get_secrets().row_count(), 0);
+
         main.ui.set_secrets(model(vec![SecretRow {
             name: "github.token".into(),
             hint: "\u{2022}\u{2022}\u{2022}\u{2022}4f2a".into(),

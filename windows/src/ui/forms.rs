@@ -72,6 +72,39 @@ pub fn build_kind(
     Ok((kind, label))
 }
 
+/// Name under which a sent secret is kept on this PC: its kind, then the user's name for it.
+/// Sending the same one again replaces it.
+pub fn stored_name(kind: &ProvisionKind, label: Option<&str>) -> String {
+    let (base, label) = match kind {
+        ProvisionKind::OpencodeApiKey => ("opencode-key", label),
+        ProvisionKind::GithubToken => ("github-token", label),
+        ProvisionKind::ClaudeApiKey => ("claude-key", label),
+        ProvisionKind::CalendarIcsUrl => ("calendar-link", label),
+        ProvisionKind::Caldav { username, .. } => ("caldav", label.or(Some(username))),
+        ProvisionKind::Generic { name } => (name.as_str(), None),
+        ProvisionKind::Unknown => ("secret", label),
+    };
+    // Only what a file name may hold; `valid_secret_name` has the rule.
+    let label: String = label
+        .unwrap_or_default()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let label = label.trim_matches('-');
+    let name = if label.is_empty() {
+        base.to_string()
+    } else {
+        format!("{base}-{label}")
+    };
+    name.chars().take(64).collect()
+}
+
 /// What to show for one phone's answer.
 pub fn status_label(status: &SecretStatus) -> String {
     match status {
@@ -244,6 +277,39 @@ mod tests {
         );
         assert!(build_kind(5, "", "", "").is_err());
         assert!(build_kind(5, "has space", "", "").is_err());
+    }
+
+    #[test]
+    fn stored_names_are_valid_file_names() {
+        let caldav = ProvisionKind::Caldav {
+            server: "https://dav.example/".to_string(),
+            username: "me@example.com".to_string(),
+        };
+        let generic = ProvisionKind::Generic {
+            name: "weather.api-key".to_string(),
+        };
+        let long = "x".repeat(64);
+        for (kind, label, expected) in [
+            (ProvisionKind::GithubToken, None, "github-token"),
+            (
+                ProvisionKind::GithubToken,
+                Some("My work"),
+                "github-token-My-work",
+            ),
+            (
+                ProvisionKind::CalendarIcsUrl,
+                Some("../\u{924}"),
+                "calendar-link-..",
+            ),
+            (caldav, None, "caldav-me-example.com"),
+            (generic, None, "weather.api-key"),
+        ] {
+            let name = stored_name(&kind, label);
+            assert_eq!(name, expected);
+            assert!(crate::secrets::valid_secret_name(&name));
+        }
+        let name = stored_name(&ProvisionKind::ClaudeApiKey, Some(&long));
+        assert!(crate::secrets::valid_secret_name(&name));
     }
 
     #[test]
