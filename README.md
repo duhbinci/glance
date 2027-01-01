@@ -4,6 +4,21 @@ Turns an Android phone into a wall display and launcher: clock, weather, world c
 
 It is an early version. Everything stays between your phone, your PC and the services you add; there is no Glance account or server.
 
+<img src="docs/screenshots/home.png" alt="Home: clock, date, weather and what comes next">
+
+<p>
+  <img src="docs/screenshots/ai-usage.png" width="49%" alt="AI Usages: limits and a week of tokens">
+  <img src="docs/screenshots/music.png" width="49%" alt="Music: what the computer plays">
+  <img src="docs/screenshots/calendar.png" width="49%" alt="Calendar">
+  <img src="docs/screenshots/world.png" width="49%" alt="World clock">
+  <img src="docs/screenshots/focus.png" width="49%" alt="Focus timer">
+  <img src="docs/screenshots/ship.png" width="49%" alt="Ship: merged pull requests and failed runs">
+  <img src="docs/screenshots/system.png" width="49%" alt="System: processor, memory, disk and network">
+  <img src="docs/screenshots/library.png" width="49%" alt="Library: downloads and the shows to come">
+</p>
+
+Drawn on a computer with made-up data.
+
 ## Install on the phone
 
 Android 7.0 or newer. Download from [the latest release](https://github.com/duhbinci/glance/releases/latest):
@@ -13,10 +28,7 @@ Android 7.0 or newer. Download from [the latest release](https://github.com/duhb
 
 Open the file, allow your browser to install apps when Android asks, and start Glance. The clock, world clock, weather and focus timer work right away. Swipe sideways to change pages and drag up from the bottom to go Home, where the button at the top right opens Settings. Double-tap an empty part of a page to keep it there: a padlock shows at the bottom and pages stop cycling until the next double tap. Later versions install from **General → Updates** there.
 
-Optional, all in Settings:
-
-- **Calendars**: Google, iCloud or another CalDAV account, or an ICS link (Outlook and Microsoft 365 can publish one).
-- **API keys**: a [GitHub fine-grained token](https://github.com/settings/personal-access-tokens) for reviews, merged pull requests and failed runs, and an OpenCode Go key for its usage. Keys are encrypted with the Android Keystore.
+Optional, in Settings: **Calendars** from Google, iCloud or another CalDAV account, or an ICS link (Outlook and Microsoft 365 can publish one). Calendars are the only logins the app asks for.
 
 ## Connect a Windows PC
 
@@ -28,9 +40,11 @@ Optional, all in Settings:
 
 If the helper does not find `adb`, set its path under **Settings…** in the tray menu.
 
+![The helper window with a pairing code](docs/screenshots/helper-pair.png)
+
 ### AI usage
 
-The helper counts the tokens, replies and sessions of Claude Code and Codex from the files they keep on your PC. Only counts and model names go to the phone. Codex limits also work without setup.
+The helper counts the tokens, replies and sessions of Claude Code, Codex and OpenCode from what they keep on your PC. Only counts and model names go to the phone. Codex and OpenCode Go limits also work without setup; for OpenCode Go the helper asks opencode.ai with the login OpenCode saved.
 
 Claude Code tells its plan limits only to its status line. To show them, download `claude-usage-tap.ps1` (`claude-usage-tap.sh` on Mac and Linux) from the release and let it pass them on, in `~/.claude/settings.json`:
 
@@ -44,6 +58,10 @@ Claude Code tells its plan limits only to its status line. To show them, downloa
 ```
 
 If you already have a status line, add its command at the end of that line; it keeps working. The limits appear after Claude Code's next reply.
+
+### GitHub
+
+Reviews, merged pull requests and failed runs come through the [GitHub CLI](https://cli.github.com): sign in once with `gh auth login` on the computer. The login stays there; only the results go to the phone.
 
 ## Connect a Mac
 
