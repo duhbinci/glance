@@ -222,7 +222,7 @@ The plan is in [docs/phonebox-port-plan.md](docs/phonebox-port-plan.md).
 - [x] Release 0.4.3 published and its files checked
 - [x] Release 0.4.4 published and its files checked
 - [x] Release 0.4.5 published and its files checked
-- [ ] Release 0.4.6 published and its files checked
+- [x] Release 0.4.6 published and its files checked
 - [ ] Fresh install from the release tried on a phone and PC that never had Glance
 
 ## GL-17: Background-thread JNI class loading
@@ -461,4 +461,4 @@ Deferred findings from the similar-bug scan; fix after GL-17/GL-18 are verified.
 - [x] Helper asks Mediarium where Sonarr or Radarr is not configured or does not answer
 - [x] Config keys, examples and docs; phone shows "Mediarium" as the source
 - [x] Mediarium key made and the new helper running on Legion
-- [ ] Library page shows its calendar and arrivals (phone)
+- [x] Library page shows its calendar and arrivals (phone)
