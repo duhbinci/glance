@@ -411,3 +411,23 @@ Deferred findings from the similar-bug scan; fix after GL-17/GL-18 are verified.
 - [ ] Helper window: Home and cities with search, clock, theme, pages, night clock, sources, refresh
 - [ ] Same page on Linux and the Mac
 - [ ] Tried with the phone (phone)
+
+## GL-36: Settings come back after a reinstall
+
+- [x] Phone sends its settings to every paired helper when they change; no keys, logins, position or update address
+- [x] Helper keeps them per phone (`phone-settings/`), also after unpairing, and finds them again by make and model
+- [x] After pairing, the phone asks before it restores them
+- [x] Older helpers and phones are left alone (`settingsBackup` in `welcome`)
+- [ ] Reinstalled and restored with the real phone and PC (phone)
+
+## GL-37: Sent secrets kept on the PC
+
+- [x] Cause found: nothing ever called `save_secret`, so "Stored secrets" was always empty
+- [x] A secret is kept, encrypted, once a phone has stored it; Remove button
+- [ ] New helper installed; a sent secret shows up in the list (user)
+
+## GL-38: Music page when a new song starts
+
+- [x] Turns to Music from any other page; not while locked, dark, touched, on an open screen or on a page held by a double tap
+- [x] Switch in Settings → Pages
+- [ ] Tried on the phone (phone)

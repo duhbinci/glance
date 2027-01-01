@@ -51,3 +51,6 @@ Both files are updated as soon as any subtask is finished.
 | GL-33 | Texts cut off after the app comes back | Built | Home showed "…" for the temperature because Slint kept old text widths. A one-line patch of its renderer fixes it; needs a new APK on the phone. |
 | GL-34 | Updating from inside the app | Built | Retrying an install or download works, and a finished download is kept. Needs an update tried on the phone. |
 | GL-35 | Settings of the phone from the helper window | Planned | Cities, Home and every other phone setting changed from the computer. |
+| GL-36 | Settings come back after a reinstall | Built | The paired computer keeps the phone's settings and offers them when it is paired again. Needs a try with the phone. |
+| GL-37 | Sent secrets kept on the PC | Built | "Stored secrets" was always empty because nothing saved them. Needs the new helper on the PC. |
+| GL-38 | Music page when a new song starts | Built | Another song on the computer turns the phone to Music unless it is locked or in use. Needs a try on the phone. |
