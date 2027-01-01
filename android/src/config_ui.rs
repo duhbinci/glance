@@ -128,6 +128,7 @@ fn apply_with(ui: &GlanceApp, settings: &AppSettings, state: &ConfigState) {
     ui.set_config_night_clock(settings.idle.night_clock);
     ui.set_config_lock_clock(settings.idle.lock_clock);
     ui.set_config_cycle_pages(settings.idle.cycle_pages);
+    ui.set_config_follow_music(settings.idle.follow_music);
     ui.set_config_cycle_every(chosen(
         &IdleSettings::SECONDS,
         &settings.idle.effective_seconds(),
@@ -244,6 +245,9 @@ pub fn attach(ui: &GlanceApp, handle: SettingsHandle) {
     });
     simple!(on_config_toggle_cycle, |settings| {
         settings.idle.cycle_pages = !settings.idle.cycle_pages;
+    });
+    simple!(on_config_toggle_follow_music, |settings| {
+        settings.idle.follow_music = !settings.idle.follow_music;
     });
     simple!(on_config_use_fixed, |settings| {
         settings.location_mode = LocationMode::Fixed;

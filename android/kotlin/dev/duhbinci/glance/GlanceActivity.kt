@@ -302,6 +302,10 @@ class GlanceActivity : NativeActivity() {
         @JvmStatic
         fun supportedAbi(): String = Build.SUPPORTED_ABIS.firstOrNull() ?: ""
 
+        /** Make and model, by which a paired computer finds the settings of this phone. */
+        @JvmStatic
+        fun deviceModel(): String = "${Build.MANUFACTURER} ${Build.MODEL}"
+
         /** Fetches a release manifest over HTTPS into a local path; empty result means success. */
         @JvmStatic
         fun fetchUpdateManifest(urlText: String, destPath: String): String =

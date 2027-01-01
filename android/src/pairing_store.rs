@@ -67,6 +67,9 @@ pub struct StoredHelper {
     pub permissions: Permissions,
     /// Per-phone credential.
     pub credential: Secret,
+    /// The user has answered whether to take the settings this helper kept, so it may keep the
+    /// current ones. False after every pairing.
+    pub settings_synced: bool,
 }
 
 impl fmt::Debug for StoredHelper {
@@ -111,6 +114,8 @@ struct HelperMetadata {
     fingerprint: String,
     addresses: Vec<String>,
     permissions: Permissions,
+    #[serde(default)]
+    settings_synced: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -183,6 +188,7 @@ impl PairingStore {
                     addresses: meta.addresses,
                     permissions: meta.permissions,
                     credential,
+                    settings_synced: meta.settings_synced,
                 }),
                 None => missing_credentials.push(meta.id),
             }
@@ -210,6 +216,7 @@ impl PairingStore {
                 fingerprint: encode_hex(&helper.fingerprint),
                 addresses: helper.addresses.clone(),
                 permissions: helper.permissions,
+                settings_synced: helper.settings_synced,
             });
             credentials.insert(helper.id.as_str().to_owned(), helper.credential.clone());
         }
@@ -330,6 +337,7 @@ mod tests {
                 actions: true,
             },
             credential: Secret::from_bytes([7; 32]),
+            settings_synced: true,
         }
     }
 

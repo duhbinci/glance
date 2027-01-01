@@ -89,6 +89,8 @@ pub struct Overlays {
     pub keys: bool,
     /// The secret-provision confirmation screen.
     pub provision: bool,
+    /// The question about restoring kept settings.
+    pub restore: bool,
     /// The configuration screen itself.
     pub config: bool,
 }
@@ -112,6 +114,8 @@ pub enum BackAction {
     CloseKeys,
     /// Decline the secret-provision confirmation screen.
     CloseProvision,
+    /// Put off the question about restoring kept settings.
+    CloseRestore,
     /// Leave the configuration screen.
     LeaveConfig,
 }
@@ -120,6 +124,8 @@ pub enum BackAction {
 pub fn back_action(overlays: Overlays) -> BackAction {
     if overlays.provision {
         BackAction::CloseProvision
+    } else if overlays.restore {
+        BackAction::CloseRestore
     } else if overlays.permissions {
         BackAction::ClosePermissions
     } else if overlays.logs {
@@ -158,6 +164,7 @@ fn overlays(ui: &GlanceApp) -> Overlays {
         calendar_accounts: ui.get_calendar_accounts_open(),
         keys: ui.get_keys_open(),
         provision: ui.get_provision_open(),
+        restore: ui.get_restore_open(),
         config: ui.get_config_open(),
     }
 }
@@ -239,6 +246,8 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> LaunchRuntime {
                         ui.set_keys_open(false);
                     }
                     BackAction::CloseProvision => ui.invoke_provision_decline(),
+                    // Not an answer: the computer asks again when it next connects.
+                    BackAction::CloseRestore => ui.set_restore_open(false),
                     BackAction::LeaveConfig => {
                         if !ui.invoke_config_back() {
                             leave(&ui, &from_launcher);
@@ -374,6 +383,7 @@ mod tests {
             calendar_accounts: true,
             keys: true,
             provision: true,
+            restore: false,
             config: true,
         };
         assert_eq!(back_action(all), BackAction::CloseProvision);
@@ -412,6 +422,11 @@ mod tests {
             ..rest
         };
         assert_eq!(back_action(rest), BackAction::LeaveConfig);
+        let restore = Overlays {
+            restore: true,
+            ..Overlays::default()
+        };
+        assert_eq!(back_action(restore), BackAction::CloseRestore);
         assert_eq!(back_action(Overlays::default()), BackAction::Nothing);
     }
 

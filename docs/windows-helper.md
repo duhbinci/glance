@@ -231,6 +231,23 @@ writes a picture of every page to that folder.
 - Pairing to `127.0.0.1:<port>` must work with the existing typed pairing (loopback address
   allowed). If the address parser rejects loopback, allow it.
 
+## Settings kept for a phone
+
+A helper whose `welcome` has `"settingsBackup": true` keeps the phone's settings, so that they
+survive a reinstall. The phone must not send `settings_backup` to any other helper: older ones
+close the connection on it.
+
+- Phone → helper `{"type":"settings_backup","device":"Xiaomi 211033MI","settings":{…}}` keeps them
+  (an object of at most 12 KiB) in `phone-settings/<phone id>.json`. The file outlives the pairing;
+  the newest 64 are kept.
+- The same message without `settings` asks for them. The helper answers
+  `{"type":"settings_offer","settings":{…},"savedAt":1798675800}` with the newest ones of that make
+  and model, leaving out other phones that are connected, or without `settings` when it has none.
+- After every pairing the phone asks first and sends nothing until the user chose **Restore** or
+  **Keep current**, so a new install cannot replace what was kept.
+- Never included: API keys, calendar accounts, pairings, the phone's position and the address
+  updates come from. The phone ignores the last two in an offer as well.
+
 ## Provisioning secrets to the phone (provision)
 
 The user, at the PC, sends an API key, token, calendar URL or CalDAV login to a paired phone from
@@ -278,6 +295,10 @@ Phone → helper:
 send are ignored. Old phones decode `provision` as `ServerMessage::Unknown` and ignore it; the
 helper then reports `NoAnswer` after 120 s (`PROVISION_TIMEOUT`). A phone only sends
 `provision_result` to a helper that sent `provision`, so old helpers never see it.
+
+Once a phone has stored the value, the tray app keeps a copy under the data folder
+(`secrets\<name>.dpapi`, encrypted with DPAPI for the Windows account). **Stored secrets** lists
+and removes them.
 
 ### Helper API (for the tray app)
 

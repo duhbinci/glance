@@ -8,6 +8,7 @@ license.workspace = true
 glance-protocol.workspace = true
 futures-util.workspace = true
 rustls.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
@@ -18,7 +19,6 @@ tokio-tungstenite.workspace = true
 glance-helper-core.workspace = true
 getrandom.workspace = true
 rcgen.workspace = true
-serde_json.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 

@@ -49,6 +49,29 @@ pub fn supported_abi() -> String {
     }
 }
 
+/// Make and model, such as "Xiaomi 211033MI", by which a paired computer finds the settings it
+/// kept for this phone.
+pub fn device_model() -> String {
+    #[cfg(target_os = "android")]
+    let name = android_no_arg_string("deviceModel").unwrap_or_default();
+    #[cfg(not(target_os = "android"))]
+    let name = "Glance preview".to_owned();
+    bounded_model(&name)
+}
+
+/// A name the protocol accepts: 1 to 64 characters without control characters.
+fn bounded_model(name: &str) -> String {
+    let name: String = name.chars().filter(|c| !c.is_control()).collect();
+    let name: String = name.trim().chars().take(64).collect();
+    let name = name.trim();
+    if name.is_empty() {
+        "Android phone"
+    } else {
+        name
+    }
+    .to_owned()
+}
+
 fn compile_time_abi() -> &'static str {
     #[cfg(target_arch = "aarch64")]
     {
@@ -161,6 +184,12 @@ fn read_no_arg_string(method: &'static str) -> Result<String, String> {
                 jni::jni_sig!("()Ljava/lang/String;"),
                 &[],
             )?,
+            "deviceModel" => env.call_static_method(
+                class,
+                jni::jni_str!("deviceModel"),
+                jni::jni_sig!("()Ljava/lang/String;"),
+                &[],
+            )?,
             _ => env.call_static_method(
                 class,
                 jni::jni_str!("supportedAbi"),
@@ -183,7 +212,11 @@ fn read_no_arg_string(method: &'static str) -> Result<String, String> {
 /// the activity instance, and an empty path would send app data into a relative folder.
 #[cfg(target_os = "android")]
 fn android_no_arg_string(method: &'static str) -> Result<String, String> {
-    let attempts = if method == "supportedAbi" { 1 } else { 300 };
+    let attempts = if matches!(method, "supportedAbi" | "deviceModel") {
+        1
+    } else {
+        300
+    };
     for attempt in 0..attempts {
         let value = read_no_arg_string(method)?;
         if !value.is_empty() || attempt + 1 == attempts {
@@ -319,5 +352,13 @@ mod tests {
         let path = std::env::temp_dir().join("glance-platform-test.apk");
         assert!(download_artifact("https://example.invalid/a.apk", &path).is_err());
         assert!(install_apk(&path).is_err());
+    }
+
+    #[test]
+    fn model_names_fit_the_protocol() {
+        assert_eq!(bounded_model(" Xiaomi 211033MI\n"), "Xiaomi 211033MI");
+        assert_eq!(bounded_model(" \t"), "Android phone");
+        assert_eq!(bounded_model(&"x".repeat(80)).len(), 64);
+        assert_eq!(device_model(), "Glance preview");
     }
 }

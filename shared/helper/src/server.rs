@@ -25,7 +25,7 @@ use tokio_tungstenite::{WebSocketStream, accept_async_with_config};
 
 use crate::module::{Hub, HubError, Module, ModuleContext};
 use crate::pairing::{PairFailure, PairingHandle, PairingManager, PairingOpenError};
-use crate::state::{HelperIdentity, MAX_PHONES, StateError, Store, StoredPhone};
+use crate::state::{HelperIdentity, MAX_PHONES, SettingsBackup, StateError, Store, StoredPhone};
 
 /// Default number of signed-in connections.
 pub const DEFAULT_MAX_SIGNED_IN: usize = 32;
@@ -1185,6 +1185,7 @@ async fn handle_hello(
         helper: helper_info(inner),
         modules: inner.hub.modules_info(),
         permissions: phone.permissions,
+        settings_backup: true,
     };
     send_server(ws, &welcome).await?;
 
@@ -1280,6 +1281,9 @@ async fn run_signed_in(
                                     let _ = reply.send(outcome);
                                 }
                             }
+                            ClientMessage::SettingsBackup { device, settings } => {
+                                handle_settings(ws, phone, inner, device, settings).await?;
+                            }
                             _ => return Err(()),
                         }
                     }
@@ -1356,6 +1360,42 @@ async fn run_signed_in(
             }
         }
     }
+}
+
+/// Keeps the settings a phone sends, or offers the ones kept for its model.
+async fn handle_settings(
+    ws: &mut WsServerStream,
+    phone: &StoredPhone,
+    inner: &Arc<Inner>,
+    device: String,
+    settings: Option<serde_json::Value>,
+) -> Result<(), ()> {
+    if let Some(settings) = settings {
+        let backup = SettingsBackup {
+            phone: phone.id.clone(),
+            device,
+            saved_at: unix_now(),
+            settings,
+        };
+        if let Err(error) = inner.store.save_settings(&backup) {
+            tracing::error!(phone = %phone.id, error = %error, "could not keep phone settings");
+        }
+        return Ok(());
+    }
+    let found = inner.store.find_settings(&device, |id| {
+        id != &phone.id && inner.registry.is_connected(id)
+    });
+    let found = match found {
+        Ok(found) => found,
+        Err(error) => {
+            // No answer: saying there are none would let the phone replace them.
+            tracing::error!(phone = %phone.id, error = %error, "could not read phone settings");
+            return Ok(());
+        }
+    };
+    let (settings, saved_at) =
+        found.map_or((None, 0), |backup| (Some(backup.settings), backup.saved_at));
+    send_server(ws, &ServerMessage::SettingsOffer { settings, saved_at }).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2190,6 +2230,88 @@ mod tests {
                 reason: RefusedReason::BadCredential
             }
         ));
+
+        helper.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_phone_paired_again_is_offered_its_settings() {
+        async fn sign_in(helper: &HelperHandle, cert_der: &[u8]) -> ClientWs {
+            let addr = helper.local_addrs()[0];
+            let pairing = helper
+                .open_pairing(Permissions::default(), vec![addr.to_string()])
+                .unwrap();
+            let proof = pairing
+                .offer()
+                .code
+                .phone_proof(&pairing.offer().fingerprint);
+            let mut ws = connect(addr, cert_der).await;
+            let pair = ClientMessage::Pair {
+                min_protocol: 1,
+                max_protocol: 1,
+                device_name: "Glance".to_string(),
+                proof,
+            };
+            send(&mut ws, &pair).await;
+            let ServerMessage::Paired { credential, .. } = recv(&mut ws).await else {
+                panic!("expected paired");
+            };
+            let mut ws = connect(addr, cert_der).await;
+            let hello = ClientMessage::Hello {
+                min_protocol: 1,
+                max_protocol: 1,
+                credential,
+                topics: Vec::new(),
+            };
+            send(&mut ws, &hello).await;
+            assert!(matches!(
+                recv(&mut ws).await,
+                ServerMessage::Welcome {
+                    settings_backup: true,
+                    ..
+                }
+            ));
+            ws
+        }
+        async fn ask(ws: &mut ClientWs) -> Option<serde_json::Value> {
+            let message = ClientMessage::SettingsBackup {
+                device: "Xiaomi 211033MI".to_string(),
+                settings: None,
+            };
+            send(ws, &message).await;
+            match recv(ws).await {
+                ServerMessage::SettingsOffer { settings, .. } => settings,
+                other => panic!("expected an offer, got {other:?}"),
+            }
+        }
+
+        let dir = temp_dir();
+        let helper = start_helper(&dir, Vec::new()).await;
+        let cert_der = std::fs::read(dir.join("cert.der")).unwrap();
+        let settings = serde_json::json!({"schema": 3, "theme": "dusk"});
+
+        let mut first = sign_in(&helper, &cert_der).await;
+        assert_eq!(ask(&mut first).await, None);
+        let keep = ClientMessage::SettingsBackup {
+            device: "Xiaomi 211033MI".to_string(),
+            settings: Some(settings.clone()),
+        };
+        send(&mut first, &keep).await;
+        assert_eq!(ask(&mut first).await, Some(settings.clone()));
+
+        // Another phone of the same model does not get them while the first is connected.
+        let mut second = sign_in(&helper, &cert_der).await;
+        assert_eq!(ask(&mut second).await, None);
+
+        drop(first);
+        for _ in 0..100 {
+            if helper.status().connected_phones == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(ask(&mut second).await, Some(settings));
 
         helper.shutdown().await;
         let _ = std::fs::remove_dir_all(&dir);

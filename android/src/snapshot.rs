@@ -259,6 +259,9 @@ fn preview_states(ui: &GlanceApp, states: &str, now: glance_core::Timestamp) {
         if state.trim() == "provision" {
             crate::provision_ui::preview(ui);
         }
+        if state.trim() == "restore" {
+            crate::restore_ui::preview(ui);
+        }
         if state.trim() == "overcast" {
             ui.set_home_mood("overcast".into());
         }

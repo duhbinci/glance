@@ -130,6 +130,8 @@ pub struct Welcome {
     pub modules: Vec<Module>,
     /// Permissions for this phone.
     pub permissions: Permissions,
+    /// The helper keeps settings; see [`Connection::settings_backup`].
+    pub settings_backup: bool,
 }
 
 /// One live signed-in WebSocket connection.
@@ -514,6 +516,7 @@ async fn connect_attempt(
                         helper,
                         modules,
                         permissions,
+                        settings_backup,
                     } => {
                         let local_origin = tokio::time::Instant::now();
                         let mut clock = ClockEstimate::default();
@@ -526,6 +529,7 @@ async fn connect_attempt(
                                 helper,
                                 modules,
                                 permissions,
+                                settings_backup,
                             },
                             clock,
                             local_origin,
@@ -609,6 +613,28 @@ impl Connection {
                 ok: false,
                 error: Some(reason.chars().take(256).collect()),
             },
+        };
+        let text = encode_client(&message).map_err(|_| ClientError::Protocol)?;
+        timeout(SEND_LIMIT, self.ws.send(Message::Text(text.into())))
+            .await
+            .map_err(|_| ClientError::Unreachable)?
+            .map_err(|_| ClientError::Unreachable)
+    }
+
+    /// Keeps `settings` on the helper, or with `None` asks for the ones it kept, which it
+    /// answers with [`ServerMessage::SettingsOffer`]. Sends nothing to a helper that does not
+    /// know the message, since it would close the connection.
+    pub async fn settings_backup(
+        &mut self,
+        device: &str,
+        settings: Option<serde_json::Value>,
+    ) -> Result<(), ClientError> {
+        if !self.welcome.settings_backup {
+            return Ok(());
+        }
+        let message = ClientMessage::SettingsBackup {
+            device: device.to_owned(),
+            settings,
         };
         let text = encode_client(&message).map_err(|_| ClientError::Protocol)?;
         timeout(SEND_LIMIT, self.ws.send(Message::Text(text.into())))
@@ -1772,6 +1798,7 @@ mod tests {
                 },
                 modules: Vec::new(),
                 permissions: view_only(),
+                settings_backup: false,
             },
             clock: ClockEstimate::default(),
             local_origin: tokio::time::Instant::now(),

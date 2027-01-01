@@ -22,6 +22,8 @@ pub const MIN_PROTOCOL_VERSION: u16 = 1;
 pub const MAX_CLIENT_BYTES: usize = 16 * 1024;
 /// Maximum encoded server message size in bytes.
 pub const MAX_SERVER_BYTES: usize = 256 * 1024;
+/// Largest settings backup, as compact JSON. Leaves room for the rest of a client message.
+pub const MAX_SETTINGS_BACKUP_BYTES: usize = 12 * 1024;
 /// How long a command remains valid after the phone sends it.
 pub const COMMAND_LIFETIME_MS: u64 = 5_000;
 /// Extra allowance for clock-estimate error when checking a deadline.
@@ -321,6 +323,15 @@ pub enum ClientMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
+    /// Keeps the phone's settings on the helper, or asks for the ones kept earlier. Only sent
+    /// to helpers whose `welcome` has `settingsBackup`. Never carries keys or logins.
+    SettingsBackup {
+        /// Make and model, so that the helper can find them again after a reinstall.
+        device: String,
+        /// The settings to keep. Without them the helper answers with `settings_offer`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        settings: Option<serde_json::Value>,
+    },
 }
 
 /// Messages sent by the helper.
@@ -341,6 +352,9 @@ pub enum ServerMessage {
         /// Permissions for this phone.
         #[serde(default)]
         permissions: Permissions,
+        /// The helper understands `settings_backup`. Older ones close the connection on it.
+        #[serde(rename = "settingsBackup", default, skip_serializing_if = "is_false")]
+        settings_backup: bool,
     },
     /// Successful pairing with a new credential.
     Paired {
@@ -401,6 +415,15 @@ pub enum ServerMessage {
         #[serde(rename = "requiresConfirmation", default = "default_true")]
         requires_confirmation: bool,
     },
+    /// Answer to a `settings_backup` without settings.
+    SettingsOffer {
+        /// The newest settings kept for this kind of phone, if there are any.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        settings: Option<serde_json::Value>,
+        /// Unix seconds when they were kept.
+        #[serde(rename = "savedAt", default)]
+        saved_at: u64,
+    },
     /// A server message type added after this protocol version.
     #[serde(other)]
     Unknown,
@@ -408,6 +431,10 @@ pub enum ServerMessage {
 
 fn default_true() -> bool {
     true
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 /// Reason a helper refused a connection.
@@ -462,6 +489,9 @@ pub enum DecodeError {
     /// Provision item or value is invalid or too large.
     #[error("invalid provision item")]
     InvalidProvision,
+    /// A settings backup is not an object or is too large.
+    #[error("invalid settings backup")]
+    InvalidSettings,
 }
 
 /// Decodes and validates one client message.
@@ -520,6 +550,22 @@ fn validate_client(message: &ClientMessage) -> Result<(), DecodeError> {
             }
             _ => Ok(()),
         },
+        ClientMessage::SettingsBackup { device, settings } => {
+            validate_name(device)?;
+            validate_settings(settings.as_ref())
+        }
+    }
+}
+
+/// Settings are a bounded JSON object; what is in them is up to the phone.
+fn validate_settings(settings: Option<&serde_json::Value>) -> Result<(), DecodeError> {
+    match settings {
+        Some(value)
+            if !value.is_object() || value.to_string().len() > MAX_SETTINGS_BACKUP_BYTES =>
+        {
+            Err(DecodeError::InvalidSettings)
+        }
+        _ => Ok(()),
     }
 }
 
@@ -560,6 +606,7 @@ fn validate_server(message: &ServerMessage) -> Result<(), DecodeError> {
             }
             Ok(())
         }
+        ServerMessage::SettingsOffer { settings, .. } => validate_settings(settings.as_ref()),
         ServerMessage::Unknown => Ok(()),
     }
 }
@@ -692,6 +739,7 @@ mod tests {
                     label: "Refresh".to_string(),
                 }],
             }],
+            settings_backup: false,
             permissions: permissions(),
         };
         assert_eq!(
@@ -783,6 +831,7 @@ mod tests {
                 helper: helper_info(),
                 modules: Vec::new(),
                 permissions: Permissions::default(),
+                settings_backup: false,
             },
             ServerMessage::Paired {
                 credential: secret(),
@@ -905,6 +954,7 @@ mod tests {
             helper: helper_info(),
             modules,
             permissions: permissions(),
+            settings_backup: false,
         };
         assert!(encode_server(&welcome(vec![module("a".repeat(64)); 64])).is_ok());
         assert_eq!(
@@ -937,6 +987,7 @@ mod tests {
                 version,
             },
             modules: Vec::new(),
+            settings_backup: false,
             permissions: permissions(),
         };
         assert!(encode_server(&helper_version("v".repeat(32))).is_ok());
@@ -1096,5 +1147,46 @@ mod tests {
         let debug = format!("{message:?}");
         assert!(!debug.contains("0123-4567-89AB"));
         assert!(debug.contains("Proof(..)"));
+    }
+
+    #[test]
+    fn settings_backups_round_trip_and_stay_bounded() {
+        let settings = serde_json::json!({"schema": 3, "theme": "dusk"});
+        let backup = |device: &str, settings| ClientMessage::SettingsBackup {
+            device: device.to_string(),
+            settings,
+        };
+        let text = encode_client(&backup("Xiaomi 211033MI", Some(settings.clone()))).unwrap();
+        assert!(matches!(
+            decode_client(&text).unwrap(),
+            ClientMessage::SettingsBackup { settings: Some(value), .. } if value == settings
+        ));
+        assert_eq!(
+            encode_client(&backup("Phone", None)).unwrap(),
+            r#"{"type":"settings_backup","device":"Phone"}"#
+        );
+        let large = serde_json::json!({"x": "a".repeat(MAX_SETTINGS_BACKUP_BYTES)});
+        for bad in [large, serde_json::json!("text")] {
+            assert_eq!(
+                encode_client(&backup("Phone", Some(bad))),
+                Err(DecodeError::InvalidSettings)
+            );
+        }
+        assert_eq!(
+            encode_client(&backup("", None)),
+            Err(DecodeError::InvalidName)
+        );
+    }
+
+    #[test]
+    fn a_welcome_from_an_older_helper_has_no_settings_backup() {
+        let text = r#"{"type":"welcome","protocol":1,"clockMs":1,"helper":{"id":"h1","name":"PC","version":"0.4.4"},"modules":[]}"#;
+        assert!(matches!(
+            decode_server(text).unwrap(),
+            ServerMessage::Welcome {
+                settings_backup: false,
+                ..
+            }
+        ));
     }
 }

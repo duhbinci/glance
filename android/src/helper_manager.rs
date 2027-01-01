@@ -20,6 +20,7 @@ use glance_protocol::{
     CLIENT_HELLO_TOPICS, HelperInfo, Ident, PROVISION_SCHEMA, PairingOffer, Permissions,
     RefusedReason, Secret, ServerMessage, Topic, is_valid_provision_value,
 };
+use serde_json::Value;
 use tokio::sync::{mpsc, watch};
 use tokio::task::AbortHandle;
 use tokio::time::sleep;
@@ -72,6 +73,7 @@ enum Command {
     Shortcut(String),
     Sources(SourceSettings),
     Refresh,
+    RestoreAnswered(String),
     Shutdown,
 }
 
@@ -90,6 +92,8 @@ struct HelperSlot {
     credential: Option<Secret>,
     status: ConnectionState,
     data: ServerData,
+    /// See [`StoredHelper::settings_synced`].
+    settings_synced: bool,
     /// Sends helper command actions to the live connection, while connected.
     actions: Option<mpsc::UnboundedSender<(Ident, Ident)>>,
 }
@@ -104,6 +108,7 @@ impl HelperSlot {
             addresses: stored.addresses,
             permissions: stored.permissions,
             credential: Some(stored.credential),
+            settings_synced: stored.settings_synced,
             status: ConnectionState::Offline {
                 message: "Connecting…".to_owned(),
             },
@@ -122,6 +127,7 @@ impl HelperSlot {
             addresses: Vec::new(),
             permissions: Permissions::default(),
             credential: None,
+            settings_synced: false,
             status: ConnectionState::CredentialMissing,
             data: ServerData::default(),
             actions: None,
@@ -144,6 +150,7 @@ impl HelperSlot {
             addresses,
             permissions,
             credential: Some(credential),
+            settings_synced: false,
             status: ConnectionState::Offline {
                 message: "Connecting…".to_owned(),
             },
@@ -161,6 +168,7 @@ impl HelperSlot {
             addresses: self.addresses.clone(),
             permissions: self.permissions,
             credential,
+            settings_synced: self.settings_synced,
         })
     }
 
@@ -195,6 +203,23 @@ struct ManagerState {
     provisions: VecDeque<ProvisionRequest>,
     /// Provisions queued, on screen or being answered; capped at [`MAX_PENDING_PROVISIONS`].
     provision_in_flight: Arc<AtomicUsize>,
+    /// The phone's settings as the paired helpers should keep them; `None` until known.
+    backup: watch::Sender<Option<Value>>,
+    /// Kept settings waiting for the UI thread to ask about them.
+    restores: Vec<RestoreOffer>,
+}
+
+/// Settings a helper kept for this phone before it was paired again.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RestoreOffer {
+    /// Id of the helper that kept them.
+    pub helper_id: String,
+    /// Display name of that helper.
+    pub helper_name: String,
+    /// Unix seconds when they were kept.
+    pub saved_at: u64,
+    /// The settings, not yet checked.
+    pub settings: Value,
 }
 
 /// Most provisions that may be waiting for an answer at once; extras are declined as busy.
@@ -493,6 +518,28 @@ impl ManagerHandle {
         lock_state(&self.shared).provisions.drain(..).collect()
     }
 
+    /// Sets what the paired helpers keep of the settings. Sent to them only when it changed.
+    pub fn set_backup(&self, settings: Value) {
+        lock_state(&self.shared).backup.send_if_modified(|kept| {
+            let changed = kept.as_ref() != Some(&settings);
+            if changed {
+                *kept = Some(settings);
+            }
+            changed
+        });
+    }
+
+    /// Takes the settings offered since the last call. Answer each with
+    /// [`Self::restore_answered`]; until then that helper keeps what it has.
+    pub fn take_restores(&self) -> Vec<RestoreOffer> {
+        std::mem::take(&mut lock_state(&self.shared).restores)
+    }
+
+    /// The user took or refused the settings of this helper, which now keeps the current ones.
+    pub fn restore_answered(&self, id: impl Into<String>) -> bool {
+        self.send(Command::RestoreAnswered(id.into()))
+    }
+
     /// Builds a current UI snapshot.
     pub fn snapshot(&self) -> ManagerSnapshot {
         let state = lock_state(&self.shared);
@@ -786,6 +833,8 @@ impl HelperManager {
             discovered: Vec::new(),
             provisions: VecDeque::new(),
             provision_in_flight: Arc::new(AtomicUsize::new(0)),
+            backup: watch::channel(None).0,
+            restores: Vec::new(),
         }));
         let (sender, commands) = mpsc::unbounded_channel();
         let handle = ManagerHandle {
@@ -993,6 +1042,7 @@ async fn run_supervisor(
                                 }
                                 state.discovered.retain(|helper| helper.id != id);
                                 state.provisions.retain(|request| request.helper_id != id);
+                                state.restores.retain(|offer| offer.helper_id != id);
                                 if state.slots.is_empty() {
                                     state.pairing.status = "No helpers paired".to_owned();
                                 } else {
@@ -1038,6 +1088,9 @@ async fn run_supervisor(
                     }
                     Command::Sources(sources) => {
                         lock_state(&shared).sources = sources;
+                    }
+                    Command::RestoreAnswered(id) => {
+                        mark_settings_synced(&store, &shared, &id);
                     }
                     Command::Refresh => {
                         if last_refresh.is_some_and(|at| at.elapsed() < REFRESH_COOLDOWN) {
@@ -1314,6 +1367,47 @@ fn merge_addresses(saved: &[String], discovered: &[String]) -> Vec<String> {
     merged
 }
 
+/// Lets a helper keep the current settings from now on, and sends them to it.
+fn mark_settings_synced(store: &PairingStore, shared: &Arc<Mutex<ManagerState>>, id: &str) {
+    {
+        let mut state = lock_state(shared);
+        let Some(slot) = state.slots.iter_mut().find(|slot| slot.id.as_str() == id) else {
+            return;
+        };
+        slot.settings_synced = true;
+    }
+    persist_state(store, shared);
+    // Wakes the connection, which sends them now that it may.
+    lock_state(shared).backup.send_modify(|_| {});
+}
+
+/// What to send a helper about the settings: the current ones once it may keep them, else
+/// (`Some(None)`) a question for the ones it has. Nothing while they are not known.
+fn settings_message(shared: &Arc<Mutex<ManagerState>>, id: &Ident) -> Option<Option<Value>> {
+    let state = lock_state(shared);
+    let slot = state.slots.iter().find(|slot| &slot.id == id)?;
+    let current = state.backup.borrow().clone()?;
+    Some(slot.settings_synced.then_some(current))
+}
+
+/// Hands kept settings to the UI. An offer repeated after a reconnect replaces the earlier one.
+fn queue_restore(shared: &Arc<Mutex<ManagerState>>, id: &Ident, settings: Value, saved_at: u64) {
+    let mut state = lock_state(shared);
+    let Some(slot) = state.slots.iter().find(|slot| &slot.id == id) else {
+        return;
+    };
+    let offer = RestoreOffer {
+        helper_id: id.as_str().to_owned(),
+        helper_name: slot.name.clone(),
+        saved_at,
+        settings,
+    };
+    state
+        .restores
+        .retain(|old| old.helper_id != offer.helper_id);
+    state.restores.push(offer);
+}
+
 fn persist_state(store: &PairingStore, shared: &Arc<Mutex<ManagerState>>) {
     let (stored, selected) = {
         let state = lock_state(shared);
@@ -1552,6 +1646,10 @@ async fn run_worker(
         let (action_sender, mut action_receiver) = mpsc::unbounded_channel::<(Ident, Ident)>();
         let (answer_sender, mut answer_receiver) = mpsc::unbounded_channel::<ProvisionAnswer>();
         set_actions(&shared, &id, Some(action_sender));
+        let device = crate::platform::device_model();
+        let mut backup = lock_state(&shared).backup.subscribe();
+        // Sent once at the start of every connection, then whenever they change.
+        backup.mark_changed();
         let mut terminal = false;
         let mut reconnect_now = false;
         loop {
@@ -1568,8 +1666,22 @@ async fn run_worker(
                         break;
                     }
                 }
+                Ok(()) = backup.changed() => {
+                    if let Some(message) = settings_message(&shared, &id)
+                        && let Err(ClientError::Unreachable) =
+                            connection.settings_backup(&device, message).await
+                    {
+                        break;
+                    }
+                }
                 message = connection.next() => {
                     match message {
+                        Ok(Some(ServerMessage::SettingsOffer { settings, saved_at })) => {
+                            match settings {
+                                Some(settings) => queue_restore(&shared, &id, settings, saved_at),
+                                None => mark_settings_synced(&store, &shared, id.as_str()),
+                            }
+                        }
                         Ok(Some(message @ ServerMessage::Provision { .. })) => {
                             if let Ok(event) = ProvisionEvent::from_message(message)
                                 && let Some((provision_id, reason)) =
@@ -1727,6 +1839,8 @@ mod tests {
             discovered: Vec::new(),
             provisions: VecDeque::new(),
             provision_in_flight: Arc::new(AtomicUsize::new(0)),
+            backup: watch::channel(None).0,
+            restores: Vec::new(),
         }));
         let helper = Ident::parse("pc").unwrap();
         let (answers, mut received) = mpsc::unbounded_channel::<ProvisionAnswer>();
@@ -1865,6 +1979,7 @@ mod tests {
                 actions: false,
             },
             credential: Secret::from_bytes([9; 32]),
+            settings_synced: true,
         };
         pairing_store
             .save(&[helper], Some("h0123456789abcdef"))
@@ -2034,6 +2149,7 @@ mod tests {
                 module(vec![topic("media"), topic("docker")]),
             ],
             permissions: Permissions::default(),
+            settings_backup: false,
         };
         assert_eq!(
             collect_topics(&welcome),
@@ -2057,6 +2173,7 @@ mod tests {
             addresses: Vec::new(),
             permissions: Permissions::default(),
             credential: Secret::from_bytes([9; 32]),
+            settings_synced: true,
         }
     }
 
@@ -2320,6 +2437,99 @@ mod tests {
         runtime.block_on(helper.shutdown());
     }
 
+    #[test]
+    fn a_reinstalled_app_gets_its_settings_back_from_the_helper() {
+        let dir = TempDir::new();
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let config = glance_helper_core::HelperConfig {
+            data_dir: dir.0.join("helper"),
+            name: "Test helper".to_owned(),
+            version: "0.1.0".to_owned(),
+            listen: vec!["127.0.0.1:0".parse().unwrap()],
+            max_signed_in: 4,
+            max_pending: 4,
+            max_pending_per_peer: 4,
+            announce: false,
+        };
+        let helper = runtime
+            .block_on(glance_helper_core::Helper::start(config, Vec::new()))
+            .unwrap();
+        let address = helper.local_addrs()[0].to_string();
+        let install = |name: &str| {
+            let secrets = crate::secret_store::default_secret_store(&dir.0.join(name));
+            let store = Arc::new(PairingStore::new(dir.0.join(name), secrets));
+            let manager =
+                HelperManager::start_without_discovery(store, "Glance".to_owned()).unwrap();
+            let pairing = helper
+                .open_pairing(Permissions::default(), vec![address.clone()])
+                .unwrap();
+            assert!(
+                manager
+                    .handle()
+                    .pair_typed(address.clone(), pairing.offer().code.display())
+            );
+            // The code closes when the pairing handle goes.
+            (manager, pairing)
+        };
+        let synced = |handle: &ManagerHandle| {
+            lock_state(&handle.shared)
+                .slots
+                .first()
+                .is_some_and(|slot| slot.settings_synced)
+        };
+        let kept = || {
+            let files = std::fs::read_dir(dir.0.join("helper/phone-settings"));
+            files.map_or_else(
+                |_| String::new(),
+                |files| {
+                    files
+                        .flatten()
+                        .filter_map(|file| std::fs::read_to_string(file.path()).ok())
+                        .collect()
+                },
+            )
+        };
+
+        // A first pairing finds nothing, keeps the settings and follows their changes.
+        let (first, _first_code) = install("first");
+        first
+            .handle()
+            .set_backup(serde_json::json!({"theme": "day"}));
+        wait_until(|| synced(&first.handle()) && kept().contains("day"));
+        assert!(first.handle().take_restores().is_empty());
+        first
+            .handle()
+            .set_backup(serde_json::json!({"theme": "dusk"}));
+        wait_until(|| kept().contains("dusk"));
+        drop(first);
+        wait_until(|| helper.status().connected_phones == 0);
+
+        // The app is installed again: the defaults must not replace what was kept.
+        let (second, _second_code) = install("second");
+        let handle = second.handle();
+        handle.set_backup(serde_json::json!({"theme": "auto"}));
+        let offers = std::cell::RefCell::new(Vec::new());
+        wait_until(|| {
+            offers.borrow_mut().extend(handle.take_restores());
+            !offers.borrow().is_empty()
+        });
+        let offer = offers.borrow()[0].clone();
+        assert_eq!(offer.settings, serde_json::json!({"theme": "dusk"}));
+        assert_eq!(offer.helper_name, "Test helper");
+        assert!(!synced(&handle) && !kept().contains("auto"));
+
+        handle.set_backup(serde_json::json!({"theme": "night"}));
+        assert!(handle.restore_answered(offer.helper_id));
+        wait_until(|| synced(&handle) && kept().contains("night"));
+        drop(second);
+        runtime.block_on(helper.shutdown());
+    }
+
+    #[track_caller]
     fn wait_until<F: Fn() -> bool>(predicate: F) {
         let start = std::time::Instant::now();
         while !predicate() {

@@ -28,6 +28,7 @@ pub mod platform;
 pub mod provision_ui;
 pub mod qr;
 pub mod remote;
+pub mod restore_ui;
 pub mod ridge;
 pub mod runtime;
 pub mod sample;

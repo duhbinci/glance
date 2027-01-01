@@ -405,6 +405,8 @@ pub struct IdleSettings {
     pub cycle_seconds: u32,
     /// Page id to stay on instead of cycling; empty for none.
     pub stay_on: String,
+    /// Turns to the Music page when another song starts on the computer.
+    pub follow_music: bool,
 }
 
 impl Default for IdleSettings {
@@ -415,6 +417,7 @@ impl Default for IdleSettings {
             cycle_pages: true,
             cycle_seconds: 15,
             stay_on: String::new(),
+            follow_music: true,
         }
     }
 }
@@ -617,6 +620,35 @@ impl AppSettings {
         self.home_place = place;
         self.location_mode = LocationMode::Fixed;
         true
+    }
+}
+
+impl AppSettings {
+    /// The settings to keep on a paired computer. Without the phone's position and without the
+    /// address updates come from, which a computer must not be able to change.
+    pub fn to_backup(&self) -> Result<Value, SettingsError> {
+        let invalid = |error: serde_json::Error| SettingsError::InvalidFormat {
+            message: bounded(&error.to_string()),
+        };
+        let mut value: Value = serde_json::from_slice(&render_settings(self)?).map_err(invalid)?;
+        if let Some(object) = value.as_object_mut() {
+            object.remove("current_location");
+            object.insert(
+                "updates".to_owned(),
+                json!({ "auto_check": self.updates.auto_check }),
+            );
+        }
+        Ok(value)
+    }
+
+    /// These settings with everything a backup holds put back. The phone keeps its own position
+    /// and update address whatever the backup says.
+    pub fn with_backup(&self, backup: &Value) -> Result<Self, SettingsError> {
+        let (mut restored, _) = parse_settings(backup.to_string().as_bytes())?;
+        restored.current_location = self.current_location;
+        restored.updates.manifest_url = self.updates.manifest_url.clone();
+        restored.updates.last_checked = self.updates.last_checked.clone();
+        Ok(restored)
     }
 }
 
@@ -1265,5 +1297,33 @@ mod tests {
         let store = SettingsStore::open(&dir).unwrap();
         assert_eq!(store.settings().pages, PageSettings::default());
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn backup_restores_choices_but_not_position_or_update_address() {
+        let mut old = AppSettings::default();
+        old.clock.nepali_digits = true;
+        old.theme = ThemeChoice::Dusk;
+        old.places = default_places();
+        old.location_mode = LocationMode::Current;
+        old.pages.toggle_hidden("music");
+        old.sources.music = "h1".to_owned();
+        old.updates.auto_check = false;
+        old.updates.manifest_url = "https://old.example/manifest.json".to_owned();
+        old.current_location = Some(GeoPoint::rounded(27.7, 85.3));
+        let mut backup = old.to_backup().unwrap();
+        let text = backup.to_string();
+        assert!(!text.contains("old.example") && !text.contains("current_location"));
+
+        // Even a changed backup cannot move the update address.
+        backup["updates"]["manifest_url"] = json!("https://evil.example/manifest.json");
+        let fresh = AppSettings::default();
+        let restored = fresh.with_backup(&backup).unwrap();
+        assert_eq!(restored.updates.manifest_url, DEFAULT_MANIFEST_URL);
+        assert_eq!(restored.current_location, None);
+        assert_eq!(restored.to_backup().unwrap(), old.to_backup().unwrap());
+
+        assert!(fresh.with_backup(&json!({"theme": "dusk"})).is_err());
+        assert!(fresh.with_backup(&json!({"schema": 99})).is_err());
     }
 }

@@ -359,6 +359,8 @@ export component GlanceApp inherits Window {
     in property <bool> shortcuts-ready: false;
     callback config-toggle-night();
     callback config-toggle-cycle();
+    in property <bool> config-follow-music: true;
+    callback config-toggle-follow-music();
     callback config-pick-cycle(int);
     callback config-pick-stay(string);
     in property <[SettingsPlace]> config-places: [];
@@ -429,6 +431,12 @@ export component GlanceApp inherits Window {
     in property <int> provision-waiting: 0;
     callback provision-save();
     callback provision-decline();
+    // Settings a paired PC kept before the app was installed again.
+    in-out property <bool> restore-open: false;
+    in property <string> restore-helper;
+    in property <string> restore-saved;
+    callback restore-accept();
+    callback restore-refuse();
     in-out property <bool> permissions-open: false;
     in property <string> permissions-location-status: "Not asked";
     in property <bool> permissions-location-granted: false;
@@ -1074,6 +1082,8 @@ export component GlanceApp inherits Window {
         calendar-summary: root.accounts.length == 0 ? "" : root.accounts.length + (root.accounts.length == 1 ? " account" : " accounts");
         toggle-night => { root.config-toggle-night(); }
         toggle-cycle => { root.config-toggle-cycle(); }
+        follow-music: root.config-follow-music;
+        toggle-follow-music => { root.config-toggle-follow-music(); }
         pick-cycle(i) => { root.config-pick-cycle(i); }
         pick-stay(id) => { root.config-pick-stay(id); }
         places: root.config-places;
@@ -1323,6 +1333,30 @@ export component GlanceApp inherits Window {
         }
         save-key(kind, value) => { root.keys-save(kind, value); }
         remove-key(kind) => { root.keys-remove(kind); }
+    }
+
+    ProvisionPage {
+        phase: root.home-phase;
+        visible: root.restore-open;
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        inset-left: root.safe-l;
+        inset-top: root.safe-t;
+        inset-right: root.safe-r;
+        inset-bottom: root.safe-b;
+        title: "Restore settings?";
+        accept: "Restore";
+        refuse: "Keep current";
+        note-title: "IF YOU RESTORE";
+        footnote: "API keys, calendar accounts and other computers are not kept there. Add them again in Settings.";
+        helper: root.restore-helper;
+        kind: "Settings of this phone";
+        detail: root.restore-saved;
+        note: "Clock, theme, pages, cities, weather place and the other choices are put back as they were.";
+        save => { root.restore-accept(); }
+        decline => { root.restore-refuse(); }
     }
 
     // After the others, so it opens on top of every page and overlay.

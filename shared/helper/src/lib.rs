@@ -16,4 +16,4 @@ pub use server::{
     PROVISION_TIMEOUT, ProvisionError, ProvisionOutcome, ProvisionRequest, ProvisionStatus,
     TopicStatus,
 };
-pub use state::{HelperIdentity, MAX_PHONES, StateError, Store, StoredPhone};
+pub use state::{HelperIdentity, MAX_PHONES, SettingsBackup, StateError, Store, StoredPhone};

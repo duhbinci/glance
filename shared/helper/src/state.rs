@@ -20,6 +20,10 @@ pub const MAX_PHONES: usize = 32;
 pub const LAST_SEEN_INTERVAL_SECS: u64 = 3_600;
 
 const STATE_FILE: &str = "helper.json";
+/// Folder with the settings of each phone, one file per phone id.
+const SETTINGS_DIR: &str = "phone-settings";
+/// Most settings files kept; the oldest go first.
+const MAX_SETTINGS_FILES: usize = 64;
 const CERT_FILE: &str = "cert.der";
 const KEY_FILE: &str = "key.der";
 
@@ -114,6 +118,21 @@ pub struct HelperIdentity {
     pub key_der: Vec<u8>,
     /// SHA-256 of the certificate DER bytes.
     pub fingerprint: [u8; 32],
+}
+
+/// Settings a phone keeps on this helper. They outlive the pairing, so that the phone gets them
+/// back after the app was removed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsBackup {
+    /// Phone id of the pairing that kept them.
+    pub phone: Ident,
+    /// Make and model of the phone.
+    pub device: String,
+    /// Unix seconds when they last changed.
+    pub saved_at: u64,
+    /// The settings as the phone sent them.
+    pub settings: serde_json::Value,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -342,6 +361,72 @@ impl Store {
         let phone = state.phones.remove(index);
         self.write_state_locked(&state)?;
         Ok(Some(phone))
+    }
+
+    /// Keeps the settings of a phone. Unchanged ones are not written again.
+    pub fn save_settings(&self, backup: &SettingsBackup) -> Result<(), StateError> {
+        let _guard = self.lock()?;
+        let dir = self.dir.join(SETTINGS_DIR);
+        ensure_dir(&dir)?;
+        let path = dir.join(format!("{}.json", backup.phone));
+        let mut kept = self.settings_locked()?;
+        if kept.iter().any(|old| {
+            old.phone == backup.phone
+                && old.device == backup.device
+                && old.settings == backup.settings
+        }) {
+            return Ok(());
+        }
+        let mut bytes = serde_json::to_vec_pretty(backup).map_err(|_| StateError::Damaged {
+            path: path.display().to_string(),
+        })?;
+        bytes.push(b'\n');
+        write_atomic(&path, &bytes)?;
+        kept.retain(|old| old.phone != backup.phone);
+        kept.sort_by_key(|old| std::cmp::Reverse(old.saved_at));
+        for old in kept.iter().skip(MAX_SETTINGS_FILES - 1) {
+            let _ = fs::remove_file(dir.join(format!("{}.json", old.phone)));
+        }
+        Ok(())
+    }
+
+    /// The newest settings kept for this make and model. `in_use` tells which phone ids belong
+    /// to another phone that is connected right now.
+    pub fn find_settings(
+        &self,
+        device: &str,
+        in_use: impl Fn(&Ident) -> bool,
+    ) -> Result<Option<SettingsBackup>, StateError> {
+        let _guard = self.lock()?;
+        Ok(self
+            .settings_locked()?
+            .into_iter()
+            .filter(|backup| backup.device == device && !in_use(&backup.phone))
+            .max_by_key(|backup| backup.saved_at))
+    }
+
+    /// Every readable settings file; a damaged one must not hide the others.
+    fn settings_locked(&self) -> Result<Vec<SettingsBackup>, StateError> {
+        let dir = self.dir.join(SETTINGS_DIR);
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(source) => {
+                return Err(StateError::Io {
+                    path: dir.display().to_string(),
+                    source,
+                });
+            }
+        };
+        Ok(entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "json")
+            })
+            .filter_map(|path| serde_json::from_slice(&fs::read(path).ok()?).ok())
+            .collect())
     }
 
     /// Updates a phone's last-seen time at most once an hour.
@@ -900,5 +985,62 @@ mod tests {
         assert!(!is_valid_phone_name("   "));
         assert!(!is_valid_phone_name(&"n".repeat(65)));
         assert!(!is_valid_phone_name("bad\tname"));
+    }
+
+    #[test]
+    fn settings_outlive_the_pairing_and_are_found_by_model() {
+        let dir = temp_dir();
+        let (store, _) = Store::open(&dir).unwrap();
+        let backup = |phone: &str, device: &str, saved_at, theme: &str| SettingsBackup {
+            phone: Ident::parse(phone).unwrap(),
+            device: device.to_string(),
+            saved_at,
+            settings: serde_json::json!({"theme": theme}),
+        };
+        assert_eq!(store.find_settings("A", |_| false).unwrap(), None);
+        let phone = store
+            .add_phone("Glance", phone_hash(1), Permissions::default(), 1)
+            .unwrap();
+        let old = backup(phone.id.as_str(), "A", 10, "day");
+        store.save_settings(&old).unwrap();
+        store.save_settings(&backup("p2", "A", 20, "dusk")).unwrap();
+        store
+            .save_settings(&backup("p3", "B", 30, "night"))
+            .unwrap();
+        store.revoke(&phone.id).unwrap();
+
+        // The same settings again keep their date.
+        store
+            .save_settings(&backup(phone.id.as_str(), "A", 99, "day"))
+            .unwrap();
+        let newest = store.find_settings("A", |_| false).unwrap().unwrap();
+        assert_eq!(newest.phone.as_str(), "p2");
+        // A second phone of the same model that is connected keeps its settings to itself.
+        let free = store.find_settings("A", |id| id.as_str() == "p2").unwrap();
+        assert_eq!(free, Some(old));
+
+        fs::write(dir.join(SETTINGS_DIR).join("p2.json"), b"{broken").unwrap();
+        assert!(store.find_settings("A", |_| false).unwrap().is_some());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn only_the_newest_settings_files_are_kept() {
+        let dir = temp_dir();
+        let (store, _) = Store::open(&dir).unwrap();
+        for index in 0..MAX_SETTINGS_FILES as u64 + 2 {
+            store
+                .save_settings(&SettingsBackup {
+                    phone: Ident::parse(&format!("p{index}")).unwrap(),
+                    device: format!("D{index}"),
+                    saved_at: index,
+                    settings: serde_json::json!({}),
+                })
+                .unwrap();
+        }
+        assert_eq!(store.settings_locked().unwrap().len(), MAX_SETTINGS_FILES);
+        assert_eq!(store.find_settings("D0", |_| false).unwrap(), None);
+        assert!(store.find_settings("D2", |_| false).unwrap().is_some());
+        let _ = fs::remove_dir_all(dir);
     }
 }

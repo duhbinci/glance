@@ -409,6 +409,8 @@ export component ConfigScreen inherits Rectangle {
     in property <string> calendar-summary;
     callback toggle-night();
     callback toggle-cycle();
+    in property <bool> follow-music: true;
+    callback toggle-follow-music();
     callback pick-cycle(int);
     callback pick-stay(string);
     in property <bool> busy: false;
@@ -715,6 +717,7 @@ export component ConfigScreen inherits Rectangle {
                     pick(i) => { root.pick-cycle(i); }
                 }
                 Row { s: root.s; name: "Stay on one page"; value: root.stay-on-name; arrow: true; clicked => { root.enter("stay"); } }
+                Row { s: root.s; name: "Show Music when a new song starts"; toggles: true; on: root.follow-music; clicked => { root.toggle-follow-music(); } }
             }
         }
         if root.group == 1 && root.sub == "choose" : Pane {

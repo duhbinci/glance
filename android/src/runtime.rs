@@ -172,6 +172,7 @@ struct AppState {
     cycle_page: Page,
     /// Pages stay put until the next double tap.
     page_locked: bool,
+    song: SongWatch,
     /// When and where the last tap beside every control ended.
     last_tap: Option<(f64, f32, f32)>,
     /// What the Home feed shows.
@@ -191,6 +192,7 @@ pub struct AppRuntime {
     _location: crate::location_sync::LocationSync,
     _keys: crate::keys_ui::KeysRuntime,
     _provision: crate::provision_ui::ProvisionRuntime,
+    _restore: crate::restore_ui::RestoreRuntime,
 }
 
 #[cfg(target_os = "android")]
@@ -499,6 +501,76 @@ fn page_tapped(ui: &GlanceApp, state: &mut AppState, x: f32, y: f32) {
     } else {
         state.last_tap = Some((now, x, y));
     }
+}
+
+/// The page waits this long after a touch before it turns to Music.
+const SONG_TOUCH_REST_MS: f64 = 4_000.0;
+/// A song that could not be shown by then is not news any more.
+const SONG_NEWS_MS: f64 = 20_000.0;
+
+/// Notices when another song starts on the computer.
+#[derive(Debug, Default)]
+struct SongWatch {
+    /// Title and artist last heard, or `Some(None)` after silence. `None` until the computer
+    /// first tells, so that opening the app during a song is no change.
+    heard: Option<Option<(String, Option<String>)>>,
+    /// Until when a new song may still turn the page.
+    due_until: Option<f64>,
+}
+
+impl SongWatch {
+    /// Takes the latest media value. Without one the computer is away, which says nothing.
+    fn hear(&mut self, media: Option<&crate::server_model::MediaData>, now: f64) {
+        let Some(media) = media else {
+            return;
+        };
+        let song = media
+            .title
+            .clone()
+            .map(|title| (title, media.artist.clone()));
+        if self.heard.as_ref() == Some(&song) {
+            return;
+        }
+        // A song picked while paused counts once it plays.
+        if song.is_some() && !media.playing && self.heard.is_some() {
+            return;
+        }
+        let started = self.heard.is_some() && song.is_some();
+        self.heard = Some(song);
+        self.due_until = started.then_some(now + SONG_NEWS_MS);
+    }
+}
+
+/// Turns to Music when another song started, unless the phone is locked, dark or in use.
+fn follow_song(
+    ui: &GlanceApp,
+    state: &mut AppState,
+    media: Option<&crate::server_model::MediaData>,
+) {
+    let now = mono_ms(state);
+    state.song.hear(media, now);
+    let Some(until) = state.song.due_until else {
+        return;
+    };
+    if now > until
+        || state.page == Page::Music
+        || !state.idle.follow_music
+        || state.page_locked
+        || state.hidden_pages[dot_index(Page::Music)]
+    {
+        state.song.due_until = None;
+        return;
+    }
+    if state.night.is_on()
+        || state.lock_clock
+        || crate::launch_ui::overlay_open(ui)
+        || !matches!(state.gesture, Gesture::None)
+        || now - state.touched_ms < SONG_TOUCH_REST_MS
+    {
+        return;
+    }
+    state.song.due_until = None;
+    turn_to(ui, state, Page::Music);
 }
 
 /// Once a second: the night clock, then the page cycle.
@@ -1068,6 +1140,7 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
         page_since_ms: 0.0,
         cycle_page: Page::Home,
         page_locked: false,
+        song: SongWatch::default(),
         last_tap: None,
         feed: RefCell::default(),
     }));
@@ -1112,6 +1185,8 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
     let location_runtime = crate::location_sync::attach(ui, settings_handle.clone(), options);
     let keys_runtime = crate::keys_ui::attach(ui, options.data_dir.as_deref(), network_enabled);
     let remote_worker = keys_runtime.worker();
+    let restore_runtime =
+        crate::restore_ui::attach(ui, server_runtime.handle(), settings_handle.clone());
     let provision_runtime = crate::provision_ui::attach(
         ui,
         server_runtime.handle(),
@@ -1563,6 +1638,8 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
                         world_changed = step.changed;
                     }
                     start_world_timer = state_ref.dial.is_gliding();
+                    let media = state_ref.server.snapshot().media;
+                    follow_song(&ui, &mut state_ref, media.as_ref().map(|media| &media.data));
                     idle_tick(&ui, &mut state_ref);
                     refresh_feed(&ui, &state_ref);
                     if focus_changed
@@ -1596,6 +1673,7 @@ pub fn attach(ui: &GlanceApp, options: &Options) -> Result<AppRuntime, RuntimeEr
         _location: location_runtime,
         _keys: keys_runtime,
         _provision: provision_runtime,
+        _restore: restore_runtime,
     })
 }
 
@@ -1968,6 +2046,64 @@ mod tests {
         long_ago(&mut state);
         idle_tick(&ui, &mut state);
         assert_eq!(state.page, Page::System);
+    }
+
+    #[test]
+    fn another_song_turns_to_music_unless_the_phone_is_in_use() {
+        let ui = crate::test_platform::test_ui();
+        let options = Options {
+            at: Some("2026-12-16T12:09:00Z".parse().unwrap()),
+            ..Options::default()
+        };
+        let runtime = attach(&ui, &options).unwrap();
+        let mut state = runtime._state.borrow_mut();
+        let song = |title: &str, playing| crate::server_model::MediaData {
+            title: (!title.is_empty()).then(|| title.to_owned()),
+            playing,
+            ..Default::default()
+        };
+        // Back on World, last touched a minute ago, then this is heard.
+        let hear = |state: &mut AppState, media: Option<crate::server_model::MediaData>| {
+            set_page_now(&ui, state, Page::World);
+            state.touched_ms = mono_ms(state) - 60_000.0;
+            follow_song(&ui, state, media.as_ref());
+            state.page == Page::Music
+        };
+        assert!(!hear(&mut state, None));
+        assert!(!hear(&mut state, Some(song("A", true))), "already playing");
+        assert!(!hear(&mut state, Some(song("A", true))));
+        assert!(hear(&mut state, Some(song("B", true))));
+        assert!(!hear(&mut state, Some(song("B", false))), "paused");
+        assert!(!hear(&mut state, None), "computer away");
+        assert!(!hear(&mut state, Some(song("B", true))), "and back");
+        assert!(!hear(&mut state, Some(song("C", false))));
+        assert!(hear(&mut state, Some(song("C", true))), "once it plays");
+        assert!(!hear(&mut state, Some(song("", false))));
+        assert!(hear(&mut state, Some(song("C", true))), "after silence");
+
+        // An open screen and a finger on the phone hold it back, for a while.
+        ui.set_server_open(true);
+        assert!(!hear(&mut state, Some(song("D", true))));
+        ui.set_server_open(false);
+        state.touched_ms = mono_ms(&state);
+        follow_song(&ui, &mut state, Some(&song("D", true)));
+        assert_eq!(state.page, Page::World);
+        assert!(hear(&mut state, Some(song("D", true))));
+        state.lock_clock = true;
+        assert!(!hear(&mut state, Some(song("E", true))));
+        state.lock_clock = false;
+        state.song.due_until = Some(mono_ms(&state) - 1.0);
+        assert!(!hear(&mut state, Some(song("E", true))), "old news");
+
+        state.page_locked = true;
+        assert!(!hear(&mut state, Some(song("F", true))));
+        state.page_locked = false;
+        assert!(!hear(&mut state, Some(song("F", true))));
+        state.idle.follow_music = false;
+        assert!(!hear(&mut state, Some(song("G", true))));
+        state.idle.follow_music = true;
+        state.hidden_pages[dot_index(Page::Music)] = true;
+        assert!(!hear(&mut state, Some(song("H", true))));
     }
 
     #[test]

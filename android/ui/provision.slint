@@ -89,6 +89,13 @@ export component ProvisionPage inherits Rectangle {
     // Sky phase for the backdrop art.
     in property <string> phase: "day";
 
+    // The same page also asks whether to take back settings the PC kept.
+    in property <string> title: "Save a secret?";
+    in property <string> accept: "Save";
+    in property <string> refuse: "Decline";
+    in property <string> note-title: "IF YOU SAVE";
+    in property <string> footnote: "Sent over your paired, encrypted connection. The value is never shown.";
+
     // Name of the PC that sent it.
     in property <string> helper;
     // "OpenCode Go API key", "GitHub token", "Calendar link", "CalDAV account", ...
@@ -149,7 +156,7 @@ export component ProvisionPage inherits Rectangle {
         alignment: center;
         spacing: 8px * root.s;
         Text {
-            text: "Save a secret?";
+            text: root.title;
             font-family: Tokens.font-sans;
             font-size: 30px * root.s;
             font-weight: 700;
@@ -168,13 +175,13 @@ export component ProvisionPage inherits Rectangle {
         Rectangle { height: 8px * root.s; }
         Pill {
             s: root.s;
-            label: "Save";
+            label: root.accept;
             primary: true;
             clicked => { root.save(); }
         }
         Pill {
             s: root.s;
-            label: "Decline";
+            label: root.refuse;
             clicked => { root.decline(); }
         }
         if root.waiting > 0 : Text {
@@ -195,7 +202,7 @@ export component ProvisionPage inherits Rectangle {
         alignment: center;
         spacing: 2px * root.s;
         Text {
-            text: "Save a secret?";
+            text: root.title;
             font-family: Tokens.font-sans;
             font-size: 28px * root.s;
             font-weight: 700;
@@ -243,7 +250,7 @@ export component ProvisionPage inherits Rectangle {
                     wrap: word-wrap;
                 }
                 if root.detail != "" : Body { s: root.s; text: root.detail; }
-                Body { s: root.s; muted: true; text: "Value " + root.size; }
+                if root.size != "" : Body { s: root.s; muted: true; text: "Value " + root.size; }
                 if root.replace : Rectangle {
                     height: 30px * root.s;
                     border-radius: self.height / 2;
@@ -267,12 +274,12 @@ export component ProvisionPage inherits Rectangle {
 
             Card {
                 s: root.s;
-                title: "IF YOU SAVE";
+                title: root.note-title;
                 Body { s: root.s; text: root.note; }
                 Body {
                     s: root.s;
                     muted: true;
-                    text: "Sent over your paired, encrypted connection. The value is never shown.";
+                    text: root.footnote;
                 }
             }
 
@@ -294,13 +301,13 @@ export component ProvisionPage inherits Rectangle {
         spacing: 12px * root.s;
         Pill {
             s: root.s;
-            label: "Decline";
+            label: root.refuse;
             horizontal-stretch: 1;
             clicked => { root.decline(); }
         }
         Pill {
             s: root.s;
-            label: "Save";
+            label: root.accept;
             primary: true;
             horizontal-stretch: 1;
             clicked => { root.save(); }
